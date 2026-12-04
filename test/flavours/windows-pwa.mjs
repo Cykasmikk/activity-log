@@ -1,0 +1,28 @@
+import { chromium } from 'playwright-core';
+import { headlessShell, fullChromium } from '../lib/browser.mjs';
+const [BASE, OUT, DATA] = process.argv.slice(2);
+const ok = (c, m) => console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`);
+const ctx = await chromium.launchPersistentContext('', { executablePath: fullChromium(), headless: true, args: ['--headless=new'], viewport: { width: 1360, height: 800 } });
+const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(e.message));
+await p.goto(BASE); await p.waitForTimeout(2500);
+const cdp = await ctx.newCDPSession(p);
+const inst = await cdp.send('Page.getInstallabilityErrors');
+ok(inst.installabilityErrors.length === 0, `installable as an app (errors: ${JSON.stringify(inst.installabilityErrors.map((e) => e.errorId))})`);
+const m = await cdp.send('Page.getAppManifest');
+ok(m.errors.length === 0 && /Activity Log/.test(m.data), 'manifest parses');
+const swOk = await p.evaluate(async () => !!(await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 8000))]))?.active);
+ok(swOk, 'app service worker active');
+ok(await p.isVisible('#installBtn'), '"Install app" button offered');
+const st = await p.evaluate(() => fetch('/api/status').then((r) => r.json()));
+ok(st.features?.flavour === 'windows' && st.features.ask === false, 'Windows flavour, Ask off');
+ok(await p.isHidden('#askBtn') && await p.isHidden('.ask-only'), 'Ask button and A-shortcut hint hidden');
+await p.keyboard.press('a'); await p.waitForTimeout(300);
+ok(!(await p.evaluate(() => document.querySelector('#ask').classList.contains('open'))), 'pressing A does nothing');
+// offline shell: stop server, reload
+const set = await p.evaluate(() => fetch('/api/settings').then((r) => r.json()));
+ok(!DATA || set.sessionsDir.startsWith(DATA), `sessions go to the data folder (${set.sessionsDir})`);
+await p.goto(BASE + '?view=sessions'); await p.waitForTimeout(800);
+ok(await p.evaluate(() => !document.querySelector('#sessionsView').hidden), '?view=sessions shortcut opens Sessions');
+await p.screenshot({ path: `${OUT}/44-pwa.png` });
+console.log('errors', JSON.stringify(errors));
+await ctx.close();

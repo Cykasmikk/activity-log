@@ -1,0 +1,6 @@
+# Focus mode: start-screenpipe.ps1 records ONLY windows whose app name or title
+# contains one of these (case-insensitive). One per line. Lines starting with # are ignored.
+# Delete this file (or comment everything out) to record all apps again.
+# Audio (mic/speakers) is off in focus mode; run start-screenpipe.ps1 -KeepAudio to keep it.
+chrome
+Claude

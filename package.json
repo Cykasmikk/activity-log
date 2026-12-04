@@ -1,0 +1,14 @@
+{
+  "name": "activity-log",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Activity Log: a private, local log of what you do on your PC (Windows app + installable app) or in your browser (extension).",
+  "scripts": {
+    "build": "node build/build.mjs",
+    "test": "node test/run.mjs",
+    "test:parity": "node test/run.mjs --only parity"
+  },
+  "devDependencies": {
+    "playwright-core": "1.55.1"
+  }
+}

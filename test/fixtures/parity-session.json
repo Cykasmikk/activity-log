@@ -1,0 +1,27 @@
+{
+  "format": "activity-log-session",
+  "version": 1,
+  "name": "Parity fixture",
+  "started_at": "2026-11-19T23:10:00.000Z",
+  "ended_at": "2026-11-19T23:40:00.000Z",
+  "scope": { "only_apps": ["chrome", "Claude"] },
+  "typing": true,
+  "actions": [
+    { "time": "2026-11-19T23:10:05.000Z", "app": "Chrome", "action": "switched_app", "summary": "Switched to Chrome" },
+    { "time": "2026-11-19T23:10:08.000Z", "app": "Chrome", "action": "navigated", "url": "https://www.example.com/pets", "target": "example.com", "summary": "Navigated to example.com" },
+    { "time": "2026-11-19T23:10:20.000Z", "app": "Chrome", "action": "viewed", "target": "Pet Shop", "summary": "Viewed 'Pet Shop'" },
+    { "time": "2026-11-19T23:11:00.000Z", "app": "Chrome", "action": "clicked", "target": "Add to cart", "count": 2, "summary": "Clicked 'Add to cart' (2×)" },
+    { "time": "2026-11-19T23:11:30.000Z", "app": "Chrome", "action": "typed", "text": "cats", "target": "Search", "entered": true, "summary": "Typed 'cats' in 'Search' and pressed Enter" },
+    { "time": "2026-11-19T23:12:00.000Z", "app": "Chrome", "action": "typed", "text": "[redacted]", "target": "Password", "summary": "Typed something hidden in 'Password' (likely a password)" },
+    { "time": "2026-11-19T23:12:30.000Z", "app": "Chrome", "action": "scrolled", "target": "Pet Shop", "summary": "Scrolled 'Pet Shop'" },
+    { "time": "2026-11-19T23:13:00.000Z", "app": "Chrome", "action": "copied", "text": "Goldfish, 2 for $10", "summary": "Copied 'Goldfish, 2 for $10'" },
+    { "time": "2026-11-19T23:15:00.000Z", "action": "switched_away", "summary": "Switched to an app that isn’t recorded" },
+    { "time": "2026-11-19T23:18:00.000Z", "app": "Claude", "action": "switched_app", "summary": "Switched to Claude" },
+    { "time": "2026-11-19T23:18:10.000Z", "app": "Claude", "action": "viewed", "target": "Pet names", "summary": "Viewed 'Pet names'" },
+    { "time": "2026-11-19T23:19:00.000Z", "app": "Claude", "action": "typed", "text": "name ideas for a goldfish?", "target": "Pet names", "entered": true, "exact": true, "summary": "Typed 'name ideas for a goldfish?' in 'Pet names' and pressed Enter" },
+    { "time": "2026-11-19T23:19:20.000Z", "app": "Claude", "action": "ai_reply", "text": "Here are a few: Bubbles, Finn, Goldie, Captain Nemo, Sushi (if you are brave), and Admiral Splash. A two-word name such as Sir Swimsalot also works well for a fish with personality.", "target": "Pet names", "summary": "Claude replied: 'Here are a few: Bubbles, Finn, Goldie…'" },
+    { "time": "2026-11-19T23:25:00.000Z", "app": "Hyper-V", "action": "switched_app", "vm": { "kind": "Hyper-V", "name": "Win11-Dev" }, "summary": "Switched to virtual machine 'Win11-Dev' (Hyper-V)" },
+    { "time": "2026-11-19T23:30:00.000Z", "app": "Chrome", "action": "switched_app", "summary": "Switched to Chrome" },
+    { "time": "2026-11-19T23:30:30.000Z", "action": "said", "text": "remind me to feed the fish", "summary": "Said 'remind me to feed the fish'" }
+  ]
+}

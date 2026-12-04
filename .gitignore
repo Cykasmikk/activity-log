@@ -1,0 +1,14 @@
+.env
+hf-cache/
+# personal activity data and local settings
+sessions/
+sessions-demo/
+app-events/
+viewer-settings*.json
+dist/
+node_modules/
+test/.out/
+
+# personal local model stack (machine-specific paths), not part of Activity Log
+docker-compose.yml
+hf-cache/

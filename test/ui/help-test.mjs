@@ -1,0 +1,41 @@
+import { chromium } from 'playwright-core';
+import { headlessShell, fullChromium } from '../lib/browser.mjs';
+const exe = headlessShell();
+const [BASE, OUT] = process.argv.slice(2);
+const ok = (c, m) => console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`);
+const b = await chromium.launch({ executablePath: exe });
+const p = await b.newPage({ viewport: { width: 1360, height: 860 }, colorScheme: 'dark' });
+const errors = []; p.on('pageerror', (e) => errors.push(e.message));
+await p.goto(BASE);
+await p.evaluate(() => fetch('/api/recording', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify({ action: 'stop' }) }));
+await p.goto(BASE);
+await p.click('#startBtn');
+const before = await p.isChecked('#shotsOpt');
+await p.click('#startMenu .help-q');
+await p.waitForSelector('#helpScrim:not([hidden])');
+ok(await p.isChecked('#shotsOpt') === before, 'Start menu ? opens the guide without ticking the option');
+ok(/10–18 MB/.test(await p.textContent('#helpScrim')) && /50–70 KB/.test(await p.textContent('#helpScrim')), 'guide shows the per-hour figures');
+await p.screenshot({ path: `${OUT}/30-help.png` });
+await p.keyboard.press('Escape'); await p.waitForSelector('#helpScrim', { state: 'hidden' });
+ok(true, 'Escape closes the guide');
+await p.keyboard.press('Escape');
+// picker
+await p.click('#startBtn'); await p.click('#startMenu [data-mode="pick"]'); await p.waitForSelector('#pickerScrim:not([hidden])');
+await p.click('#pickerScrim .help-q'); await p.waitForSelector('#helpScrim:not([hidden])');
+const top = await p.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest('.picker')?.classList.contains('help'));
+ok(top, 'guide opens on top of the window picker');
+await p.click('#helpOk'); await p.waitForSelector('#helpScrim', { state: 'hidden' });
+ok(!(await p.isHidden('#pickerScrim')), 'closing the guide leaves the picker open');
+await p.click('#pickerCancel');
+// settings link
+await p.click('#settingsBtn'); await p.waitForSelector('#settingsScrim:not([hidden])');
+await p.click('#setFolder [data-help="storage"]'); await p.waitForSelector('#helpScrim:not([hidden])');
+await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+ok(await p.isHidden('#helpScrim') && !(await p.isHidden('#settingsScrim')), 'Escape on the guide over Settings closes only the guide');
+await p.keyboard.press('Escape');
+// sessions link
+await p.click('#viewSeg [data-view="sessions"]'); await p.waitForSelector('#sessionsFolder a[data-help]');
+await p.click('#sessionsFolder a[data-help]'); await p.waitForSelector('#helpScrim:not([hidden])');
+ok(true, 'Sessions tab "How much space?" opens the guide');
+console.log('errors', JSON.stringify(errors));
+await b.close();

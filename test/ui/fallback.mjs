@@ -1,0 +1,21 @@
+import { chromium } from 'playwright-core';
+import { headlessShell, fullChromium } from '../lib/browser.mjs';
+const exe = headlessShell();
+const [BASE, OUT] = process.argv.slice(2);
+const b = await chromium.launch({ executablePath: exe }); const p = await b.newPage({ viewport: { width: 1360, height: 700 }, colorScheme: 'dark' });
+const ok = (c, m) => console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`);
+const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+await p.goto(BASE); await p.evaluate(() => localStorage.clear());
+await p.evaluate(() => fetch('/api/sessions/import', { method: 'POST', headers: { 'X-SP-Viewer': '1' }, body: JSON.stringify({ format: 'activity-log-session', name: 'cats', started_at: '2026-12-03T23:15:21Z', ended_at: '2026-12-03T23:15:47Z',
+  actions: [{ time: '2026-12-03T23:15:30Z', app: 'Chrome', action: 'typed', text: 'cats', summary: "Typed 'cats' in 'Address and search bar' and pressed Enter" }] }) }));
+await p.route('**/api/actions*', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"screenpipe is not running"}' }));
+await p.evaluate(() => localStorage.setItem('sp.view', 'actions')); await p.goto(BASE);
+await p.waitForSelector('.act-row', { timeout: 10000 }).catch(() => {});
+ok(await p.locator('.act-row').count() === 1 && /Typed/.test(await p.textContent('.act-row')), 'recorder off: last session’s actions shown');
+const ban = await p.textContent('#sessionBannerText'); ok(/Recording is off — showing your last session “cats”/.test(ban), `banner: ${ban}`);
+ok(await p.locator('#sessionBack').isHidden(), 'no "Back to live" in fallback');
+ok(!(await p.locator('text=Couldn’t load actions').count()), 'no error state');
+await p.screenshot({ path: `${OUT}/22-fallback.png` });
+await p.unroute('**/api/actions*');
+await p.waitForFunction(() => document.querySelector('#sessionBanner').hidden, null, { timeout: 12000 }).then(() => ok(true, 'switches back to live when recording resumes'), () => ok(false, 'switches back to live'));
+console.log('errors', errs); await b.close();

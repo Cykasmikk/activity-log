@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Activity Log",
+  "version": "0.1.0",
+  "description": "A private log of what you do in this browser: sites, clicks, and optionally typing and screenshots. Everything stays in this browser.",
+  "icons": { "16": "icons/ext-16.png", "32": "icons/ext-32.png", "48": "icons/ext-48.png", "128": "icons/ext-128.png" },
+  "action": { "default_title": "Activity Log", "default_icon": { "16": "icons/ext-16.png", "32": "icons/ext-32.png" } },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["tabs", "storage", "unlimitedStorage", "alarms", "scripting", "favicon"],
+  "host_permissions": ["<all_urls>"],
+  "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "incognito": "not_allowed",
+  "minimum_chrome_version": "116"
+}
