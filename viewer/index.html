@@ -49,17 +49,79 @@
     <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5L21.5 20h-19zM12 10v4.5M12 17v1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5.5l3.5 2"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4 5.5h2.5v2H4zM4 11h2.5v2H4zM4 16.5h2.5v2H4z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20v-1.5A4.5 4.5 0 0 1 7 14h4a4.5 4.5 0 0 1 4.5 4.5V20M16 4.3a3.5 3.5 0 0 1 0 6.4M18.5 14.2a4.5 4.5 0 0 1 3 4.3V20"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><path d="M3 4h18v13.5L17.5 21H3zM9.5 4v17M5.5 8h1.5M5.5 11.5h1.5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h11"/></symbol>
     <symbol id="i-palette" viewBox="0 0 24 24"><path d="M4 4h11l5 5v11H4zM15 4v5h5M4 15l5-2.5 4 2.5 7-4"/></symbol>
   </defs>
 </svg>
 
+<div class="layout" id="layout">
+  <aside class="side" id="sidebar" aria-label="Navigation and filters">
+    <div class="side-brand">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path class="logo-plate" d="M3 3h12.5L21 8.5V21H3z"/><path class="logo-fold" d="M15.5 3v5.5H21z"/><path class="logo-crease" d="M3 15l5.5-2.75L13 15l8-4.5"/></svg>
+      <span class="brand-name">Activity Log</span>
+      <button class="icon-btn side-toggle" id="sideToggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
+      <span class="brand-tags">
+        <span class="tag tag-local" title="All data stays on this PC"><svg class="ic"><use href="#i-lock"/></svg>Local</span>
+        <span class="tag tag-warn" id="demoTag" hidden>Demo data</span>
+      </span>
+    </div>
+
+    <nav class="side-nav" aria-label="Views">
+      <div id="viewSeg" class="nav-list" role="group" aria-label="View">
+        <button class="nav-btn" type="button" data-view="timeline" aria-pressed="true" title="Timeline"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg><span class="nav-label">Timeline</span></button>
+        <button class="nav-btn" type="button" data-view="actions" aria-pressed="false" title="Actions"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span class="nav-label">Actions</span></button>
+        <button class="nav-btn" type="button" data-view="sessions" aria-pressed="false" title="Sessions"><svg class="ic" aria-hidden="true"><use href="#i-folder"/></svg><span class="nav-label">Sessions</span></button>
+        <button class="nav-btn" type="button" data-view="engagement" aria-pressed="false" title="Engagement"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg><span class="nav-label">Engagement</span></button>
+        <button class="nav-btn" type="button" data-view="summary" aria-pressed="false" title="AI summary"><svg class="ic" aria-hidden="true"><use href="#i-sparkle"/></svg><span class="nav-label">AI summary</span></button>
+      </div>
+    </nav>
+
+    <div class="side-filters">
+      <div class="side-filters-in">
+        <section class="side-sec">
+          <h2 class="label">Applications <button class="link" id="clearApp" hidden>Clear</button></h2>
+          <ul class="apps" id="apps"></ul>
+          <p class="hint" id="focusNote" hidden></p>
+        </section>
+
+        <section class="side-sec">
+          <h2 class="label">Event types</h2>
+          <div class="facets" id="kinds">
+            <label class="facet k-saw"><input type="checkbox" value="saw" checked><svg class="ic"><use href="#i-eye"/></svg><span>Screen content</span></label>
+            <label class="facet k-voice"><input type="checkbox" value="voice" checked><svg class="ic"><use href="#i-mic"/></svg><span>Speech</span></label>
+            <label class="facet k-typed"><input type="checkbox" value="typed" checked><svg class="ic"><use href="#i-keyboard"/></svg><span>Typing &amp; clipboard</span></label>
+            <label class="facet k-nav"><input type="checkbox" value="nav" checked><svg class="ic"><use href="#i-window"/></svg><span>Windows opened</span></label>
+            <label class="facet k-act"><input type="checkbox" value="act" checked><svg class="ic"><use href="#i-cursor"/></svg><span>Clicks &amp; scrolls</span></label>
+        </div>
+          <p class="hint" data-needs="record_desktop" id="typingHint" hidden>Keyboard capture is off (screenpipe's default). Typed text still appears under <i>Screen content</i> once it's on screen.</p>
+        </section>
+      </div>
+    </div>
+
+    <div class="side-dock">
+      <div class="dock-row">
+        <button class="dock-btn settings-btn" id="settingsBtn" type="button" title="Settings" aria-label="Settings"><svg class="ic"><use href="#i-settings"/></svg><span class="dock-label">Settings</span></button>
+        <button class="dock-btn theme-btn" id="themeBtn" type="button" title="Switch to light theme" aria-label="Switch to light theme"><svg class="ic"><use href="#i-sun"/></svg><span class="dock-label">Theme</span></button>
+      </div>
+      <button class="btn" data-needs="install_app" id="installBtn" hidden title="Install Activity Log as an app: its own window, Start menu and taskbar icon"><svg class="ic"><use href="#i-download"/></svg>Install app</button>
+      <div class="account" id="account" hidden>
+        <span class="account-avatar" id="accountInitials" aria-hidden="true"></span>
+        <span class="account-name" id="accountName"></span>
+        <form class="account-out" id="signOutForm" method="post" hidden><button class="link" type="submit" id="signOutBtn">Sign out</button></form>
+      </div>
+      <div class="side-foot"><kbd>/</kbd> Search <span data-needs="ask"><kbd>A</kbd> Ask</span> <kbd>Esc</kbd> Close</div>
+    </div>
+  </aside>
+  <div class="side-scrim" id="sideScrim" hidden></div>
+
+  <div class="col">
 <header class="appbar">
-  <div class="brand">
-    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path class="logo-plate" d="M3 3h12.5L21 8.5V21H3z"/><path class="logo-fold" d="M15.5 3v5.5H21z"/><path class="logo-crease" d="M3 15l5.5-2.75L13 15l8-4.5"/></svg>
-    <span class="brand-name">Activity Log</span>
-    <span class="tag tag-local" title="All data stays on this PC"><svg class="ic"><use href="#i-lock"/></svg>Local</span>
-    <span class="tag tag-warn" id="demoTag" hidden>Demo data</span>
-  </div>
+  <button class="icon-btn side-drawer-btn" id="sideDrawerBtn" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation" title="Open navigation"><svg class="ic"><use href="#i-menu"/></svg></button>
+  <h1 class="view-title" id="viewTitle">Timeline</h1>
 
   <form class="search" id="searchForm" role="search">
     <svg class="ic search-icon" aria-hidden="true"><use href="#i-search"/></svg>
@@ -72,15 +134,6 @@
       <button class="seg-btn" id="liveBtn" aria-pressed="true"><span class="live-dot"></span>Live</button>
       <input class="seg-btn" type="date" id="dayPick" aria-label="Show a past day">
     </div>
-
-    <button class="btn" data-needs="install_app" id="installBtn" hidden title="Install Activity Log as an app: its own window, Start menu and taskbar icon"><svg class="ic"><use href="#i-download"/></svg>Install app</button>
-    <div class="account" id="account" hidden>
-      <span class="account-avatar" id="accountInitials" aria-hidden="true"></span>
-      <span class="account-name" id="accountName"></span>
-      <form class="account-out" id="signOutForm" method="post" hidden><button class="link" type="submit" id="signOutBtn">Sign out</button></form>
-    </div>
-    <button class="icon-btn theme-btn" id="themeBtn" type="button" title="Switch to light theme" aria-label="Switch to light theme"><svg class="ic"><use href="#i-sun"/></svg></button>
-    <button class="icon-btn settings-btn" id="settingsBtn" title="Settings" aria-label="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
     <button class="btn" data-needs="ask" id="askBtn" title="Ask the AI about your activity (A)"><svg class="ic"><use href="#i-sparkle"/></svg>Ask AI</button>
 
     <span class="vr" aria-hidden="true"></span>
@@ -118,44 +171,9 @@
   </div>
 </header>
 
-<div class="layout">
-  <aside class="side" aria-label="Filters">
-    <section class="side-sec">
-      <h2 class="label">Applications <button class="link" id="clearApp" hidden>Clear</button></h2>
-      <ul class="apps" id="apps"></ul>
-      <p class="hint" id="focusNote" hidden></p>
-    </section>
-
-    <section class="side-sec">
-      <h2 class="label">Event types</h2>
-      <div class="facets" id="kinds">
-        <label class="facet k-saw"><input type="checkbox" value="saw" checked><svg class="ic"><use href="#i-eye"/></svg><span>Screen content</span></label>
-        <label class="facet k-voice"><input type="checkbox" value="voice" checked><svg class="ic"><use href="#i-mic"/></svg><span>Speech</span></label>
-        <label class="facet k-typed"><input type="checkbox" value="typed" checked><svg class="ic"><use href="#i-keyboard"/></svg><span>Typing &amp; clipboard</span></label>
-        <label class="facet k-nav"><input type="checkbox" value="nav" checked><svg class="ic"><use href="#i-window"/></svg><span>Windows opened</span></label>
-        <label class="facet k-act"><input type="checkbox" value="act" checked><svg class="ic"><use href="#i-cursor"/></svg><span>Clicks &amp; scrolls</span></label>
-      </div>
-      <p class="hint" data-needs="record_desktop" id="typingHint" hidden>Keyboard capture is off (screenpipe's default). Typed text still appears under <i>Screen content</i> once it's on screen.</p>
-    </section>
-
-    <div class="side-foot"><kbd>/</kbd> Search <span data-needs="ask"><kbd>A</kbd> Ask</span> <kbd>Esc</kbd> Close</div>
-  </aside>
-
   <main class="main" id="main" tabindex="-1">
     <div class="pagehead">
-      <div>
-        <div class="title-row">
-          <h1>Activity</h1>
-          <div class="seg" id="viewSeg" role="group" aria-label="View">
-            <button class="seg-btn" data-view="timeline" aria-pressed="true">Timeline</button>
-            <button class="seg-btn" data-view="actions" aria-pressed="false">Actions</button>
-            <button class="seg-btn" data-view="sessions" aria-pressed="false">Sessions</button>
-            <button class="seg-btn" data-view="engagement" aria-pressed="false">Engagement</button>
-            <button class="seg-btn" data-view="summary" aria-pressed="false">AI summary</button>
-          </div>
-        </div>
-        <p class="pagesub" id="rangeTitle">Last hour</p>
-      </div>
+      <p class="pagesub" id="rangeTitle">Last hour</p>
       <dl class="kpis">
         <div class="kpi"><dt>Active time</dt><dd id="statActive">–</dd></div>
         <div class="kpi"><dt>Applications</dt><dd id="statApps">–</dd></div>
@@ -214,6 +232,7 @@
     <div id="timeline" class="timeline" aria-live="off"></div>
     <div class="more"><button class="btn" id="moreBtn" hidden>Load earlier activity</button></div>
   </main>
+  </div>
 </div>
 
 <!-- Capture detail -->

@@ -138,7 +138,7 @@ async function compare(targets) {
   for (const t of targets) { const e = load(t, 'errors.json'); check(`parity: no page errors (${t.name})`, !e.length, e); }
 
   // screens that must be identical in every flavour: same elements, text, styles and positions
-  for (const screen of ['sessions-row', 'actions', 'timeline', 'sidebar', 'engagement', 'summary', 'storage-help', 'settings-appearance']) {
+  for (const screen of ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', 'side-dock', 'engagement', 'summary', 'storage-help', 'settings-appearance']) {
     for (const other of [win, ext, web]) {
       const a = load(src, `${screen}.json`), b = load(other, `${screen}.json`);
       // capability-dependent elements may differ, but only as features.mjs declares

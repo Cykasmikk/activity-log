@@ -118,7 +118,6 @@ a.btn, label.btn { text-decoration: none }
 
 /* ---------- app bar */
 .appbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; height: var(--appbar-h); padding: 0 16px; background: linear-gradient(180deg, var(--surface-hi), var(--surface)); border-bottom: 1px solid var(--border); box-shadow: var(--sheen) }
-.brand { display: flex; align-items: center; gap: 10px; min-width: 224px }
 .logo { width: 22px; height: 22px; fill: none; stroke: var(--accent); stroke-width: 2 }
 .logo rect { fill: var(--accent-soft); stroke: none }
 .brand-name { font-weight: 600; font-size: 14px; letter-spacing: -.005em }
@@ -174,8 +173,8 @@ input[type=date].seg-btn:invalid, input[type=date].seg-btn:placeholder-shown { c
 .menu-foot code { font: 11px var(--mono); color: var(--text-2) }
 
 /* ---------- layout */
-.layout { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: calc(100vh - var(--appbar-h)) }
-.side { position: sticky; top: var(--appbar-h); align-self: start; height: calc(100vh - var(--appbar-h)); overflow-y: auto; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--border) }
+.layout { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh }
+.side { position: sticky; top: 0; align-self: start; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--border) }
 .side-sec { padding: 16px 12px 14px; border-bottom: 1px solid var(--border) }
 .side-sec > .label { display: flex; justify-content: space-between; align-items: center; padding: 0 6px; margin-bottom: 8px }
 .side-foot { margin-top: auto; padding: 12px 18px; color: var(--text-3); font-size: 11.5px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap }
@@ -213,7 +212,6 @@ input[type=date].seg-btn:invalid, input[type=date].seg-btn:placeholder-shown { c
 /* ---------- main */
 .main { min-width: 0; padding: 24px 32px 0; max-width: 1180px; width: 100% }
 .pagehead { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--border) }
-.pagehead h1 { font-size: 20px; font-weight: 600; letter-spacing: -.01em }
 .pagesub { margin: 2px 0 0; color: var(--text-3) }
 .kpis { display: flex; margin: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: linear-gradient(180deg, var(--surface-hi), var(--surface)); box-shadow: var(--shadow-1), var(--sheen) }
 .kpi { padding: 8px 18px 9px; min-width: 116px }
@@ -352,19 +350,9 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 
 /* ---------- responsive */
 @media (max-width: 1100px) {
-  .brand { min-width: 0 }
-  .tag-local { display: none }
   .kpi { min-width: 0; padding: 8px 14px }
 }
 @media (max-width: 900px) {
-  .appbar { flex-wrap: wrap; height: auto; padding: 10px 12px; gap: 10px; position: static }
-  .appbar-right { flex-wrap: wrap }
-  .search { order: 5; flex-basis: 100%; max-width: none }
-  .vr { display: none }
-  .layout { grid-template-columns: 1fr }
-  .side { position: static; height: auto; display: grid; grid-template-columns: 1fr 1fr; border-right: 0; border-bottom: 1px solid var(--border) }
-  .side-sec { border-bottom: 0 }
-  .side-foot { display: none }
   .main { padding: 20px 14px 0 }
   .pagehead { flex-direction: column; align-items: stretch }
   .kpi { flex: 1 }
@@ -379,7 +367,6 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 }
 
 /* ---------- actions view */
-.title-row { display: flex; align-items: center; gap: 14px }
 .main.view-actions #timeline, .main.view-actions .more, .main.view-actions #newPill { display: none !important }
 .actions-view { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1), var(--sheen); margin-bottom: 56px; overflow: hidden }
 .actions-bar { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2) }
@@ -523,7 +510,6 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 .set-check { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--text-2); font-size: 13px; cursor: pointer }
 .set-warn { margin: 12px 0 0; padding: 8px 12px; border-radius: var(--r); background: color-mix(in srgb, var(--rec) 14%, transparent); color: var(--text); font-size: 12.5px }
 .set-warn[hidden] { display: none }
-.settings-btn { width: 32px; height: 32px }
 
 .empty-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap }
 .ev.reply .i { color: var(--accent) }
@@ -820,8 +806,6 @@ kbd { min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: v
 input[type=date].seg-btn { background: none }
 .live-dot { width: 7px; height: 7px; border-radius: 1px; background: var(--ink-muted); opacity: .6; box-shadow: none }
 [aria-pressed="true"] .live-dot { background: var(--seaglass-ink); opacity: 1; box-shadow: none }
-#viewSeg { height: 38px }
-#viewSeg .seg-btn { padding: 0 14px; font-size: 13px }
 
 /* recording status: a pressed track the Start/Stop plate rises out of */
 .rec { height: 38px; padding: 0 3px 0 12px; gap: 9px; border: 0; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--shadow-deboss) }
@@ -852,7 +836,7 @@ input[type=date].seg-btn { background: none }
 .side::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 240px; z-index: -1; pointer-events: none; background: var(--ink); opacity: .16;
   -webkit-mask: radial-gradient(circle, #000 0 1.1px, transparent 1.5px) 0 100% / 14px 14px, radial-gradient(circle at 0% 100%, #000, transparent 75%); -webkit-mask-composite: source-in;
   mask: radial-gradient(circle, #000 0 1.1px, transparent 1.5px) 0 100% / 14px 14px, radial-gradient(circle at 0% 100%, #000, transparent 75%); mask-composite: intersect }
-.side-sec { padding: 18px 12px 16px; border-bottom: 0; background: linear-gradient(90deg, var(--line) 0, var(--line) 50%, transparent 90%) 0 100% / 100% 1px no-repeat }
+.side-sec { padding: 16px 12px 14px; border-bottom: 0; background: linear-gradient(90deg, var(--line) 0, var(--line) 50%, transparent 90%) 0 100% / 100% 1px no-repeat }
 .side-foot { border-top: 0; background: linear-gradient(90deg, var(--line) 0, var(--line) 50%, transparent 90%) 0 0 / 100% 1px no-repeat }
 .apps { gap: 2px }
 .apps li button { position: relative; isolation: isolate; grid-template-rows: auto 4px; row-gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm) 0 0 var(--radius-sm); color: var(--ink-muted); transition: color var(--t) var(--ease) }
@@ -892,9 +876,6 @@ input[type=date].seg-btn { background: none }
 @media (min-width: 901px) { .main { padding: 28px 36px 0 } }
 .pagehead { position: relative; gap: 16px 22px; flex-wrap: wrap; padding-bottom: 22px; margin-bottom: 24px; border-bottom: 0 }
 .pagehead::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, var(--line) 0, var(--line) 55%, transparent 100%) }
-.pagehead h1 { font: 500 34px/1.05 var(--display); letter-spacing: -.005em }
-.title-row { gap: 10px 18px; flex-wrap: wrap }
-.pagehead > :first-child { min-width: 0; max-width: 100% }
 .pagesub { margin-top: 8px; color: var(--ink-muted); font-size: 13px }
 /* stat tiles: raised panels, a patch of hatch tucked into the top left corner */
 .kpis { gap: 8px; border: 0; border-radius: 0; background: none; box-shadow: none }
@@ -1208,23 +1189,127 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .look-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 
+/* ======================================================================= Patina app shell
+   Sidebar (navigation, filters, utilities) on the left; the app bar holds only the view title, search and the
+   live controls. Wider than 860px the sidebar collapses to a 60px icon rail; at 860px and below it is a drawer. */
+.col { min-width: 0; display: flex; flex-direction: column }
+.side { display: flex; flex-direction: column; z-index: 30 }
+/* brand: the Patina mark, the wordmark, the Local tag and the collapse toggle */
+.side-brand { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 8px 10px; padding: 14px 10px 12px 16px; flex: none;
+  background: linear-gradient(90deg, var(--line) 0, var(--line) 50%, transparent 90%) 0 100% / 100% 1px no-repeat }
+.side-brand .logo { flex: none }
+.side-brand .brand-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.brand-tags { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px }
+.brand-tags:not(:has(.tag:not([hidden]))) { display: none }
+.side-toggle { margin-left: auto; flex: none; width: 32px; height: 32px }
+/* views: vertical rows; the current one is a dissolving well with a 2px sea glass rule, never a pill or a cut */
+.side-nav { flex: none; padding: 12px 0 12px 10px; background: linear-gradient(90deg, var(--line) 0, var(--line) 50%, transparent 90%) 0 100% / 100% 1px no-repeat }
+.nav-list { display: flex; flex-direction: column; gap: 2px }
+.nav-btn { position: relative; isolation: isolate; display: flex; align-items: center; gap: 11px; min-height: 38px; padding: 0 12px; border: 0; border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: none; color: var(--ink-muted); font: 600 13.5px var(--sans); text-align: left; cursor: pointer; white-space: nowrap; transition: color var(--t-fast) var(--ease) }
+.nav-btn .ic { flex: none; width: 18px; height: 18px; color: currentColor }
+.nav-btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: currentColor; opacity: 0; pointer-events: none; transition: opacity var(--t-fast) var(--ease);
+  -webkit-mask: linear-gradient(90deg, #000 55%, transparent 98%); mask: linear-gradient(90deg, #000 55%, transparent 98%) }
+.nav-btn:hover { color: var(--ink) }
+.nav-btn:hover::before { opacity: var(--state-hover) }
+.nav-btn:active { transform: translateY(var(--press-depth)) }
+.nav-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px }
+.nav-btn[aria-pressed="true"] { border-radius: 0; color: var(--ink);
+  background: linear-gradient(var(--seaglass-ink), var(--seaglass-ink)) 0 100% / 100% 2px no-repeat,
+    radial-gradient(70% 150% at 50% 100%, var(--well) 28%, color-mix(in oklab, var(--well) 55%, transparent) 62%, transparent 100%) }
+.nav-btn[aria-pressed="true"]::before { opacity: 0 }
+.nav-btn[aria-pressed="true"] .ic { color: var(--seaglass-ink) }
+/* filters: their own scrolling zone between the views and the dock */
+.side-filters { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
+.side-filters .side-sec:last-child { background: none }
+.side-filters-in { display: flex; flex-direction: column }
+/* dock: Settings and theme on one row, the signed-in account, the shortcut hint */
+.side-dock { flex: none; display: grid; gap: 10px; padding: 12px 12px 12px; background: linear-gradient(90deg, var(--line) 0, var(--line) 50%, transparent 90%) 0 0 / 100% 1px no-repeat }
+.dock-row { display: flex; gap: 4px }
+.dock-btn { position: relative; isolation: isolate; flex: 1; display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius-sm);
+  background: none; color: var(--ink-muted); font: 600 12.5px var(--sans); cursor: pointer; transition: color var(--t-fast) var(--ease) }
+.dock-btn .ic { flex: none; width: 17px; height: 17px; color: currentColor }
+.dock-btn::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: currentColor; opacity: 0; pointer-events: none; transition: opacity var(--t-fast) var(--ease) }
+.dock-btn:hover { color: var(--ink) }
+.dock-btn:hover::before { opacity: var(--state-hover) }
+.dock-btn:active { transform: translateY(var(--press-depth)) }
+.dock-btn:active::before { opacity: var(--state-pressed) }
+.dock-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px }
+.side-dock #installBtn { justify-self: start }
+.side-dock .account { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; max-width: none; height: auto; padding: 10px 12px;
+  border-radius: var(--radius-lg); background: var(--surface-2); box-shadow: var(--shadow-emboss) }
+.side-dock .account[hidden] { display: none }
+.side-dock .account-avatar { width: 28px; height: 28px; font-size: 11px }
+.side-dock .account-name { color: var(--ink); font-size: 12.5px; font-weight: 600 }
+.side-dock .account-out .link { font-size: 12px }
+.side-dock .side-foot { margin: 0; padding: 0; background: none }
+/* app bar: view title on the left, search in the middle, live controls on the right; hatch at the far end */
+.appbar { gap: 16px; padding: 0 20px 0 24px }
+.side-drawer-btn { display: none; flex: none; width: 36px; height: 36px }
+.view-title { flex: none; margin: 0; font: 500 28px/1 var(--display); letter-spacing: 0; white-space: nowrap; color: var(--ink) }
+.appbar .search { flex: 1 1 260px; max-width: 520px }
+.appbar-right { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px }
+.pagehead { align-items: flex-end }
+.pagehead .pagesub { margin: 0 0 4px; font-size: 13.5px }
+.side-scrim { display: none }
+
+@media (max-width: 1240px) and (min-width: 861px) {
+  .appbar { flex-wrap: wrap; height: auto; padding-block: 10px; row-gap: 10px }
+  .appbar .search { order: 5; flex-basis: 100%; max-width: none }
+}
+/* desktop: collapsed to an icon rail; labels stay in the accessibility tree (visually hidden), tooltips come from title */
+@media (min-width: 861px) {
+  .layout.side-anim { transition: grid-template-columns var(--t) var(--ease) }   /* only when toggled, not when restored on load */
+  .layout.side-collapsed { grid-template-columns: 60px minmax(0, 1fr) }
+  .side-collapsed .side { background: var(--surface-1); box-shadow: inset -1px 0 0 var(--line) }
+  .side-collapsed .side-brand { grid-template-columns: 1fr; justify-items: center; gap: 10px; padding: 14px 0 12px }
+  .side-collapsed .side-toggle { margin: 0 }
+  .side-collapsed .side-toggle .ic { transform: scaleX(-1) }
+  .side-collapsed .side-brand .brand-name, .side-collapsed .brand-tags, .side-collapsed .side-filters, .side-collapsed .side-foot,
+  .side-collapsed .side-dock #installBtn, .side-collapsed .account-name, .side-collapsed .account-out { display: none }
+  .side-collapsed .side-nav { padding: 10px 6px }
+  .side-collapsed .nav-btn { justify-content: center; padding: 0; border-radius: var(--radius-sm) }
+  .side-collapsed .nav-btn[aria-pressed="true"] { border-radius: 0 }
+  .side-collapsed .nav-label, .side-collapsed .dock-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+  .side-collapsed .side-dock { margin-top: auto; padding: 10px 6px; background: none }
+  .side-collapsed .dock-row { flex-direction: column }
+  .side-collapsed .dock-btn { justify-content: center; padding: 0; height: 40px }
+  .side-collapsed .side-dock .account { display: grid; grid-template-columns: 1fr; justify-items: center; padding: 6px 0; background: none; box-shadow: none }
+  .side-collapsed .side-dock .account[hidden] { display: none }
+  .side-collapsed .side::after { display: none }
+}
+/* phone and narrow windows: the sidebar slides over the page from the left */
+@media (max-width: 860px) {
+  .layout, .layout.side-collapsed { grid-template-columns: minmax(0, 1fr) }
+  .side { position: fixed; top: 0; bottom: 0; left: 0; width: min(300px, 86vw); height: 100%; z-index: 60; visibility: hidden; transform: translateX(-100%);
+    background: var(--surface-1); box-shadow: var(--shadow-float); transition: transform var(--t) var(--ease), visibility 0s linear var(--t) }
+  .side-open .side { visibility: visible; transform: none; transition: transform var(--t) var(--ease), visibility 0s }
+  .side-toggle { display: none }
+  .side-scrim { position: fixed; inset: 0; z-index: 55; display: block; background: var(--scrim) }
+  .side-scrim[hidden] { display: none }
+  .side-drawer-btn { display: grid }
+  .appbar { position: static; flex-wrap: wrap; height: auto; padding: 10px 12px; gap: 10px }
+  .view-title { font-size: 24px; margin-right: auto }
+  .appbar .search { order: 5; flex-basis: 100%; max-width: none }
+  .appbar-right { width: 100%; justify-content: flex-start; gap: 8px }
+  .vr { display: none }
+  .pagehead { flex-direction: column; align-items: stretch }
+}
+@media (max-width: 480px) {
+  .appbar-right { gap: 6px }
+  .appbar-right .when { flex: 1 1 auto }
+}
+
 /* ---- responsive: small phones up to 4K */
 @media (max-width: 600px) {
-  .title-row { flex-wrap: wrap; row-gap: 8px }
-  #viewSeg { max-width: 100%; overflow-x: auto; scrollbar-width: none }
-  #viewSeg::-webkit-scrollbar { display: none }
-  #viewSeg .seg-btn { flex: none }
   .kpi { padding: 8px 12px }
   .actions-bar { flex-wrap: wrap }
   .actions-tools { margin-left: 0 }
   .picker-scrim { padding: 8px }
   .picker-foot { flex-wrap: wrap }
   .pick-name { width: 100% }
-  .account-name { display: none }
 }
 @media (max-width: 480px) {
-  .side { grid-template-columns: 1fr }
-  .side-sec + .side-sec { border-top: 1px solid var(--border) }
   .facets { flex-direction: row; flex-wrap: wrap; gap: 2px 4px }
   .facet { grid-template-columns: 16px 16px auto }
   .ev { grid-template-columns: 66px 22px minmax(0, 1fr); gap: 8px }
@@ -1238,10 +1323,11 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 }
 @media (pointer: coarse) {
   .btn { min-height: 36px } .btn-sm { min-height: 32px }
-  .icon-btn, .settings-btn { width: 40px; height: 40px }
+  .icon-btn { width: 40px; height: 40px }
+  .dock-btn, .nav-btn { min-height: 44px }
   .apps li button, .facet { min-height: 40px }
 }
 @media (forced-colors: active) {
-  .btn, .seg-btn[aria-pressed="true"], .kpis, .session, .drawer, .picker, .auth-alert { border: 1px solid CanvasText }
+  .btn, .seg-btn[aria-pressed="true"], .nav-btn[aria-pressed="true"], .kpis, .session, .drawer, .picker, .auth-alert { border: 1px solid CanvasText }
   :focus-visible { outline: 2px solid Highlight }
 }

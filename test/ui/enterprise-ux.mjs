@@ -519,6 +519,76 @@ try {
     await r.ctx.close();
   }
 
+  // ---- app shell: sidebar navigation, view title, desktop collapse, phone drawer
+  {
+    const d = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'dark' });
+    const dp = d.page;
+    await dp.goto(A.url); await ready(dp);
+    const nav = await dp.evaluate(() => ({ inSide: !!$('#viewSeg').closest('#sidebar'), inMain: !!$('#main #viewSeg'), dock: ['#settingsBtn', '#themeBtn'].every((x) => $(x).closest('.side-dock')),
+      bar: [...document.querySelectorAll('.appbar-right > *')].map((x) => x.id || x.className).join(','), title: $('#viewTitle').textContent }));
+    ok(nav.inSide && !nav.inMain && nav.dock && !/settingsBtn|themeBtn|account/.test(nav.bar) && nav.title === 'Timeline',
+      `shell: views live in the sidebar, Settings + theme in its dock, the app bar keeps only live controls (${JSON.stringify(nav)})`);
+    const titles = [];
+    for (const [v, t] of [['actions', 'Actions'], ['sessions', 'Sessions'], ['engagement', 'Engagement'], ['summary', 'AI summary'], ['timeline', 'Timeline']]) {
+      await dp.click(`#viewSeg [data-view="${v}"]`); await dp.waitForTimeout(250);
+      const st = await dp.evaluate((v) => ({ title: $('#viewTitle').textContent, on: $('#viewSeg [aria-pressed="true"]')?.dataset.view, view: S.view }), v);
+      if (st.title !== t || st.on !== v || st.view !== v) titles.push(`${v}: ${JSON.stringify(st)}`);
+    }
+    ok(!titles.length, `shell: each sidebar view switches the view and names it in the app bar (${titles.join('; ') || 'all five'})`);
+    const edge = await dp.evaluate(() => { const c = getComputedStyle($('#viewSeg [aria-pressed="true"]')); return { radius: c.borderRadius, bg: c.backgroundImage }; });
+    ok(edge.radius === '0px' && /radial-gradient/.test(edge.bg) && !/999/.test(edge.radius), `shell: the current view is a dissolving well with a rule, not a pill (${edge.radius})`);
+    // collapse to the icon rail, remembered across a reload
+    await dp.click('#sideToggle'); await dp.waitForTimeout(400);
+    const col = async () => dp.evaluate(() => ({ on: $('#layout').classList.contains('side-collapsed'), w: Math.round($('#sidebar').getBoundingClientRect().width), exp: $('#sideToggle').getAttribute('aria-expanded'),
+      label: $('#sideToggle').getAttribute('aria-label'), stored: localStorage.getItem('sp.sideCollapsed'), over: document.documentElement.scrollWidth > innerWidth,
+      navNamed: [...document.querySelectorAll('#viewSeg [data-view]')].every((b) => b.title && b.textContent.trim()) }));
+    let c1 = await col();
+    ok(c1.on && c1.w === 60 && c1.exp === 'false' && c1.label === 'Expand sidebar' && c1.stored === '1' && !c1.over && c1.navNamed,
+      `shell: Collapse sidebar shrinks it to a 60px icon rail, named for screen readers and tooltips, no overflow (${JSON.stringify(c1)})`);
+    await dp.screenshot({ path: path.join(OUT, 'desktop-collapsed.png') });
+    await dp.click('#viewSeg [data-view="sessions"]'); await dp.waitForTimeout(250);
+    ok(await dp.textContent('#viewTitle') === 'Sessions', 'shell: the collapsed rail still switches views in one click');
+    await dp.click('#viewSeg [data-view="timeline"]');
+    await dp.reload(); await ready(dp);
+    c1 = await col();
+    ok(c1.on && c1.w === 60 && c1.label === 'Expand sidebar', `shell: the collapsed rail is kept after a reload (${JSON.stringify(c1)})`);
+    await dp.focus('#sideToggle'); await dp.keyboard.press('Enter'); await dp.waitForTimeout(400);
+    c1 = await col();
+    ok(!c1.on && c1.w === 256 && c1.exp === 'true' && c1.stored === null && !c1.over && await focused(dp) === '#sideToggle',
+      `shell: Enter on Expand sidebar restores it, forgets the choice, focus stays (${JSON.stringify(c1)})`);
+    ok(d.errors.length === 0 && d.consoleErrors.length === 0, `shell (desktop): no page or console errors (${[...d.errors, ...d.consoleErrors].join(' | ')})`);
+    await d.ctx.close();
+
+    // phone: the sidebar is a slide-over drawer
+    const m = await newPage(browser, A.url, { width: 375, height: 812, scheme: 'light' });
+    const mp = m.page;
+    await mp.goto(A.url); await ready(mp);
+    const dr = () => mp.evaluate(() => ({ open: $('#layout').classList.contains('side-open'), exp: $('#sideDrawerBtn').getAttribute('aria-expanded'), scrim: !$('#sideScrim').hidden,
+      left: Math.round($('#sidebar').getBoundingClientRect().left), vis: getComputedStyle($('#sidebar')).visibility, over: document.documentElement.scrollWidth > innerWidth,
+      focus: document.activeElement?.id || document.activeElement?.dataset?.view || document.activeElement?.tagName }));
+    let m0 = await dr();
+    ok(!m0.open && m0.exp === 'false' && m0.vis === 'hidden' && !m0.over && await mp.isVisible('#sideDrawerBtn') && await mp.isHidden('#sideToggle'),
+      `drawer (375px): closed at first, the app bar shows the navigation button, no overflow (${JSON.stringify(m0)})`);
+    await mp.click('#sideDrawerBtn'); await mp.waitForTimeout(400);
+    let m1 = await dr();
+    ok(m1.open && m1.exp === 'true' && m1.scrim && m1.left === 0 && m1.vis === 'visible' && m1.focus === 'timeline' && !m1.over,
+      `drawer (375px): opens over the page with a scrim and moves focus to the current view (${JSON.stringify(m1)})`);
+    await mp.screenshot({ path: path.join(OUT, 'mobile-drawer.png') });
+    await mp.keyboard.press('Escape'); await mp.waitForTimeout(400);
+    m1 = await dr();
+    ok(!m1.open && m1.exp === 'false' && !m1.scrim && m1.vis === 'hidden' && m1.focus === 'sideDrawerBtn', `drawer (375px): Escape closes it and returns focus to the button (${JSON.stringify(m1)})`);
+    await mp.click('#sideDrawerBtn'); await mp.waitForTimeout(400);
+    await mp.click('#viewSeg [data-view="actions"]'); await mp.waitForTimeout(400);
+    m1 = await dr();
+    ok(!m1.open && m1.focus === 'sideDrawerBtn' && await mp.textContent('#viewTitle') === 'Actions' && !m1.over, `drawer (375px): choosing a view switches it and closes the drawer (${JSON.stringify(m1)})`);
+    await mp.click('#sideDrawerBtn'); await mp.waitForTimeout(400);
+    await mp.mouse.click(360, 400); await mp.waitForTimeout(400);
+    ok(!(await dr()).open, 'drawer (375px): a click on the scrim closes it');
+    await mp.evaluate(() => setView('timeline'));
+    ok(m.errors.length === 0 && m.consoleErrors.length === 0, `drawer (375px): no page or console errors (${[...m.errors, ...m.consoleErrors].join(' | ')})`);
+    await m.ctx.close();
+  }
+
   // ---- theme: the app bar button switches dark <-> light, remembers it, and follows the OS until used
   {
     const css = ['patina-tokens.css', 'patina-fonts.css', 'style.css'].map((f) => fs.readFileSync(path.join(ROOT, 'viewer', f), 'utf8')).join('\n');
@@ -681,7 +751,8 @@ try {
     method: $('#signOutForm').method, hidden: $('#signOutForm').hidden, label: $('#signOutBtn').getAttribute('aria-label') }));
   ok(badge.init === 'AA' && badge.name === 'Ana Analyst' && badge.form === '/auth/logout' && badge.method === 'post' && !badge.hidden && badge.label === 'Sign out Ana Analyst',
     `OIDC: account badge shows initials + name and a Sign out form posting to /auth/logout ${JSON.stringify(badge)}`);
-  await op.locator('.appbar').screenshot({ path: path.join(OUT, 'oidc-account-badge.png') });
+  ok(await op.evaluate(() => !!$('#account').closest('.side-dock')), 'OIDC: the account card is docked at the bottom of the sidebar');
+  await op.locator('.side-dock').screenshot({ path: path.join(OUT, 'oidc-account-badge.png') });
 
   // egress policy in Settings
   await op.click('#settingsBtn');
@@ -723,11 +794,11 @@ try {
     'expired sign-in: “Your sign-in has expired” with Sign in again; status says Signed out');
   await op.waitForFunction(() => /Sign in to see your activity/.test(document.querySelector('#timeline .empty-state h3')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
   const overlap = await op.evaluate(() => {
-    const a = $('#authAlert').getBoundingClientRect(), t = document.querySelector('.seg')?.getBoundingClientRect();
+    const a = $('#authAlert').getBoundingClientRect(), t = $('#viewSeg')?.getBoundingClientRect();
     const hits = !!(t && a.left < t.right && a.right > t.left && a.top < t.bottom && a.bottom > t.top);
     return { hitsTabs: hits };
   });
-  ok(await op.isHidden('#account') && !overlap.hitsTabs, 'expired sign-in: stale account badge visually hidden and alert does not overlap view tabs');
+  ok(await op.isHidden('#account') && !overlap.hitsTabs, 'expired sign-in: stale account badge visually hidden and alert does not overlap the view navigation');
   ok(await op.locator('#timeline .empty-state h3').textContent().catch(() => '') === 'Sign in to see your activity'
     && await op.locator('#timeline .empty-state button', { hasText: 'Sign in again' }).isVisible().catch(() => false)
     && !(await op.locator('#timeline .empty-state', { hasText: 'Start recording' }).count()),

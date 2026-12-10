@@ -98,7 +98,17 @@ await page.waitForSelector('.session', { timeout: 15000 });
 await page.waitForFunction(() => !S.loading && S.sessionMeta && !/Loading/.test(document.querySelector('#rangeTitle')?.textContent ?? ''));
 await snap('timeline', '#main');
 // 3. the sidebar for that session
-await snap('sidebar', '.side');
+// the sidebar: filters, view navigation and the utility dock must match exactly. Its brand block is left out:
+// the source copy runs on demo data (Demo data tag) and the Local tag's tooltip is per-flavour wording (features.mjs).
+// the filter list scrolls inside a zone whose height depends on the dock (Install app is a declared difference),
+// so lay the sidebar out at full height for this one snapshot (without the dots mark, which is pinned to the
+// sidebar's bottom edge and so moves with the dock), then put it back
+await page.evaluate(() => document.body.classList.add('parity-full-side'));
+await page.addStyleTag({ content: '.parity-full-side .side { height: auto !important; overflow: visible !important } .parity-full-side .side-filters { overflow: visible !important; flex: none !important } .parity-full-side .side::after { display: none !important }' });
+await snap('sidebar', '.side-filters-in');
+await page.evaluate(() => document.body.classList.remove('parity-full-side'));
+await snap('side-nav', '.side-nav');
+await snap('side-dock', '.side-dock');
 // 3b. the session's Engagement and AI summary (saved in the file: no model needed to show them)
 await page.click('#viewSeg [data-view="engagement"]');
 await page.waitForSelector('#engBody .person', { timeout: 15000 });

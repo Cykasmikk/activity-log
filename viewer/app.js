@@ -1041,6 +1041,7 @@ function renderActions() {
 function setView(v) {
   S.view = v; localStorage.setItem('sp.view', v);
   document.querySelectorAll('#viewSeg [data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+  $('#viewTitle').textContent = document.querySelector(`#viewSeg [data-view="${v}"] .nav-label`)?.textContent ?? 'Timeline';
   $('#main').classList.toggle('view-actions', v === 'actions');
   $('#main').classList.toggle('view-sessions', v === 'sessions');
   $('#main').classList.toggle('view-engagement', v === 'engagement');
@@ -1494,7 +1495,49 @@ $('#dayPick').addEventListener('change', (e) => goDay(e.target.value));
 $('#moreBtn').addEventListener('click', loadEarlier);
 $('#newPill').addEventListener('click', () => { window.scrollTo({ top: 0, behavior: motionOK() ? 'smooth' : 'auto' }); render(); $('#main').focus({ preventScroll: true }); });
 window.addEventListener('scroll', () => { if (S.pending && window.scrollY < 80) render(); }, { passive: true });
-$('#viewSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+$('#viewSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view]'); if (!b) return;
+  setView(b.dataset.view);
+  closeSideDrawer();                     // on a phone, choosing a view also closes the navigation drawer
+});
+
+// ------------------------------------------------------------------ sidebar: collapse (desktop) and drawer (phone)
+// Wider than 860px the sidebar is a column you can shrink to a 60px icon rail (#sideToggle, kept in
+// sp.sideCollapsed). At 860px and below it is a slide-over drawer opened from the app bar (#sideDrawerBtn):
+// a scrim behind it, focus moves in, and Escape, the scrim or choosing a view closes it and returns focus.
+const SIDE_KEY = 'sp.sideCollapsed', narrowMQ = matchMedia('(max-width: 860px)');
+const sideOpen = () => $('#layout').classList.contains('side-open');
+function setCollapsed(on, save = false) {
+  $('#layout').classList.toggle('side-collapsed', on);
+  const b = $('#sideToggle'), label = on ? 'Expand sidebar' : 'Collapse sidebar';
+  b.setAttribute('aria-expanded', String(!on)); b.setAttribute('aria-label', label); b.title = label;
+  if (save) { try { if (on) localStorage.setItem(SIDE_KEY, '1'); else localStorage.removeItem(SIDE_KEY); } catch {} }
+}
+function openSideDrawer() {
+  $('#layout').classList.add('side-open'); $('#sideScrim').hidden = false;
+  $('#sideDrawerBtn').setAttribute('aria-expanded', 'true');
+  ($('#viewSeg [aria-pressed="true"]') ?? $('#viewSeg [data-view]')).focus();
+}
+function closeSideDrawer({ focus = true } = {}) {
+  if (!sideOpen()) return;
+  $('#layout').classList.remove('side-open'); $('#sideScrim').hidden = true;
+  $('#sideDrawerBtn').setAttribute('aria-expanded', 'false');
+  if (focus) $('#sideDrawerBtn').focus();
+}
+setCollapsed((() => { try { return localStorage.getItem(SIDE_KEY) === '1'; } catch { return false; } })());
+$('#sideToggle').addEventListener('click', () => { $('#layout').classList.add('side-anim'); setCollapsed(!$('#layout').classList.contains('side-collapsed'), true); });
+$('#sideDrawerBtn').addEventListener('click', () => (sideOpen() ? closeSideDrawer() : openSideDrawer()));
+$('#sideScrim').addEventListener('click', () => closeSideDrawer());
+narrowMQ.addEventListener('change', () => closeSideDrawer({ focus: false }));
+// while the drawer is open, Tab stays inside it
+$('#sidebar').addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || !sideOpen()) return;
+  const f = [...$('#sidebar').querySelectorAll('button, a[href], input, select, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.getClientRects().length);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 $('#jsonBtn').addEventListener('click', () => {
   S.jsonView = !S.jsonView; $('#jsonBtn').setAttribute('aria-pressed', String(S.jsonView));
   $('#actionJson').hidden = !S.jsonView; $('#actionList').hidden = S.jsonView; renderActions();
@@ -1532,6 +1575,7 @@ document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('cli
 document.addEventListener('keydown', (e) => {
   if (!$('#pickerScrim').hidden || !$('#settingsScrim').hidden || !$('#helpScrim').hidden) return;   // dialogs handle their own keys
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
+  if (e.key === 'Escape' && sideOpen()) { e.preventDefault(); closeSideDrawer(); return; }
   if (e.key === 'Escape') { if (!$('#startMenu').hidden) { closeMenu(); $('#startBtn').focus(); } else if (document.querySelector('.drawer.open')) closeAll(); else if (typing) document.activeElement.blur(); return; }
   if ($('#detail').classList.contains('open') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { stepDetail(e.key === 'ArrowLeft' ? -1 : 1); e.preventDefault(); return; }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;

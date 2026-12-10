@@ -156,6 +156,16 @@ No runtime npm dependencies were added.
 - `web/compose.yaml` passes the Harbor/apt build arguments and defaults to Docker Hub on a developer machine.
 - `ai-service.mjs` passes `traceHeaders`/`validateUrl` through to the AI client, and rejects AI
   addresses outside the deployment's policy.
+- **Patina app shell** (all four flavours; `docs/ui-audit.md`): the sidebar now carries the brand (mark,
+  wordmark, Local tag), the five views as vertical rows with Patina line icons (the current one a dissolving well
+  with a sea glass rule), the Applications and Event types filters in their own scrolling zone, and a dock with
+  Settings, Theme, the signed-in account and the shortcut hint. The app bar keeps only the view title (`#viewTitle`,
+  updated by `setView`), search and the live controls (Live/date, Ask AI, recording). The duplicate view switcher
+  left the page header. Wider than 860px, `#sideToggle` collapses the sidebar to a 60px icon rail (kept in
+  `sp.sideCollapsed`); at 860px and below it is a slide-over drawer from `#sideDrawerBtn` with a scrim, focus
+  moved in and kept there, and Escape, the scrim or choosing a view closing it. All existing IDs are kept
+  (`#viewSeg` and its `data-view` buttons, `#settingsBtn`, `#themeBtn`, `#account`, `.tag-local`, …); the installed
+  app's cache is `activity-log-shell-v4`. Parity now snaps the sidebar's filters, navigation and dock separately.
 - **Shared UI in the Patina Design System** (all four flavours and the sign-in screen; details in
   `docs/ui-audit.md`). It replaces the unreleased "2025 metallic minimalist" pass:
   - all eight Patina themes, token for token (Teal, Black, Burgundy and Ink, each with a Deep and a Paper

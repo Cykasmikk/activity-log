@@ -289,6 +289,32 @@ four versions alike; `node test/run.mjs --only parity` reports all flavours matc
   against every surface in all eight themes. The worst case is 4.53:1, so everything is AA.
 - The installable app's cache is `activity-log-shell-v3`.
 
+## App shell: sidebar navigation and a focused app bar
+
+The app bar used to hold eight unrelated controls, and the view switcher sat in the page header next to
+"Activity". The shell is now arranged by purpose, identically in all four versions:
+
+| Area | Holds |
+|---|---|
+| Sidebar, top | Patina mark, *Activity Log*, Local tag (and Demo data), collapse toggle `#sideToggle` |
+| Sidebar, views | `#viewSeg`: Timeline, Actions, Sessions, Engagement, AI summary as rows with line icons; the current view is a dissolving well with a 2px sea glass rule |
+| Sidebar, middle | Applications and Event types, scrolling on their own |
+| Sidebar, dock | Settings + Theme on one row, Install app where offered, the signed-in account card with Sign out, shortcut hint |
+| App bar | drawer button (narrow only), view title `#viewTitle`, search, Live/date, Ask AI, recording status and Start/Stop |
+| Page header | range subtitle and the three stat tiles |
+
+- **Collapse (wider than 860px).** `#sideToggle` (`aria-expanded`, *Collapse sidebar* / *Expand sidebar*)
+  shrinks the sidebar to a 60px rail: the mark, the five view icons, Settings and Theme. Their names stay in the
+  accessibility tree and in tooltips. The choice is kept in `sp.sideCollapsed`.
+- **Drawer (860px and below).** `#sideDrawerBtn` (`aria-controls="sidebar"`, `aria-expanded`) slides the sidebar
+  over the page behind a scrim and moves focus to the current view; Tab stays inside. Escape, a click on the
+  scrim or choosing a view closes it and returns focus to the button.
+- F12 (sign-in expiry alert at `bottom: 24px`) is checked not to overlap the view navigation; F13 (the account is
+  hidden on `S.signedOut`) is unchanged, now in the dock.
+- New checks in `test/ui/enterprise-ux.mjs`: view rows switch views and retitle the app bar; collapse, reload,
+  expand with the keyboard; the phone drawer (open, Escape, scrim, choose a view); no overflow at 375 and 1360px.
+  New screenshots: `desktop-collapsed.png`, `mobile-drawer.png`; `oidc-account-badge.png` now shows the dock.
+
 ## Not covered
 
 - Real PingFederate, real LiteLLM/vLLM and a real cluster: the suite uses a mock IdP and a fake model.
