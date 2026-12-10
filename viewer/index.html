@@ -296,48 +296,106 @@
       <div><h2 id="settingsTitle">Settings</h2><p id="settingsSub">Stored on this PC in <code>viewer-settings.json</code>.</p></div>
       <button class="icon-btn" id="settingsClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
-    <div class="picker-body">
-      <div id="setBrowser" hidden>
-        <p class="set-label">Where sessions are kept</p>
-        <p class="set-help">Inside this browser profile (the extension’s own storage). Nothing is uploaded. Removing the extension deletes them, so use <b>JSON</b> on a session in the Sessions tab to keep a copy as a file.</p>
-        <p class="set-help"><a href="#" data-help="storage">How much space will I need?</a></p>
-        <p class="help-yours" id="setUsage"></p>
+    <div class="set-layout">
+      <div class="set-tabs" id="setTabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+        <button class="set-tab" id="tabAi" type="button" role="tab" aria-selected="false" aria-controls="paneAi" tabindex="-1" data-tab="ai"><svg class="ic"><use href="#i-sparkle"/></svg><span>AI model</span><i class="tab-dot" id="aiDot" data-state="off" aria-hidden="true"></i></button>
+        <button class="set-tab" id="tabStorage" type="button" role="tab" aria-selected="false" aria-controls="paneStorage" tabindex="-1" data-tab="storage"><svg class="ic"><use href="#i-folder"/></svg><span>Storage</span></button>
+        <button class="set-tab" id="tabPlat" type="button" role="tab" aria-selected="false" aria-controls="panePlat" tabindex="-1" data-tab="plat"><svg class="ic"><use href="#i-window"/></svg><span>Sites &amp; apps</span></button>
+        <button class="set-tab" id="tabCaps" type="button" role="tab" aria-selected="false" aria-controls="paneCaps" tabindex="-1" data-tab="caps"><svg class="ic"><use href="#i-check"/></svg><span>Capabilities</span></button>
       </div>
-      <div id="setFolder">
-      <label class="set-label" for="setDir">Save sessions in</label>
-      <p class="set-help">Each recording is saved here as a <code>.json</code> file (to load or share) and a <code>.txt</code> log. Use any folder on this PC, a USB drive or a synced folder such as OneDrive. <a href="#" data-help="storage">How much space will I need?</a></p>
-      <div class="set-row">
-        <input id="setDir" type="text" spellcheck="false" autocomplete="off">
-        <button class="btn" id="setBrowse" type="button"><svg class="ic"><use href="#i-folder"/></svg>Browse…</button>
+      <div class="picker-body set-panes">
+        <section class="set-pane" id="paneAi" role="tabpanel" aria-labelledby="tabAi" tabindex="0" hidden>
+          <div class="set-ai" id="setAi">
+            <div class="ai-card" id="aiCard" data-state="off" aria-live="polite">
+              <i class="ai-card-dot" aria-hidden="true"></i>
+              <div class="ai-card-text"><b id="aiCardTitle">Not connected</b><small id="aiCardSub">Connect an OpenAI-compatible endpoint to turn on Ask AI, Engagement and AI summary.</small></div>
+            </div>
+            <fieldset class="set-group">
+              <legend class="set-label">Endpoint</legend>
+              <div class="field">
+                <label for="aiUrl">Endpoint URL</label>
+                <div class="field-row">
+                  <input id="aiUrl" type="url" aria-describedby="aiUrlHint aiMsg" spellcheck="false" autocomplete="off" placeholder="https://litellm.example.com/v1">
+                  <button class="btn" id="aiFetchModels" type="button"><span class="spin" aria-hidden="true"></span><svg class="ic"><use href="#i-download"/></svg><span class="lbl">Fetch models</span></button>
+                </div>
+                <small class="field-hint" id="aiUrlHint">OpenAI-compatible <code>/v1</code> address: LiteLLM or vLLM for teams, Ollama (<code>http://localhost:11434/v1</code>) for testing.</small>
+              </div>
+              <div class="field">
+                <label for="aiKey">API key</label>
+                <div class="field-row field-secret">
+                  <input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="none" aria-describedby="aiKeyNote">
+                  <button class="icon-btn key-toggle" id="aiKeyToggle" type="button" aria-pressed="false" aria-label="Show key" title="Show key"><svg class="ic"><use href="#i-eye"/></svg></button>
+                </div>
+                <small class="field-hint" id="aiKeyNote">Optional. Sent only to this endpoint, never shown again.</small>
+              </div>
+            </fieldset>
+            <fieldset class="set-group">
+              <legend class="set-label">Models</legend>
+              <div class="field">
+                <label for="aiModelSelect">Primary model</label>
+                <select id="aiModelSelect" class="select"><option value="">Fetch models from endpoint…</option><option value="__custom__">Custom model ID…</option></select>
+                <input id="aiModel" class="custom-id" type="text" spellcheck="false" autocomplete="off" placeholder="Model ID, e.g. qwen3:8b" aria-label="Custom model ID" hidden>
+                <small class="field-hint" id="aiModelHint">Used by Ask AI, Engagement and AI summary.</small>
+              </div>
+              <div class="field">
+                <label for="aiVisionSelect">Vision model</label>
+                <select id="aiVisionSelect" class="select"><option value="">Same as primary model</option><option value="__custom__">Custom vision model…</option></select>
+                <input id="aiVision" class="custom-id" type="text" spellcheck="false" autocomplete="off" placeholder="Vision model ID" aria-label="Custom vision model ID" hidden>
+                <small class="field-hint">Reads screenshots and finds profile pictures.</small>
+              </div>
+              <label class="switch-row" id="aiLocalRow">
+                <input type="checkbox" role="switch" id="aiLocal">
+                <span class="switch" aria-hidden="true"></span>
+                <span class="switch-text"><b>Runs locally on this machine</b><small>Changes what the Ask AI privacy notice says about where your questions go.</small></span>
+              </label>
+            </fieldset>
+            <div class="set-actions set-ai-tools">
+              <button class="btn" id="aiTest" type="button">Test connection</button>
+              <button class="btn btn-primary" id="aiSave" type="button">Save model</button>
+              <button class="btn btn-ghost" id="aiClear" type="button">Disconnect</button>
+              <span class="set-ai-msg" id="aiMsg" role="status"></span>
+            </div>
+          </div>
+        </section>
+        <section class="set-pane" id="paneStorage" role="tabpanel" aria-labelledby="tabStorage" tabindex="0" hidden>
+          <div id="setBrowser" hidden>
+            <p class="set-label">Where sessions are kept</p>
+            <p class="set-help">Inside this browser profile (the extension’s own storage). Nothing is uploaded. Removing the extension deletes them, so use <b>JSON</b> on a session in the Sessions tab to keep a copy as a file.</p>
+            <div class="usage-card">
+              <p class="help-yours" id="setUsage"></p>
+              <div class="usage-bar" id="setUsageBar" role="meter" aria-label="Storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i id="setUsageFill"></i></div>
+            </div>
+            <p class="set-help"><a href="#" data-help="storage">How much space will I need?</a></p>
+          </div>
+          <div id="setFolder">
+          <label class="set-label" for="setDir">Save sessions in</label>
+          <p class="set-help">Each recording is saved here as a <code>.json</code> file (to load or share) and a <code>.txt</code> log. Use any folder on this PC, a USB drive or a synced folder such as OneDrive. <a href="#" data-help="storage">How much space will I need?</a></p>
+          <div class="set-row">
+            <input id="setDir" type="text" spellcheck="false" autocomplete="off">
+            <button class="btn" id="setBrowse" type="button"><svg class="ic"><use href="#i-folder"/></svg>Browse…</button>
+          </div>
+          <p class="set-help" id="setDefault"></p>
+          <label class="set-check"><input type="checkbox" id="setMove" checked> Move my existing sessions to the new folder</label>
+          </div>
+          <p class="set-warn" id="setWarn" role="alert" hidden></p>
+        </section>
+        <section class="set-pane" id="panePlat" role="tabpanel" aria-labelledby="tabPlat" tabindex="0" hidden>
+          <div class="set-plat" id="setPlat">
+            <p class="set-label">Sites and apps</p>
+            <p class="set-help">The AI decides which ones are places where people talk to or publish to other people (these feed Engagement). Switch any it got wrong; your choice is kept.</p>
+            <ul class="plat-list" id="platList"></ul>
+            <div class="pane-empty" id="platEmpty" hidden>
+              <svg class="ic"><use href="#i-window"/></svg>
+              <b>No sites or apps yet</b>
+              <span>They appear here after the AI model has looked at a recording, so you can correct which ones count as social.</span>
+            </div>
+          </div>
+        </section>
+        <section class="set-pane" id="paneCaps" role="tabpanel" aria-labelledby="tabCaps" tabindex="0" hidden>
+          <p class="set-label set-caps-title">What this version can do</p>
+          <ul class="set-caps" id="setCaps"></ul>
+        </section>
       </div>
-      <p class="set-help" id="setDefault"></p>
-      <label class="set-check"><input type="checkbox" id="setMove" checked> Move my existing sessions to the new folder</label>
-      </div>
-      <div class="set-ai" id="setAi">
-        <p class="set-label">AI model</p>
-        <p class="set-help">Engagement, AI summary and Ask AI use an OpenAI-compatible model: LiteLLM (or vLLM) for teams, or Ollama on this computer for testing (<code>http://localhost:11434/v1</code>). What those features need from your activity is sent to this model.</p>
-        <div class="set-grid">
-          <label for="aiUrl">Address</label><input id="aiUrl" type="url" aria-describedby="aiMsg" spellcheck="false" autocomplete="off" placeholder="https://litellm.example.com/v1">
-          <label for="aiKey">Key</label><input id="aiKey" type="password" autocomplete="off" placeholder="none">
-          <label for="aiModel">Model</label><input id="aiModel" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. qwen3.8:27b">
-          <label for="aiVision">Model that sees pictures</label><input id="aiVision" type="text" spellcheck="false" autocomplete="off" placeholder="same as above">
-        </div>
-        <label class="set-check"><input type="checkbox" id="aiLocal"> This model runs on this computer</label>
-        <div class="set-row set-ai-tools">
-          <button class="btn btn-sm" id="aiTest" type="button">Test</button>
-          <button class="btn btn-sm" id="aiSave" type="button">Save model</button>
-          <button class="btn btn-sm" id="aiClear" type="button">Disconnect</button>
-          <span class="set-ai-msg" id="aiMsg" role="status"></span>
-        </div>
-      </div>
-      <div class="set-plat" id="setPlat" hidden>
-        <p class="set-label">Sites and apps</p>
-        <p class="set-help">The AI decides which ones are places where people talk to or publish to other people (these feed Engagement). Switch any it got wrong; your choice is kept.</p>
-        <ul class="plat-list" id="platList"></ul>
-      </div>
-      <p class="set-label set-caps-title">What this version can do</p>
-      <ul class="set-caps" id="setCaps"></ul>
-      <p class="set-warn" id="setWarn" role="alert" hidden></p>
     </div>
     <div class="picker-foot">
       <button class="btn" id="setReset" type="button">Use default</button>

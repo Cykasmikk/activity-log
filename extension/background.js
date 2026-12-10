@@ -156,7 +156,7 @@ const { api, snapshot, prune, live, noteFrame } = createEventApi({
     },
     async storage() {
       const est = await navigator.storage.estimate().catch(() => ({}));
-      return { kind: 'browser', label: 'this browser', usage: est.usage ?? null };
+      return { kind: 'browser', label: 'this browser', usage: est.usage ?? null, quota: est.quota ?? null };
     },
   },
 });

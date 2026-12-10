@@ -32,7 +32,7 @@ export const json = (code, body, headers = {}) => new Response(JSON.stringify(bo
 const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : fb);
 const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
 
-export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, featureOpts = null, log = console }) {
+export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console }) {
   const getState = () => state.get();
   const setState = (x) => state.set(x);
 
@@ -133,7 +133,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   const recent = [];
   const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
   const svc = createAiService({
-    flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
+    flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
     sessions: {
       get: (id) => db.get('sessions', id),
       update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s); } }),
@@ -211,7 +211,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (p === '/api/settings') {
       const where = await recorder.storage();
       if (method !== 'GET') return json(400, { error: `Sessions are kept in ${where.label}; there is no folder to choose.` });
-      return json(200, { storage: where.kind, sessionsDir: where.label, usage: where.usage ?? null, sessions: await db.count('sessions'),
+      return json(200, { storage: where.kind, sessionsDir: where.label, usage: where.usage ?? null, quota: where.quota ?? null, sessions: await db.count('sessions'),
         isDefault: true, canPick: false, recording: (await getState()).recording });
     }
     if (p === '/api/recording' && method === 'POST') {

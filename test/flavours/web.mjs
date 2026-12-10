@@ -93,7 +93,7 @@ await p.screenshot({ path: `${OUT}/web-03-session.png` });
 
 // settings: kept in the container, nothing to choose
 await p.evaluate(() => openSettings());
-await p.waitForSelector('#setCaps li');
+await p.click('#tabStorage'); await p.waitForSelector('#setBrowser .set-help');
 const set = await p.evaluate(() => ({ browser: !$('#setBrowser').hidden, folder: !$('#setFolder').hidden, sub: $('#settingsSub').textContent, help: $('#setBrowser .set-help').textContent }));
 ok(set.browser && !set.folder && /container/.test(set.sub) && /data volume/.test(set.help), `settings: stored in the container (${set.sub})`);
 await p.screenshot({ path: `${OUT}/web-04-settings.png` });
@@ -120,7 +120,11 @@ const fake = await startFakeAi();
 try {
   await p.evaluate(() => openSettings());
   await p.waitForSelector('#aiUrl');
-  await p.fill('#aiUrl', fake.url); await p.fill('#aiModel', 'fake-model'); await p.fill('#aiKey', 'sk-test-secret');
+  await p.fill('#aiUrl', fake.url); await p.fill('#aiKey', 'sk-test-secret');
+  await p.click('#aiFetchModels');                     // the model is picked from the endpoint's list
+  await p.waitForFunction(() => [...$('#aiModelSelect').options].some((o) => o.value === 'fake-model'), null, { timeout: 8000 });
+  await p.selectOption('#aiModelSelect', 'fake-model');
+  ok(await p.inputValue('#aiModel') === 'fake-model', 'Settings › AI model: the model is picked from the endpoint’s list');
   await p.click('#aiTest'); await p.waitForFunction(() => /Works/.test($('#aiMsg').textContent), null, { timeout: 8000 });
   ok(true, 'Settings › AI model: Test works');
   await p.click('#aiSave'); await p.waitForFunction(() => /Connected/.test($('#aiMsg').textContent), null, { timeout: 8000 });

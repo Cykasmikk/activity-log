@@ -165,21 +165,55 @@ they're relevant. The cross-flavour parity run still reports "all flavours match
 | AI model › Save model | KEEP | "Connected"; Disconnect appears. |
 | AI model › Disconnect | KEEP | Clears the saved model. |
 | AI model › egress refusal (production) | KEEP | Server answers 400 `ai_egress`; the Address is marked invalid, focused, described by the message, which says to use the address the administrator gave for this region; editing clears the mark; an allowed internal address saves. |
-| This model runs on this computer | **SIMPLIFY S4** | Tested: it only decides what Ask AI tells you ("nothing leaves it" vs "your question … is sent there"). In the production container the model is never on the user's computer, so the box should be hidden or worded "inside this deployment" when egress is enforced. Not changed: needs an owner decision on wording. |
+| This model runs on this computer | **SIMPLIFIED (S4)** | Now a switch, *Runs locally on this machine*, with the Ask AI privacy notice it changes spelled out. Hidden when the deployment enforces the AI egress policy (`/api/ai` says `managed: true`), where the model is never on the user's computer. |
 | What this version can do | KEEP | Every mark has a spoken Yes/Partly/No; the reasons explain the gaps. |
 | Sites and apps toggles | KEEP | Switching saves immediately. |
 | Keep screenshots / privacy toggles | KEEP | Saved through the same settings call. |
 | Focus trap / Escape | KEEP | Escape closes; focus returns to the Settings button. |
 
+### Settings overhaul (live model picker)
+
+The user rejected the Settings dialog ("free text for model selection? do better"). It is now a 780 px
+two-pane dialog, the same in all four versions:
+
+| Control | Grade | What changed |
+|---|---|---|
+| Tab rail (AI model, Storage, Sites & apps, Capabilities) | NEW | `role="tablist"`, roving focus, Arrow keys / Home / End, panels labelled. Becomes a sideways strip under 720 px. Opens on Storage where a folder can be chosen (Windows), on AI model elsewhere; *Change folder* and AI prompts open the matching tab. |
+| AI model status card + tab dot | NEW | *Connected · model on host*, *Not connected*, *Not answering* or *Model not listed*; dot green / neutral / red; the tab's accessible name includes the state. |
+| Endpoint URL + Fetch models | NEW | The server lists the endpoint's `GET /models` (`POST /api/ai {listModels}`, egress policy applied). Also runs when Settings opens and when you leave the field. A 400 `ai_egress` marks and focuses the field. |
+| API key + Show/Hide | NEW | `aria-pressed` toggle; *Saved — leave blank to keep it* when a key is stored. |
+| Primary model | **FIX** (was free text) | A picker of the endpoint's models (sorted, at most 200). Also lists the saved model if the endpoint doesn't, and *Custom model ID…*, which shows the text box only when chosen or when nothing is listed. |
+| Vision model | **FIX** (was free text) | *Same as primary model* by default, the same list, *Custom vision model…*. |
+| Test connection / Save model / Disconnect | KEEP | One action bar; Test also refreshes the list. |
+| Storage | KEEP + NEW | Usage card with a meter (used vs. free space on the volume or browser quota) and the *How much space* link. The Windows folder picker is unchanged. |
+| Sites & apps | FIX | An empty-state note instead of a missing section. |
+| Fetch models while a quiet fetch runs | FIX | Clicking Fetch straight after typing the address used to be swallowed by the fetch started on leaving the field. That fetch is now skipped when focus moves to Fetch / Test / Save, and the button stays clickable. |
+
+### Branded sign-in screen (web container)
+
+The user asked "where's the sign in screen?": before, `oidc` bounced straight to PingFederate and `basic`
+used the browser's own password box. `GET /auth/signin` (`web/signin.mjs`) is now one self-contained,
+script-free page in the metallic look, dark or light following the OS, with the region pill:
+
+| State | Grade | Finding |
+|---|---|---|
+| Start (oidc) | NEW | *Sign in with PingIdentity SSO* → `/auth/login?return=…`. It is the first thing Tab reaches. |
+| Start (basic) | NEW | A password form with a one-off form token and same-origin check. 10 wrong tries per client per 5 minutes, then 429. Success sets an HMAC-signed HttpOnly SameSite=Lax cookie. Curl/API clients keep HTTP Basic. |
+| Signed out | **FIX** | Sign out used to land on PingFederate's own page. It now returns to *You have been signed out* with *Sign in again* and does not sign in again automatically. |
+| Access restricted (403) | **FIX** | Was raw JSON. Now a card explaining the account isn't in an authorized group, with *Try another account* (`prompt=login`). |
+| Cancelled / failed / expired / unavailable (503) | **FIX** | Were raw JSON on `/auth/callback`. Browsers now land on a readable card with *Try again*; API clients still get JSON. |
+| Wrong password (basic) | NEW | Re-rendered with the error, field `aria-invalid` and described. |
+| Basic-mode badge | NEW | *Shared password* with Sign out in the top bar. |
+
 ### Sign-in and error states
 
 | State | Grade | Finding |
 |---|---|---|
-| First visit (OIDC) | KEEP | Redirects through PingFederate (PKCE S256, one code exchange) and back. |
+| First visit (OIDC) | **CHANGED** | Lands on the sign-in screen; *Sign in with PingIdentity SSO* goes through PingFederate (PKCE S256, one code exchange) and back to the page asked for. |
 | Sign-in expired alert + Sign in again | KEEP | Returns through PingFederate to the same page; the alert goes. |
 | Status pill / timeline while signed out | FIX (F9, F10) | |
 | Alert position & stale account badge | FIX (F12, F13) | Moved `#authAlert` to `bottom: 24px` (no tab overlap) and hid `#account` immediately on `signedOut()`. |
-| Sign out | KEEP | `POST /auth/logout`, PingFederate end-session with `post_logout_redirect_uri`, no session cookie left. |
+| Sign out | KEEP | `POST /auth/logout`, PingFederate end-session with `post_logout_redirect_uri` = `/auth/signin?signed_out=1`, no session cookie left. |
 
 ### Responsive
 
@@ -202,6 +236,12 @@ Rendered after the fixes by `node test/ui/enterprise-ux.mjs`, in `test/.out/ui-a
 | `oidc-account-badge.png` | App bar signed in through PingIdentity: initials, name, Sign out |
 | `oidc-session-expired.png` | Sign-in expired: alert, Signed out pill, timeline asking to sign in again |
 | `desktop-timeline-light.png` | 1360 px, light theme chosen with the theme button, live timeline |
+| `settings-redesign.png` | Settings › AI model: status card, endpoint + Fetch models, key, model pickers from `/v1/models` |
+| `settings-storage.png` / `settings-capabilities.png` | Settings › Storage (usage card + meter) and › Capabilities |
+| `signin-oidc-dark.png` / `signin-oidc-light.png` | The sign-in screen (OIDC, region east), OS dark and light |
+| `signin-oidc-signed-out.png` | After Sign out: *You have been signed out* |
+| `signin-oidc-forbidden.png` / `signin-oidc-failed.png` | Access restricted (dark) and sign-in failed (light) cards |
+| `signin-basic-error.png` | Shared-password sign-in after a wrong password (light) |
 
 ## Visual redesign: 2025 metallic minimalist
 

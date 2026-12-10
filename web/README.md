@@ -52,7 +52,7 @@ Booleans accept `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`; anything else i
 | Variable | Default | |
 |---|---|---|
 | `OIDC_MODE` | see below | `none`, `basic`, `proxy` or `oidc` |
-| `AL_PASSWORD` | *(empty)* | `basic` mode: the browser asks for it (any user name). At least 12 characters in a production region. |
+| `AL_PASSWORD` | *(empty)* | `basic` mode: typed on the sign-in screen (browsers) or sent as HTTP Basic (API clients, any user name). At least 12 characters in a production region. |
 | `OIDC_ISSUER_URL` | | `oidc`: the PingFederate issuer, e.g. `https://sso.corp.internal` (https only) |
 | `OIDC_CLIENT_ID` | | `oidc`: the client registered for this region, e.g. `activity-log-east` |
 | `OIDC_CLIENT_SECRET` | *(empty)* | `oidc`: client secret (from the secret store; empty for a public client) |
@@ -62,7 +62,7 @@ Booleans accept `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`; anything else i
 | `OIDC_REQUIRED_GROUPS` | *(empty)* | `oidc`, `proxy`: comma-separated; a user must be in at least one |
 | `OIDC_USER_HEADER` | `x-forwarded-user` | `proxy`: header the proxy puts the user in |
 | `OIDC_GROUPS_HEADER` | `x-forwarded-groups` | `proxy`: header the proxy puts the groups in |
-| `AL_SESSION_SECRET` | | `oidc`: at least 32 characters (e.g. `openssl rand -base64 48`); signs the session and login cookies |
+| `AL_SESSION_SECRET` | | `oidc` (required): at least 32 characters (e.g. `openssl rand -base64 48`); signs the session and login cookies. `basic` (optional): signs the password session cookie so sessions survive a restart; without it a key made at start-up is used. |
 
 When `OIDC_MODE` isn't set: `oidc` if `OIDC_ISSUER_URL` is set, else `basic` if `AL_PASSWORD` is
 set, else `none`. With no `OIDC_*` or `REGION` variables everything works exactly as before:
@@ -71,7 +71,7 @@ localhost only, optionally with a password.
 | Mode | Use it for | How it works |
 |---|---|---|
 | `none` | Your own machine | No sign-in. Refused at start-up together with `AL_HOSTS` or a production `REGION`. |
-| `basic` | A small shared install | HTTP Basic with `AL_PASSWORD`, compared in constant time. |
+| `basic` | A small shared install | Browsers: the sign-in screen's password form (one-off form token in a SameSite=Strict cookie, same-origin check, 10 wrong passwords per client per 5 minutes, then 429), then an 8-hour HMAC-SHA256-signed session cookie (HttpOnly, SameSite=Lax; `Secure` and `__Host-` on https). Changing `AL_PASSWORD` signs everyone out. API clients: HTTP Basic as before, compared in constant time. |
 | `proxy` | Behind Istio + PingAccess (or another authenticating proxy) | Trusts `OIDC_USER_HEADER` / `OIDC_GROUPS_HEADER`. Only run it where the mesh guarantees the proxy set them and stripped them from client requests (STRICT mTLS + AuthorizationPolicy, as in `deploy/k8s`). |
 | `oidc` | PingIdentity (PingFederate) on-prem | Browsers: Authorization Code + PKCE (S256) via `/auth/login` → `/auth/callback`, then an 8-hour HMAC-SHA256-signed session cookie (HttpOnly, SameSite=Lax; `Secure` and `__Host-` on https). API clients: `Authorization: Bearer <JWT>` from the same issuer. |
 
@@ -82,17 +82,28 @@ OIDC details:
   so PingFederate key rotation needs no restart.
 - Tokens: RS256/384/512 or ES256/384/512 only (never `none` or HS*), key type must match, exact
   `iss` and `aud`, `exp`/`nbf`/`iat` with 60 s skew, nonce and `azp` on sign-in, required groups.
-- Routes: `GET /auth/login?return=/path` (same-site paths only), `GET /auth/callback`,
+- Routes: `GET /auth/signin` (the sign-in screen), `GET /auth/login?return=/path` (same-site paths only;
+  `prompt=login` makes PingFederate ask again, for *Try another account*), `GET /auth/callback`,
   `GET|POST /auth/logout` (clears the cookie and goes to PingFederate's end-session endpoint with
-  `post_logout_redirect_uri` = the site root), `GET /auth/me` (who is signed in, as JSON).
-- Opening a page without a session redirects to sign-in; API calls answer `401 {"error":"not signed in"}`
-  (the page then shows *Your sign-in has expired* with **Sign in again**), and a user outside the
-  required groups gets `403`.
-- Signed-in browsers (`oidc` and `proxy`) see their name and **Sign out** in the top bar; the server
-  adds `account: { name, signOut, signIn }` to `/api/status` only for them.
+  `post_logout_redirect_uri` = `/auth/signin?signed_out=1`), `GET /auth/me` (who is signed in, as JSON).
+- Opening a page without a session redirects to `/auth/signin?return=<path>`; API calls answer
+  `401 {"error":"not signed in"}` (the page then shows *Your sign-in has expired* with **Sign in again**),
+  and a user outside the required groups gets `403` (JSON for API clients, the *Access restricted* screen
+  for browsers).
+- Signed-in browsers (`oidc`, `proxy`, and `basic` through the sign-in screen) see their name and
+  **Sign out** in the top bar; the server adds `account: { name, signOut, signIn }` to `/api/status` only for them.
+
+The sign-in screen (`web/signin.mjs`, modes `oidc` and `basic`) is one self-contained page in the app's
+metallic look, dark or light following the operating system, with the region pill. It has no script and
+loads nothing (served with `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'`).
+States: start (*Sign in with PingIdentity SSO*, or the password form), `?signed_out=1` (*You have been
+signed out*, no automatic sign-in), and `?error=forbidden|refused|expired|failed|unavailable` (403 and 503
+for the first and last; each with *Try again* or *Try another account*). Browser sign-in failures on
+`/auth/callback` land here; API clients still get JSON. Unknown error codes are ignored and the return
+path is same-site only.
 
 Register in PingFederate, per region: redirect URI `https://activity-<region>.corp.internal/auth/callback`,
-post-logout redirect URI `https://activity-<region>.corp.internal/`, grant type authorization code
+post-logout redirect URI `https://activity-<region>.corp.internal/auth/signin?signed_out=1`, grant type authorization code
 with PKCE required, scopes `openid profile email`, and a `groups` claim (see
 [docs/jira-onboarding.md](../docs/jira-onboarding.md), AL-3).
 

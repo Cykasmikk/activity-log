@@ -52,6 +52,9 @@ export async function startMockIdp({ clientId, clientSecret, audience = clientId
     }
     if (u.pathname === '/idp/startSLO.ping') {
       st.endSession.push(Object.fromEntries(u.searchParams));
+      // like PingFederate: back to the client's post_logout_redirect_uri when one is given
+      const back = u.searchParams.get('post_logout_redirect_uri');
+      if (back && /^https?:\/\//.test(back)) { res.writeHead(302, { Location: back }); return res.end(); }
       res.writeHead(200, { 'Content-Type': 'text/html' });
       return res.end('<!doctype html><title>Signed out</title><h1>You are signed out of PingFederate</h1>');
     }

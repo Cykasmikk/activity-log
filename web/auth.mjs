@@ -1,7 +1,9 @@
 // Who may use the web container. One interface, four modes (cfg.auth.mode, see config.mjs):
 //
 //   none   nobody is asked (this machine only; what the parity tests run)
-//   basic  AL_PASSWORD over HTTP Basic, any user name (the long-standing behaviour)
+//   basic  AL_PASSWORD: API clients send HTTP Basic (any user name, the long-standing behaviour); browsers get the
+//          branded /auth/signin page, POST the password (form token + same-origin check, failures rate-limited)
+//          and carry an HMAC-SHA256-signed HttpOnly SameSite=Lax session cookie
 //   proxy  an authenticating proxy (Istio + PingAccess, oauth2-proxy) puts the user and groups in headers
 //   oidc   OpenID Connect against an on-prem PingIdentity (PingFederate) server:
 //            - API clients send `Authorization: Bearer <JWT access token>` (aud = OIDC_AUDIENCE)
@@ -16,10 +18,15 @@
 //   await auth.start();                      // oidc: discovery + JWKS (retries in the background on failure)
 //   auth.isReady()                           // for /readyz
 //   await auth.authenticate(req)             // → { ok: true, user } | { ok: false, status, headers, body, login? }
-//   auth.handles(pathname) / await auth.handle(req, url)   // /auth/login|callback|logout|me → { status, headers, body }
+//   auth.handles(pathname) / await auth.handle(req, url)   // /auth/signin|login|callback|logout|me → { status, headers, body }
+//   auth.failurePage(r)                                     // a refused browser page view (403/503) → the styled page, or null
+//
+// Browsers (Accept: text/html) see the sign-in page (web/signin.mjs) for every sign-in state and error; API clients
+// keep getting JSON / HTTP challenges exactly as before.
 //
 // `req` only needs `headers` (Node's lower-cased IncomingHttpHeaders). No dependencies: node:crypto only.
 import crypto from 'node:crypto';
+import { renderSignin, SIGNIN_CSP } from './signin.mjs';
 
 export const ALGS = Object.freeze({
   RS256: { kty: 'RSA', hash: 'sha256' }, RS384: { kty: 'RSA', hash: 'sha384' }, RS512: { kty: 'RSA', hash: 'sha512' },
@@ -31,6 +38,8 @@ const MAX_TOKEN = 16 * 1024;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const CONTROL = /[\x00-\x1f\x7f]/;
 const BASIC_CHALLENGE = 'Basic realm="Activity Log", charset="UTF-8"';
+const SIGNIN_ERRORS = new Set(['forbidden', 'refused', 'expired', 'failed', 'unavailable']);
+const SIGNED_OUT = '/auth/signin?signed_out=1';
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
 export class AuthError extends Error {
@@ -50,6 +59,9 @@ const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest
 const sameSecret = (a, b, key) => crypto.timingSafeEqual(hmac(key, String(a)), hmac(key, String(b)));
 const header = (req, name) => { const v = req?.headers?.[name]; return Array.isArray(v) ? v[0] : v; };
 const json = (status, body, headers = {}) => ({ status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }, body: JSON.stringify(body) });
+const wantsHtml = (req) => /text\/html/i.test(String(header(req, 'accept') ?? ''));
+// https as the browser sees it: TLS here, or the mesh/ingress said so (a lie only makes this client's cookie unusable)
+const isHttps = (req) => req?.socket?.encrypted === true || /^https$/i.test(String(header(req, 'x-forwarded-proto') ?? '').split(',')[0].trim());
 const redirect = (location, cookies = []) => ({ status: 302, headers: { Location: location, 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}) }, body: '' });
 
 export function parseCookies(h) {
@@ -85,6 +97,22 @@ export function createAuthProvider(cfg, {
   const inGroups = (groups) => !required.length || required.some((g) => groups.includes(g));
   const forbidden = () => ({ ok: false, status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'your account is not in a group allowed to use Activity Log' }) });
   const fail = (r) => ({ ok: false, ...r });
+  const seal = (key, obj) => { const p = b64u(JSON.stringify(obj)); return `${p}.${b64u(hmac(key, p))}`; };
+  function unseal(key, value) {
+    const [p, mac, extra] = String(value ?? '').split('.');
+    if (!p || !mac || extra !== undefined || !B64URL.test(p) || !B64URL.test(mac)) return null;
+    const want = hmac(key, p), got = Buffer.from(mac, 'base64url');
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+    try { const o = JSON.parse(Buffer.from(p, 'base64url').toString()); return o && typeof o === 'object' && typeof o.exp === 'number' && o.exp > now() ? o : null; } catch { return null; }
+  }
+
+  // the styled sign-in page (web/signin.mjs) in one of its states, served with its own strict CSP
+  const page = (status, state, { returnTo = '/', csrf = '', headers = {} } = {}) => ({
+    status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': SIGNIN_CSP, ...headers },
+    body: renderSignin({ mode, region: cfg.region ?? 'local', returnTo, state, csrf }),
+  });
+  const failurePage = (r) => (r?.status === 403 ? page(403, 'forbidden')
+    : r?.status === 503 ? page(503, 'unavailable', { headers: { 'Retry-After': '5' } }) : null);
 
   // ---------------------------------------------------------------- none / basic / proxy
   if (mode === 'none') {
@@ -93,13 +121,117 @@ export function createAuthProvider(cfg, {
   }
   if (mode === 'basic') {
     const want = cfg.password;
+    // Session cookies are signed with AL_SESSION_SECRET when set (sessions survive restarts), else a key made at start.
+    // The password is mixed in, so changing AL_PASSWORD signs every browser out.
+    const sessKey = hmac(a.sessionSecret ? hmac(a.sessionSecret, 'activity-log/basic-session/v1') : crypto.randomBytes(32), want);
+    const NAMES = ['__Host-al_session', 'al_session'];
+    const CSRF = 'al_csrf';
+    const sessName = (req) => (isHttps(req) ? NAMES[0] : NAMES[1]);
+    const ck = (req, name, value, maxAgeS, scope = '; Path=/; SameSite=Lax') => `${name}=${value}${scope}; HttpOnly${isHttps(req) ? '; Secure' : ''}; Max-Age=${maxAgeS}`;
+    const csrfCookie = (req, v, maxAgeS) => ck(req, CSRF, v, maxAgeS, '; Path=/auth; SameSite=Strict');
+    const user = Object.freeze({ sub: 'password', name: 'Password user', groups: [], via: 'basic-session' });
+
+    // failed passwords per client: 10 per 5 minutes, then even the right one waits
+    const WINDOW_MS = 5 * 60_000, MAX_TRIES = 10, tries = new Map();
+    // the client: the peer address, or, when the peer is this pod's own sidecar (loopback), the address the mesh
+    // appended to X-Forwarded-For. A directly connected client can't dodge the limit by inventing the header.
+    const clientOf = (req) => {
+      const peer = String(req?.socket?.remoteAddress ?? '?');
+      if (!/^(127\.|::1$|::ffff:127\.)/.test(peer)) return peer;
+      return String(header(req, 'x-forwarded-for') ?? '').split(',').map((x) => x.trim()).filter(Boolean).at(-1) ?? peer;
+    };
+    const limited = (k) => { const t = tries.get(k); return !!t && now() - t.since < WINDOW_MS && t.n >= MAX_TRIES; };
+    const failedTry = (k) => {
+      const t = tries.get(k);
+      if (t && now() - t.since < WINDOW_MS) { t.n++; return; }
+      if (tries.size >= 10_000) for (const [key, v] of tries) if (now() - v.since >= WINDOW_MS) tries.delete(key);
+      if (tries.size < 10_000) tries.set(k, { n: 1, since: now() });
+    };
+
+    // null = no session cookie, false = one that is no longer valid (expired, forged, password changed)
+    function session(req) {
+      const c = parseCookies(header(req, 'cookie'));
+      for (const n of NAMES) {
+        if (c[n] === undefined) continue;
+        const s = unseal(sessKey, c[n]);
+        return s && s.v === 1 && s.sub === 'password' ? s : false;
+      }
+      return null;
+    }
+    // Sec-Fetch-Site is set by the browser itself (pages can't forge it). Without it, Origin must be this host. Origin
+    // "null" is what our own form sends under Referrer-Policy: no-referrer, so it is left to the form token (which
+    // lives in a SameSite=Strict cookie another site's page can't make the browser send).
+    function sameOrigin(req) {
+      const site = header(req, 'sec-fetch-site');
+      if (site !== undefined) return site === 'same-origin';
+      const origin = header(req, 'origin');
+      if (origin === undefined || origin === 'null') return true;
+      try { return new URL(origin).host === String(header(req, 'host') ?? ''); } catch { return false; }
+    }
+    async function readForm(req, max = 4096) {
+      if (!/^application\/x-www-form-urlencoded\b/i.test(String(header(req, 'content-type') ?? ''))) return null;
+      if (typeof req?.[Symbol.asyncIterator] !== 'function') return null;
+      const chunks = []; let n = 0;
+      for await (const c of req) { n += c.length; if (n > max) return null; chunks.push(c); }
+      return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    }
+    const signinPage = (req, returnTo, state, status = 200, headers = {}) => {
+      const token = random(24);
+      return page(status, state, { returnTo, csrf: token, headers: { ...headers, 'Set-Cookie': [csrfCookie(req, token, 600)] } });
+    };
+
+    async function passwordLogin(req) {
+      const k = clientOf(req);
+      const form = await readForm(req);
+      const ret = safeReturn(form?.get('return'));
+      if (limited(k)) return signinPage(req, ret, 'too_many', 429, { 'Retry-After': String(Math.ceil(WINDOW_MS / 1000)) });
+      const token = parseCookies(header(req, 'cookie'))[CSRF];
+      const sent = form?.get('csrf');
+      if (!form || !token || typeof sent !== 'string' || !sameSecret(sent, token, compareKey) || !sameOrigin(req)) {
+        log.info('password sign-in refused', { reason: 'missing or wrong form token, or another site' });
+        return signinPage(req, ret, 'expired', 403);
+      }
+      const pass = form.get('password') ?? '';
+      if (!pass || pass.length > 1024 || !sameSecret(pass, want, compareKey)) {
+        failedTry(k);
+        log.info('password sign-in failed');
+        return limited(k) ? signinPage(req, ret, 'too_many', 429, { 'Retry-After': String(Math.ceil(WINDOW_MS / 1000)) }) : signinPage(req, ret, 'wrong_password', 200);   // the form again (a 401 would need a WWW-Authenticate challenge)
+      }
+      tries.delete(k);
+      // the cookie outlives its signed expiry by a day, so an expired session reads as "not signed in" (the viewer's
+      // Sign in again prompt) rather than no cookie at all (which would make the browser pop up its own password box)
+      const sess = seal(sessKey, { v: 1, sub: 'password', iat: now(), exp: now() + sessionTtlMs });
+      log.info('signed in', { sub: 'password', via: 'basic-session' });
+      return { status: 303, headers: { Location: ret, 'Cache-Control': 'no-store', 'Set-Cookie': [ck(req, sessName(req), sess, Math.floor(sessionTtlMs / 1000) + 86_400), csrfCookie(req, '', 0)] }, body: '' };
+    }
+
     return base({
       async authenticate(req) {
-        const [scheme, b64] = String(header(req, 'authorization') ?? '').split(' ');
-        const pass = /^basic$/i.test(scheme ?? '') ? Buffer.from(b64 ?? '', 'base64').toString().split(':').slice(1).join(':') : '';
-        if (pass && sameSecret(pass, want, compareKey)) return { ok: true, user: { sub: 'password', name: 'password user', groups: [], via: 'basic' } };
-        return fail({ status: 401, headers: { 'WWW-Authenticate': BASIC_CHALLENGE }, body: '' });
+        const authz = header(req, 'authorization');
+        if (authz !== undefined) {                               // API clients and curl: HTTP Basic, as always
+          const [scheme, b64] = String(authz).split(' ');
+          const pass = /^basic$/i.test(scheme ?? '') ? Buffer.from(b64 ?? '', 'base64').toString().split(':').slice(1).join(':') : '';
+          if (pass && sameSecret(pass, want, compareKey)) return { ok: true, user: { sub: 'password', name: 'password user', groups: [], via: 'basic' } };
+          return fail({ status: 401, headers: { 'WWW-Authenticate': BASIC_CHALLENGE }, body: '' });
+        }
+        const s = session(req);
+        if (s) return { ok: true, user };
+        // an expired browser session: a plain 401 (no challenge, so no native password box); the viewer offers "Sign in again"
+        if (s === false) return fail({ ...json(401, { error: 'not signed in' }), login: true });
+        return fail({ status: 401, headers: { 'WWW-Authenticate': BASIC_CHALLENGE }, body: '', login: true });
       },
+      routes: {
+        '/auth/signin': (req, url) => {
+          const ret = safeReturn(url.searchParams.get('return'));
+          const out = url.searchParams.get('signed_out') === '1';
+          if (!out && session(req)) return redirect(ret);
+          return signinPage(req, ret, out ? 'signed_out' : 'start');
+        },
+        '/auth/login': (req, url) => (req.method === 'POST' ? passwordLogin(req)
+          : redirect(`/auth/signin?return=${encodeURIComponent(safeReturn(url.searchParams.get('return')))}`)),
+        '/auth/logout': (req) => redirect(SIGNED_OUT, [ck(req, sessName(req), '', 0)]),
+      },
+      methods: { '/auth/login': ['GET', 'POST'] },
     });
   }
   if (mode === 'proxy') {
@@ -124,15 +256,6 @@ export function createAuthProvider(cfg, {
   const sessKey = hmac(a.sessionSecret, 'activity-log/session/v1');
   const txKey = hmac(a.sessionSecret, 'activity-log/login/v1');
   const cookie = (name, value, maxAgeS) => `${name}=${value}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}; Max-Age=${maxAgeS}`;
-  const seal = (key, obj) => { const p = b64u(JSON.stringify(obj)); return `${p}.${b64u(hmac(key, p))}`; };
-  function unseal(key, value) {
-    const [p, mac, extra] = String(value ?? '').split('.');
-    if (!p || !mac || extra !== undefined || !B64URL.test(p) || !B64URL.test(mac)) return null;
-    const want = hmac(key, p), got = Buffer.from(mac, 'base64url');
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
-    try { const o = JSON.parse(Buffer.from(p, 'base64url').toString()); return o && typeof o === 'object' && typeof o.exp === 'number' && o.exp > now() ? o : null; } catch { return null; }
-  }
-
   let disco = null, keys = new Map(), keysAt = 0, lastRefresh = -Infinity, refreshing = null;
   let ready = false, closed = false, timer = null, starting = null;
 
@@ -259,30 +382,39 @@ export function createAuthProvider(cfg, {
     return fail({ ...json(401, { error: 'not signed in' }, { 'WWW-Authenticate': 'Bearer realm="Activity Log"' }), login: true });
   }
 
-  async function login(url) {
-    if (!ready) return json(503, { error: 'sign-in is not available yet' }, { 'Retry-After': '5' });
+  async function login(req, url) {
+    const ret = safeReturn(url.searchParams.get('return'));
+    if (!ready) {
+      return wantsHtml(req) ? redirect(`/auth/signin?error=unavailable&return=${encodeURIComponent(ret)}`)
+        : json(503, { error: 'sign-in is not available yet' }, { 'Retry-After': '5' });
+    }
     const state = random(), nonce = random(), verifier = random(48);
     const challenge = b64u(crypto.createHash('sha256').update(verifier).digest());
-    const tx = seal(txKey, { state, nonce, verifier, ret: safeReturn(url.searchParams.get('return')), exp: now() + 10 * 60_000 });
+    const tx = seal(txKey, { state, nonce, verifier, ret, exp: now() + 10 * 60_000 });
     const to = new URL(disco.authorization_endpoint);
     for (const [k, v] of Object.entries({ response_type: 'code', client_id: a.clientId, redirect_uri: a.redirectUri, scope: a.scopes.join(' '),
       state, nonce, code_challenge: challenge, code_challenge_method: 'S256' })) to.searchParams.set(k, v);
+    if (url.searchParams.get('prompt') === 'login') to.searchParams.set('prompt', 'login');   // "Try another account"
+
     return redirect(to.href, [cookie(LOGIN, tx, 600)]);
   }
 
   async function callback(req, url) {
     const clear = cookie(LOGIN, '', 0);
     const tx = unseal(txKey, parseCookies(header(req, 'cookie'))[LOGIN]);
-    const err = (status, msg) => ({ ...json(status, { error: msg }), headers: { ...json(status, {}).headers, 'Set-Cookie': [clear] } });
-    if (!tx) return err(400, 'sign-in expired or was started elsewhere: try again');
+    // browsers land on the sign-in page with a readable message; API clients get JSON as before
+    const err = (status, msg, code) => (wantsHtml(req)
+      ? redirect(`/auth/signin?error=${code}${tx?.ret && tx.ret !== '/' ? `&return=${encodeURIComponent(tx.ret)}` : ''}`, [clear])
+      : { ...json(status, { error: msg }), headers: { ...json(status, {}).headers, 'Set-Cookie': [clear] } });
+    if (!tx) return err(400, 'sign-in expired or was started elsewhere: try again', 'expired');
     if (url.searchParams.has('error')) {
       log.warn('oidc sign-in refused by the IdP', { idp_error: String(url.searchParams.get('error')).replace(/[^\w.-]/g, '').slice(0, 64) });
-      return err(401, 'sign-in was refused');
+      return err(401, 'sign-in was refused', 'refused');
     }
     const state = url.searchParams.get('state') ?? '', code = url.searchParams.get('code') ?? '';
-    if (!state || !sameSecret(state, tx.state, compareKey)) return err(400, 'sign-in state mismatch: try again');
-    if (!code || code.length > 4096) return err(400, 'no authorization code');
-    if (!ready) return err(503, 'sign-in is not available yet');
+    if (!state || !sameSecret(state, tx.state, compareKey)) return err(400, 'sign-in state mismatch: try again', 'expired');
+    if (!code || code.length > 4096) return err(400, 'no authorization code', 'failed');
+    if (!ready) return err(503, 'sign-in is not available yet', 'unavailable');
 
     const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: a.redirectUri, code_verifier: tx.verifier });
     const headers = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
@@ -295,20 +427,20 @@ export function createAuthProvider(cfg, {
     let tokens;
     try {
       const r = await fetchImpl(disco.token_endpoint, { method: 'POST', headers, body: form.toString(), signal: AbortSignal.timeout(httpTimeoutMs) });
-      if (!r.ok) { log.warn('oidc token exchange failed', { status: r.status }); return err(502, 'sign-in failed'); }
+      if (!r.ok) { log.warn('oidc token exchange failed', { status: r.status }); return err(502, 'sign-in failed', 'failed'); }
       tokens = await r.json();
     } catch (e) {
       log.warn('oidc token exchange failed', { reason: e.name === 'TimeoutError' ? 'timed out' : 'unreachable or not JSON' });
-      return err(502, 'sign-in failed');
+      return err(502, 'sign-in failed', 'failed');
     }
     let claims;
     try { claims = await verify(tokens?.id_token, { audience: a.clientId, nonce: tx.nonce }); }
-    catch (e) { if (!(e instanceof AuthError)) throw e; log.warn('oidc id token rejected', { reason: e.message }); return err(401, 'sign-in failed'); }
+    catch (e) { if (!(e instanceof AuthError)) throw e; log.warn('oidc id token rejected', { reason: e.message }); return err(401, 'sign-in failed', 'failed'); }
     let groups = groupsOf(claims);
     if (!groups.length && typeof tokens.access_token === 'string' && tokens.access_token.split('.').length === 3) {
       try { groups = groupsOf(await verify(tokens.access_token, { audience: a.audience })); } catch { /* opaque or other audience: no groups from it */ }
     }
-    if (!inGroups(groups)) { log.warn('oidc user not in a required group', { sub: claims.sub }); return { ...forbidden(), headers: { ...forbidden().headers, 'Set-Cookie': [clear] } }; }
+    if (!inGroups(groups)) { log.warn('oidc user not in a required group', { sub: claims.sub }); return wantsHtml(req) ? redirect('/auth/signin?error=forbidden', [clear]) : { ...forbidden(), headers: { ...forbidden().headers, 'Set-Cookie': [clear] } }; }
     const user = userFrom(claims, 'session', required.length ? groups.filter((g) => required.includes(g)) : groups.slice(0, 50));
     let sess = seal(sessKey, { v: 1, sub: user.sub, name: user.name, groups: user.groups, iat: now(), exp: now() + sessionTtlMs });
     if (sess.length > 3800) sess = seal(sessKey, { v: 1, sub: user.sub, name: user.name, groups: required.length ? user.groups.slice(0, 1) : [], iat: now(), exp: now() + sessionTtlMs });
@@ -316,12 +448,15 @@ export function createAuthProvider(cfg, {
     return redirect(tx.ret, [clear, cookie(SESSION, sess, Math.floor(sessionTtlMs / 1000))]);
   }
 
+  // Ends the session here and at PingFederate, then lands on the sign-in page saying so (not straight back into
+  // the IdP, which would sign the person in again). Register <site>/auth/signin?signed_out=1 as the client's
+  // post_logout_redirect_uri.
   function logout() {
-    let to = '/';
+    let to = SIGNED_OUT;
     if (disco?.end_session_endpoint) {
       const u = new URL(disco.end_session_endpoint);
       u.searchParams.set('client_id', a.clientId);
-      u.searchParams.set('post_logout_redirect_uri', new URL('/', a.redirectUri).href);
+      u.searchParams.set('post_logout_redirect_uri', new URL(SIGNED_OUT, a.redirectUri).href);
       to = u.href;
     }
     return redirect(to, [cookie(SESSION, '', 0)]);
@@ -347,7 +482,17 @@ export function createAuthProvider(cfg, {
   return base({
     authenticate, start, isReady: () => ready, verify,
     close() { closed = true; clearTimeout(timer); },
-    routes: { '/auth/login': (req, url) => login(url), '/auth/callback': callback, '/auth/logout': () => logout() },
+    routes: {
+      '/auth/signin': (req, url) => {
+        const ret = safeReturn(url.searchParams.get('return'));
+        const e = url.searchParams.get('error');
+        if (url.searchParams.get('signed_out') === '1') return page(200, 'signed_out', { returnTo: ret });
+        if (e && SIGNIN_ERRORS.has(e)) return page(e === 'forbidden' ? 403 : e === 'unavailable' ? 503 : 200, e, { returnTo: ret, headers: e === 'unavailable' ? { 'Retry-After': '5' } : {} });
+        if (!ready) return page(503, 'unavailable', { returnTo: ret, headers: { 'Retry-After': '5' } });
+        return page(200, 'start', { returnTo: ret });
+      },
+      '/auth/login': login, '/auth/callback': callback, '/auth/logout': () => logout(),
+    },
     cookieNames: { session: SESSION, login: LOGIN },
   });
 
@@ -362,6 +507,9 @@ export function createAuthProvider(cfg, {
       authenticate: p.authenticate,
       verify: p.verify ?? null,
       cookieNames: p.cookieNames ?? null,
+      // a page view refused by authenticate() (403 not in a group, 503 sign-in not ready) as the styled page; null in
+      // modes without a sign-in page (none, proxy), where the JSON answer stays as it was
+      failurePage: (r) => (mode === 'oidc' || mode === 'basic' ? failurePage(r) : null),
       handles: (pathname) => pathname.startsWith('/auth/'),
       async handle(req, url) {
         if (url.pathname === '/auth/me') {
@@ -372,7 +520,7 @@ export function createAuthProvider(cfg, {
         }
         const fn = Object.hasOwn(routes, url.pathname) ? routes[url.pathname] : null;
         if (!fn) return json(404, { error: 'not found' });
-        const allowed = url.pathname === '/auth/logout' ? ['GET', 'POST'] : ['GET'];
+        const allowed = p.methods?.[url.pathname] ?? (url.pathname === '/auth/logout' ? ['GET', 'POST'] : ['GET']);
         if (!allowed.includes(req.method)) return json(405, { error: 'method not allowed' }, { Allow: allowed.join(', ') });
         return fn(req, url);
       },

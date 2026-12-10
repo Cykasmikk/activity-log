@@ -164,16 +164,18 @@ export async function startServer(cfg, {
     return json(200, { ok: true, text: ev.text.length });
   }
   const dirSize = () => fs.readdirSync(cfg.dataDir).reduce((n, f) => n + (fs.statSync(path.join(cfg.dataDir, f)).size || 0), 0);
+  // what the data volume can hold for us: what we use plus what is still free (null if the platform can't say)
+  const volumeSize = (usage) => { try { const v = fs.statfsSync(cfg.dataDir); return usage + Number(v.bavail) * Number(v.bsize); } catch { return null; } };
 
   events = createEventApi({
-    db, state, flavour: 'web', kv: db.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, featureOpts: () => ({ screenReader: !!VISION }), log: apiLog,
+    db, state, flavour: 'web', kv: db.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!VISION }), log: apiLog,
     recorder: {
       name: 'web-container',
       async started() { lastBeat = Date.now(); shown = null; VISION?.reset(); },
       async stopped() { shown = null; },
       async restarted() {},
       async windows() { return []; },
-      async storage() { return { kind: 'server', label: 'the container’s data volume', usage: dirSize() }; },
+      async storage() { const usage = dirSize(); return { kind: 'server', label: 'the container’s data volume', usage, quota: volumeSize(usage) }; },
       capture,
       sharing: () => Date.now() - lastBeat < 20_000,
       reader: () => VISION?.stats() ?? null,
@@ -196,7 +198,8 @@ export async function startServer(cfg, {
   // ---------------------------------------------------------------- http
   const HOSTS = new Set(cfg.hosts);
   const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SECURITY }); res.end(body); };
-  const reply = (res, r) => { res.writeHead(r.status, { ...r.headers, ...SECURITY }); res.end(r.body ?? ''); };
+  // the sign-in page brings its own, stricter Content-Security-Policy; everything else gets SECURITY as is
+  const reply = (res, r) => { res.writeHead(r.status, { ...r.headers, ...SECURITY, ...(r.headers?.['Content-Security-Policy'] ? { 'Content-Security-Policy': r.headers['Content-Security-Policy'] } : {}) }); res.end(r.body ?? ''); };
   const internalError = (res, requestId) => send(res, 500, JSON.stringify({ error: 'internal server error', requestId }));
   const traceOf = (req, requestId) => {
     const h = { 'x-request-id': requestId };
@@ -206,6 +209,7 @@ export async function startServer(cfg, {
   let draining = false, inflight = 0;
   const accountOf = (u) => (u && (auth.mode === 'oidc' || auth.mode === 'proxy') && u.via !== 'bearer'
     ? { name: String(u.name ?? u.sub).slice(0, 120), signOut: auth.mode === 'oidc' ? '/auth/logout' : null, signIn: auth.mode === 'oidc' ? '/auth/login' : null }
+    : u?.via === 'basic-session' ? { name: 'Shared password', signOut: '/auth/logout', signIn: '/auth/signin' }   // signed in on the password page
     : null);
 
   async function route(req, res, ctx, rlog, seen) {
@@ -227,8 +231,11 @@ export async function startServer(cfg, {
       if (!(auth.mode === 'oidc' && req.method === 'GET' && PUBLIC_WITH_OIDC.has(url.pathname))) {
         const who = await auth.authenticate(req);
         if (!who.ok) {
-          if (who.login && req.method === 'GET' && !url.pathname.startsWith('/api/') && /text\/html/.test(req.headers.accept ?? '')) {
-            return reply(res, { status: 302, headers: { Location: `/auth/login?return=${encodeURIComponent(url.pathname + url.search)}`, 'Cache-Control': 'no-store' }, body: '' });
+          // a browser opening a page goes to the sign-in screen (or sees why it can't get in); API clients get JSON / challenges
+          if (req.method === 'GET' && !url.pathname.startsWith('/api/') && /text\/html/.test(req.headers.accept ?? '')) {
+            if (who.login) return reply(res, { status: 302, headers: { Location: `/auth/signin?return=${encodeURIComponent(url.pathname + url.search)}`, 'Cache-Control': 'no-store' }, body: '' });
+            const page = auth.failurePage(who);
+            if (page) return reply(res, page);
           }
           return reply(res, who);
         }

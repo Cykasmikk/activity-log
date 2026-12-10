@@ -106,6 +106,7 @@ const so = await v.evaluate(() => ({ banner: document.querySelector('#banner').t
 ok(/saved screenshots/.test(so.banner) && so.imgs.length && so.imgs.every((w) => w > 0), `opened session shows its saved screenshots (${so.imgs.length})`);
 // settings
 await v.click('#settingsBtn'); await v.waitForSelector('#settingsScrim:not([hidden])'); await v.waitForTimeout(400);
+await v.click('#tabStorage'); await v.waitForTimeout(200);
 ok(await v.isVisible('#setBrowser') && await v.isHidden('#setFolder') && /Using/.test(await v.textContent('#setUsage')), `settings explains browser storage: ${await v.textContent('#setUsage')}`);
 await v.screenshot({ path: `${OUT}/43-ext-settings.png` });
 // delete session removes frames

@@ -16,4 +16,5 @@
 !web/logger.mjs
 !web/config.mjs
 !web/auth.mjs
+!web/signin.mjs
 viewer/demo-data.mjs

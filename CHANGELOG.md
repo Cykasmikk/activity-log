@@ -111,6 +111,36 @@ No runtime npm dependencies were added.
   end-session.
 - **AI summary › Copy** copies the summary, its timed points and the engagement line.
 
+- **Sign-in screen** (`web/signin.mjs`, `GET /auth/signin`) for `oidc` and `basic`. It is one
+  self-contained, script-free page in the metallic look (dark/light from the OS) with the region pill,
+  served with its own strict CSP. States:
+  - start: *Sign in with PingIdentity SSO*, or the password form;
+  - *You have been signed out*;
+  - *Access restricted* (403, with *Try another account* → `prompt=login`);
+  - sign-in cancelled / failed / expired, and sign-in unavailable (503), each with *Try again*.
+- **Password sessions** (`basic`): browsers sign in on that screen and get an HMAC-SHA256-signed HttpOnly
+  SameSite=Lax cookie (`__Host-`/`Secure` on https), signed with `AL_SESSION_SECRET` when set. The form
+  is protected by a one-off token in a SameSite=Strict cookie plus `Sec-Fetch-Site`/`Origin`, and wrong
+  passwords are rate-limited (10 per client per 5 minutes, then 429). `POST /auth/logout` signs out.
+  The top bar shows *Shared password* with Sign out. HTTP Basic for API clients is unchanged.
+- **Live model picker** in Settings (all four versions): `ai-client.mjs` `listModels()` and `modelIds()`
+  (sorted, de-duplicated, at most 200 valid ids); `check()` now returns `models`; `POST /api/ai
+  {listModels, baseUrl, apiKey}` applies the egress policy (400 `ai_egress`); `GET /api/ai` includes
+  `status.models` and `managed`.
+- **Settings dialog rebuilt** as two panes with a tab rail (AI model with a status dot, Storage, Sites &
+  apps, Capabilities):
+  - AI model: connection status card, *Fetch models*, API key Show/Hide, and pickers for the primary
+    and vision models with *Custom…* fallbacks;
+  - Storage: usage card with a free-space meter (`quota` in `/api/settings`);
+  - Sites & apps: an empty state.
+- Tests:
+  - `auth-and-ai.mjs`: sign-in screen states, CSP, escaping, no open redirect, OIDC browser error
+    redirects, logout target, password sessions (form token, Origin/Sec-Fetch-Site, rate limit,
+    `__Host-` cookie, Basic header kept), `listModels` with `AI_ALLOWED_HOSTS`, `modelIds`;
+  - `enterprise-ux.mjs`: tabs and keyboard, model discovery and pickers, custom fallback, key toggle,
+    SSO sign-in screen → PingFederate → app → Sign out → signed-out screen, error cards, and the
+    shared-password flow, with new screenshots.
+
 ### Changed
 
 - `web/server.mjs` is rebuilt on the new config, logger and auth modules. It can be imported
@@ -150,6 +180,15 @@ No runtime npm dependencies were added.
 - The status pill's "server stopped" text and the "Local" badge's tooltip have per-flavour wording
   (`msg:serverDown`, `.tag-local@title` in `features.mjs`). The Windows wording is unchanged.
 
+- Opening the web container in a browser without a session now goes to `/auth/signin?return=…`, not
+  straight to PingFederate (`oidc`) or the browser's password box (`basic`). API clients still get
+  `401` JSON / challenges.
+- Sign out (`oidc`) sends PingFederate `post_logout_redirect_uri` = `/auth/signin?signed_out=1`; register
+  it per region (`docs/jira-onboarding.md`, AL-3).
+- *This model runs on this computer* is now the switch *Runs locally on this machine*, hidden when the
+  deployment enforces the AI egress policy.
+- The fake AI used by the tests lists four models; the mock PingFederate follows `post_logout_redirect_uri`.
+
 ### Fixed
 
 - WCAG AA contrast in both light and dark themes:
@@ -181,6 +220,11 @@ No runtime npm dependencies were added.
     sp-viewer.mjs") until the next poll, and the empty timeline offered Start recording. The pill now
     says **Signed out** at once and the timeline offers **Sign in again**.
   - The "Local" badge's tooltip said "All data stays on this PC" in the extension and web container.
+
+- `aiManaged` was never passed from `event-api.mjs` to the AI service, so the web container didn't tell
+  Settings that its model is managed.
+- Clicking *Fetch models* straight after typing the address did nothing while the fetch from leaving the
+  field ran.
 
 ### Security
 

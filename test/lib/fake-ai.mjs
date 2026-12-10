@@ -42,7 +42,7 @@ export function startFakeAi(port = 0) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    if (req.url === '/v1/models') return send(200, { data: [{ id: 'fake-model' }] });
+    if (req.url === '/v1/models') return send(200, { object: 'list', data: ['fake-model', 'fake-vision', 'qwen3:8b', 'llama-3.3-70b-instruct'].map((id) => ({ id, object: 'model' })) });
     if (req.url === '/v1/chat/completions' && req.method === 'POST') {
       let b = ''; for await (const c of req) b += c;
       const j = JSON.parse(b), sys = j.messages.find((m) => m.role === 'system')?.content ?? '', user = j.messages.find((m) => m.role === 'user')?.content;

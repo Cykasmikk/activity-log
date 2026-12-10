@@ -75,7 +75,7 @@ image's OS packages are fetched without public egress.
 - [ ] Three OAuth clients: `activity-log-east`, `activity-log-central`, `activity-log-west`.
   - Grant: Authorization Code **with PKCE required (S256)**; client authentication `client_secret_basic`.
   - Redirect URI (exact): `https://activity-<region>.corp.internal/auth/callback`.
-  - Post-logout redirect URI: `https://activity-<region>.corp.internal/`.
+  - Post-logout redirect URI: `https://activity-<region>.corp.internal/auth/signin?signed_out=1` (the app's "You have been signed out" screen).
   - Scopes: `openid profile email`.
 - [ ] Issuer is exactly the configured `OIDC_ISSUER_URL` (e.g. `https://sso.corp.internal`, no trailing slash difference); discovery at `/.well-known/openid-configuration` lists `S256` in `code_challenge_methods_supported` and an `end_session_endpoint`.
 - [ ] Signing: RS256 (2048-bit or larger) or ES256; JWKS published with `kid`s; key rollover tested (new key published before use; the app refetches the JWKS on an unknown `kid`).

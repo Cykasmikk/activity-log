@@ -330,47 +330,120 @@ try {
   await p.waitForFunction(() => $('#ask').inert);
   ok(await focused(p) === '#askBtn', 'Ask AI: Escape closes it and focus returns to the Ask AI button');
 
-  // ---- Settings dialog
+  // ---- Settings dialog: four tabs (AI model, Storage, Sites & apps, Capabilities)
   await p.click('#settingsBtn');
   await p.waitForSelector('#settingsScrim:not([hidden])');
   await p.waitForFunction(() => document.activeElement?.closest('#settingsScrim'));
   ok(await insideOf(p, '#settingsScrim'), `Settings: focus moves into the dialog (${await focused(p)})`);
-  ok(await p.isVisible('#setBrowser') && await p.isHidden('#setFolder') && await p.isHidden('#setSave') && await p.textContent('#setCancel') === 'Close', 'Settings: web keeps sessions in the container: nothing to choose, one Close button');
+  const tabs = () => p.evaluate(() => ({
+    selected: [...document.querySelectorAll('#setTabs [role=tab]')].filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => t.id),
+    visible: [...document.querySelectorAll('.set-panes > [role=tabpanel]')].filter((x) => !x.hidden).map((x) => x.id),
+    roving: [...document.querySelectorAll('#setTabs [role=tab]')].map((t) => t.tabIndex),
+    list: $('#setTabs').getAttribute('role'), labelled: [...document.querySelectorAll('.set-panes > [role=tabpanel]')].every((x) => x.getAttribute('aria-labelledby') || x.getAttribute('aria-label')),
+  }));
+  let tb = await tabs();
+  ok(tb.list === 'tablist' && JSON.stringify(tb.selected) === '["tabAi"]' && JSON.stringify(tb.visible) === '["paneAi"]' && tb.roving.filter((x) => x === 0).length === 1 && tb.labelled,
+    `Settings: opens on AI model (no folder to choose on the web), one tab in the Tab order, panels labelled (${JSON.stringify(tb)})`);
+  ok(await p.isVisible('#aiCard') && /Connected/.test(await p.textContent('#aiCardTitle')) && /fake-model on 127\.0\.0\.1/.test(await p.textContent('#aiCardSub'))
+    && await p.getAttribute('#aiDot', 'data-state') === 'on', `AI model: status card "${await p.textContent('#aiCardTitle')} · ${await p.textContent('#aiCardSub')}", green tab dot`);
+  await p.focus('#tabAi');
+  await p.keyboard.press('ArrowDown');
+  tb = await tabs();
+  ok(JSON.stringify(tb.selected) === '["tabStorage"]' && JSON.stringify(tb.visible) === '["paneStorage"]' && await focused(p) === '#tabStorage', 'Settings tabs: ArrowDown moves to Storage and shows it');
+  ok(await p.isVisible('#setBrowser') && await p.isHidden('#setFolder') && await p.isHidden('#setSave') && await p.textContent('#setCancel') === 'Close', 'Storage: web keeps sessions in the container: nothing to choose, one Close button');
+  const meter = await p.evaluate(() => ({ text: $('#setUsage').textContent, bar: !$('#setUsageBar').hidden, now: $('#setUsageBar').getAttribute('aria-valuenow'), role: $('#setUsageBar').getAttribute('role') }));
+  ok(/Using/.test(meter.text) && (!meter.bar || (meter.role === 'meter' && meter.now !== null)), `Storage: usage card (${meter.text}${meter.bar ? `, meter ${meter.now}%` : ''})`);
+  await p.keyboard.press('End');
+  ok(JSON.stringify((await tabs()).selected) === '["tabCaps"]' && await focused(p) === '#tabCaps', 'Settings tabs: End goes to Capabilities');
+  ok(await p.locator('#setCaps li .cap-mark[role="img"][aria-label]').count() === await p.locator('#setCaps li').count() && await p.locator('#setCaps li').count() > 5, 'Capabilities: every mark has a spoken Yes/Partly/No');
+  await p.keyboard.press('ArrowUp');
+  ok(JSON.stringify((await tabs()).visible) === '["panePlat"]', 'Settings tabs: ArrowUp goes back to Sites & apps');
+  ok(await p.isVisible('#platList') || await p.isVisible('#platEmpty'), 'Sites & apps: the list, or a note saying when sites appear');
+  await p.keyboard.press('Home');
+  ok(JSON.stringify((await tabs()).visible) === '["paneAi"]', 'Settings tabs: Home goes back to AI model');
   for (let i = 0; i < 40; i++) await p.keyboard.press('Tab');
   ok(await insideOf(p, '#settingsScrim'), 'Settings: Tab stays inside the dialog');
-  ok(await p.locator('#setCaps li .cap-mark[role="img"][aria-label]').count() === await p.locator('#setCaps li').count(), 'Settings › What this version can do: every mark has a spoken Yes/Partly/No');
+  await p.click('#tabAi');
+
+  // AI model: the model is picked from the endpoint's list, not typed
+  ok(await p.isHidden('#aiModel') && await p.isVisible('#aiModelSelect') && await p.inputValue('#aiModelSelect') === 'fake-model', 'AI model: the saved model is selected in the picker; no free-text box');
+  const opts = await p.$$eval('#aiModelSelect option', (o) => o.map((x) => x.value));
+  ok(['fake-model', 'fake-vision', 'qwen3:8b', 'llama-3.3-70b-instruct'].every((m) => opts.includes(m)) && opts.at(-1) === '__custom__', `AI model: the picker lists the endpoint's models, then Custom model ID… (${opts.join(', ')})`);
+  ok(await p.inputValue('#aiVisionSelect') === '' && /Same as primary model/.test(await p.textContent('#aiVisionSelect option[value=""]')), 'Vision model: "Same as primary model" by default');
   await p.fill('#aiUrl', 'not a url');
   await p.click('#aiSave');
   await p.waitForFunction(() => $('#aiMsg').classList.contains('bad'));
   ok((await p.textContent('#aiMsg')).length > 5, `AI model › invalid address: says why (${await p.textContent('#aiMsg')})`);
-  await p.fill('#aiUrl', fake.url); await p.fill('#aiModel', 'fake-model');
+  // key: hidden by default, Show/Hide toggle
+  await p.fill('#aiKey', 'sk-local-test');
+  ok(await p.getAttribute('#aiKey', 'type') === 'password' && await p.getAttribute('#aiKeyToggle', 'aria-pressed') === 'false', 'API key: hidden while typed');
+  await p.click('#aiKeyToggle');
+  ok(await p.getAttribute('#aiKey', 'type') === 'text' && await p.getAttribute('#aiKeyToggle', 'aria-pressed') === 'true' && await p.getAttribute('#aiKeyToggle', 'aria-label') === 'Hide key', 'API key: Show key reveals it (aria-pressed, label Hide key)');
+  await p.click('#aiKeyToggle');
+  ok(await p.getAttribute('#aiKey', 'type') === 'password', 'API key: Hide key hides it again');
+  // Fetch models
+  await p.fill('#aiUrl', fake.url);
+  const listing = p.waitForResponse((r) => r.url().endsWith('/api/ai') && r.request().method() === 'POST' && /listModels/.test(r.request().postData() ?? ''));
+  await p.click('#aiFetchModels');
+  const lj = await (await listing).json();
+  await p.waitForFunction(() => /Found 4 models/.test($('#aiMsg').textContent), null, { timeout: 10000 });
+  ok(lj.up === true && lj.models.length === 4 && await p.isEnabled('#aiFetchModels') && /4 models at this endpoint/.test(await p.textContent('#aiModelHint')), `Fetch models: the endpoint's GET /models fills the pickers (${lj.models.join(', ')})`);
+  await p.selectOption('#aiModelSelect', 'qwen3:8b');
+  ok(await p.inputValue('#aiModel') === 'qwen3:8b' && await p.isHidden('#aiModel'), 'AI model: picking qwen3:8b chooses it');
+  await p.selectOption('#aiVisionSelect', 'fake-vision');
+  ok(await p.inputValue('#aiVision') === 'fake-vision' && await p.isHidden('#aiVision'), 'Vision model: picked from the same list');
+  await p.selectOption('#aiModelSelect', '__custom__');
+  ok(await p.isVisible('#aiModel') && await focused(p) === '#aiModel', 'AI model › Custom model ID…: a text box appears, focused');
+  await p.fill('#aiModel', 'my-finetune');
+  await p.selectOption('#aiVisionSelect', '__custom__');
+  ok(await p.isVisible('#aiVision'), 'Vision model › Custom vision model…: a text box appears');
+  await p.fill('#aiVision', ''); await p.selectOption('#aiVisionSelect', '');
+  ok(await p.inputValue('#aiVision') === '' && await p.isHidden('#aiVision'), 'Vision model: back to "Same as primary model"');
+  await p.selectOption('#aiModelSelect', 'fake-model');
+  ok(await p.inputValue('#aiModel') === 'fake-model' && await p.isHidden('#aiModel'), 'AI model: back to a listed model hides the text box');
+  await p.fill('#aiKey', '');
   await p.click('#aiTest');
   await p.waitForFunction(() => /Works/.test($('#aiMsg').textContent), null, { timeout: 10000 });
-  ok(true, 'AI model › Test: “Works.”');
+  ok(true, 'AI model › Test connection: “Works.”');
   await p.click('#aiSave');
   await p.waitForFunction(() => /Connected/.test($('#aiMsg').textContent), null, { timeout: 10000 });
-  ok(await p.isVisible('#aiClear'), 'AI model › Save model: connected, Disconnect offered');
+  ok(await p.isVisible('#aiClear') && await p.getAttribute('#aiCard', 'data-state') === 'on' && (await api(p, '/api/ai')).j.model === 'fake-model', 'AI model › Save model: connected, card green, Disconnect offered');
+  await p.selectOption('#aiVisionSelect', 'fake-vision');
+  await p.evaluate(() => { for (const el of document.querySelectorAll('#settingsScrim .picker-body, #paneAi')) el.scrollTop = 0; document.activeElement?.blur(); });
+  await (await p.$('#settingsScrim .picker')).screenshot({ path: path.join(OUT, 'settings-redesign.png') });
+  await p.click('#tabStorage'); await p.evaluate(() => document.activeElement?.blur());
+  await (await p.$('#settingsScrim .picker')).screenshot({ path: path.join(OUT, 'settings-storage.png') });
+  await p.click('#tabCaps'); await p.evaluate(() => document.activeElement?.blur());
+  await (await p.$('#settingsScrim .picker')).screenshot({ path: path.join(OUT, 'settings-capabilities.png') });
+  await p.click('#tabAi');
+  await p.selectOption('#aiVisionSelect', '');
   await p.click('#aiClear');
   await p.waitForFunction(() => /Not connected|Not answering/.test($('#aiMsg').textContent) || $('#aiClear').hidden, null, { timeout: 10000 });
   const cleared = (await api(p, '/api/ai')).j;
-  ok(await p.isHidden('#aiClear') && cleared.baseUrl !== fake.url, `AI model › Disconnect: the saved model is cleared (${JSON.stringify({ baseUrl: cleared.baseUrl })})`);
-  // "This model runs on this computer" decides what Ask AI tells you about where your data goes
-  await p.fill('#aiUrl', fake.url); await p.fill('#aiModel', 'fake-model'); await p.uncheck('#aiLocal'); await p.click('#aiSave');
+  ok(await p.isHidden('#aiClear') && cleared.baseUrl !== fake.url && await p.getAttribute('#aiDot', 'data-state') === 'off', `AI model › Disconnect: the saved model is cleared, dot neutral (${JSON.stringify({ baseUrl: cleared.baseUrl })})`);
+  // "Runs locally on this machine" decides what Ask AI tells you about where your data goes
+  const setLocal = async (want) => { if (await p.isChecked('#aiLocal') !== want) await p.click('#aiLocalRow .switch'); };
+  ok(await p.isVisible('#aiLocalRow') && await p.getAttribute('#aiLocal', 'role') === 'switch', 'AI model: "Runs locally on this machine" is a switch (this machine, no managed policy)');
+  await p.fill('#aiUrl', fake.url); await p.click('#aiFetchModels');
+  await p.waitForFunction(() => [...$('#aiModelSelect').options].some((o) => o.value === 'fake-model'), null, { timeout: 10000 });
+  await p.selectOption('#aiModelSelect', 'fake-model'); await setLocal(false); await p.click('#aiSave');
   await p.waitForFunction(() => /Connected/.test($('#aiMsg').textContent), null, { timeout: 10000 });
   await p.waitForFunction(() => /are sent there/.test($('#askModel').textContent), null, { timeout: 10000 }).catch(() => {});
   ok((await api(p, '/api/ai')).j.local === false && /fake-model.*are sent there/.test(await p.textContent('#askModel')),
-    `AI model › “runs on this computer” off: saved, and Ask AI says your question is sent to that model (${await p.textContent('#askModel')})`);
-  await p.check('#aiLocal'); await p.click('#aiSave');
+    `AI model › local switch off: saved, and Ask AI says your question is sent to that model (${await p.textContent('#askModel')})`);
+  await setLocal(true); await p.click('#aiSave');
   await p.waitForFunction(() => /Connected/.test($('#aiMsg').textContent), null, { timeout: 10000 });
   await p.waitForFunction(() => /nothing leaves it/.test($('#askModel').textContent), null, { timeout: 10000 }).catch(() => {});
-  ok(/nothing leaves it/.test(await p.textContent('#askModel')), 'AI model › “runs on this computer” on: Ask AI says nothing leaves it');
+  ok(/nothing leaves it/.test(await p.textContent('#askModel')), 'AI model › local switch on: Ask AI says nothing leaves it');
+  await p.click('#tabPlat');
   const plat = p.locator('#platList input[type=checkbox]').first();
   if (await plat.count()) {
     const was = await plat.isChecked();
     const posted = p.waitForRequest((r) => r.url().endsWith('/api/platforms') && r.method() === 'POST');
     await plat.click();
     ok(JSON.parse((await posted).postData()).social === !was, 'Sites and apps: switching one saves it');
-  } else ok(true, 'Sites and apps: none yet');
+  } else ok(await p.isVisible('#platEmpty'), 'Sites and apps: none yet, and it says when they appear');
+  await p.click('#tabStorage');
   await p.locator('#setBrowser a[data-help="storage"]').click();
   await p.waitForSelector('#helpScrim:not([hidden])');
   ok(await focused(p) === '#helpOk', 'Storage help: opens on top of Settings, focus on Got it');
@@ -502,11 +575,48 @@ try {
   const B = await startWeb('prod', (port) => ({ REGION: 'east', OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET,
     OIDC_REDIRECT_URI: `http://localhost:${port}/auth/callback`, OIDC_AUDIENCE: 'activity-log-api', OIDC_REQUIRED_GROUPS: 'activity-log-users',
     AL_SESSION_SECRET: crypto.randomBytes(36).toString('base64'), AI_ALLOWED_HOSTS: fakeHost }));
+  // the sign-in screen: GET / → /auth/signin, styled, both themes, no script, no errors
+  for (const scheme of ['dark', 'light']) {
+    const sp = await newPage(browser, B.url, { width: 1360, height: 900, scheme });
+    const csp = [];
+    sp.page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) csp.push(m.text()); });
+    await sp.page.goto(`${B.url}?view=sessions`);
+    await sp.page.waitForSelector('a.cta');
+    const look = await sp.page.evaluate(() => ({ path: location.pathname + location.search, h1: document.querySelector('h1').textContent, cta: document.querySelector('a.cta').textContent.trim(),
+      href: document.querySelector('a.cta').getAttribute('href'), pill: document.querySelector('.pill').textContent.trim(), bg: getComputedStyle(document.body).backgroundColor,
+      ink: getComputedStyle(document.body).color, scripts: document.scripts.length, over: document.documentElement.scrollWidth > innerWidth }));
+    ok(look.path === '/auth/signin?return=%2F%3Fview%3Dsessions' && look.h1 === 'Sign in to Activity Log' && look.cta === 'Sign in with PingIdentity SSO' && look.pill === 'east'
+      && look.href === '/auth/login?return=%2F%3Fview%3Dsessions' && look.scripts === 0 && !look.over,
+      `sign-in screen (${scheme}): opening the app lands here with the region pill and “Sign in with PingIdentity SSO” (${JSON.stringify(look)})`);
+    ok(scheme === 'dark' ? look.bg === 'rgb(8, 9, 11)' && look.ink === 'rgb(236, 238, 242)' : look.bg === 'rgb(233, 237, 242)' && look.ink === 'rgb(14, 17, 22)',
+      `sign-in screen (${scheme}): the app's ${scheme} metallic colours (${look.bg} / ${look.ink})`);
+    await sp.page.screenshot({ path: path.join(OUT, `signin-oidc-${scheme}.png`) });
+    await sp.page.setViewportSize({ width: 375, height: 760 });
+    ok(!(await sp.page.evaluate(() => document.documentElement.scrollWidth > innerWidth)), `sign-in screen (${scheme}): no horizontal overflow at 375px`);
+    ok(sp.errors.length === 0 && sp.consoleErrors.length === 0 && !csp.length, `sign-in screen (${scheme}): no page, console or CSP errors (${[...sp.errors, ...sp.consoleErrors, ...csp].join(' | ')})`);
+    await sp.ctx.close();
+  }
+
+  for (const [state, scheme, want] of [['forbidden', 'dark', /not in an authorized group/], ['failed', 'light', /Sign-in didn’t work/]]) {
+    const ep = await newPage(browser, B.url, { width: 1360, height: 900, scheme });
+    const resp = await ep.page.goto(`${B.url}auth/signin?error=${state}`);
+    const t = await ep.page.evaluate(() => ({ banner: document.querySelector('.banner[role=alert]')?.textContent ?? '', cta: document.querySelector('a.cta')?.textContent.trim() }));
+    ok(want.test(t.banner) && t.cta === (state === 'forbidden' ? 'Try another account' : 'Try again') && resp.status() === (state === 'forbidden' ? 403 : 200),
+      `sign-in screen › ${state} (${scheme}): a readable error card with “${t.cta}”, not JSON (${resp.status()})`);
+    await ep.page.screenshot({ path: path.join(OUT, `signin-oidc-${state}.png`) });
+    await ep.ctx.close();
+  }
+
   const o = await newPage(browser, B.url);
   const op = o.page;
-  await op.goto(B.url);                                           // → /auth/login → mock IdP → /auth/callback → back
+  await op.goto(B.url);                                           // → /auth/signin
+  await op.waitForURL((u) => u.pathname === '/auth/signin');
+  await op.keyboard.press('Tab');
+  ok(await op.evaluate(() => document.activeElement?.classList.contains('cta')), 'sign-in screen: the SSO button is the first thing Tab reaches');
+  await op.click('a.cta');                                        // → /auth/login → mock IdP → /auth/callback → back
+  await op.waitForURL((u) => u.pathname === '/' && u.origin === new URL(B.url).origin, { timeout: 10000 });
   await ready(op);
-  ok(idp.st.authorize.length === 1 && idp.st.authorize[0].code_challenge_method === 'S256' && idp.st.tokenCalls === 1, 'OIDC: opening the page signs in through PingIdentity (PKCE S256, one code exchange)');
+  ok(idp.st.authorize.length === 1 && idp.st.authorize[0].code_challenge_method === 'S256' && idp.st.tokenCalls === 1, 'OIDC: “Sign in with PingIdentity SSO” signs in through PingIdentity (PKCE S256, one code exchange) and opens the app');
   await op.waitForSelector('#account:not([hidden])');
   const badge = await op.evaluate(() => ({ init: $('#accountInitials').textContent, name: $('#accountName').textContent, form: $('#signOutForm').getAttribute('action'),
     method: $('#signOutForm').method, hidden: $('#signOutForm').hidden, label: $('#signOutBtn').getAttribute('aria-label') }));
@@ -517,19 +627,30 @@ try {
   // egress policy in Settings
   await op.click('#settingsBtn');
   await op.waitForSelector('#settingsScrim:not([hidden])');
-  await op.fill('#aiUrl', 'https://api.openai.com/v1'); await op.fill('#aiModel', 'gpt-4o');
-  const blocked = op.waitForResponse((r) => r.url().endsWith('/api/ai') && r.request().method() === 'POST');
+  ok(await op.isHidden('#aiLocalRow'), 'managed deployment (egress policy): no "Runs locally on this machine" switch');
+  await op.fill('#aiUrl', 'https://api.openai.com/v1');
+  let blocked = op.waitForResponse((r) => r.url().endsWith('/api/ai') && r.request().method() === 'POST');
+  await op.click('#aiFetchModels');
+  let br = await blocked;
+  await op.waitForFunction(() => $('#aiUrl').getAttribute('aria-invalid') === 'true' && $('#aiMsg').classList.contains('bad'));
+  ok(br.status() === 400 && (await br.json()).code === 'ai_egress' && await focused(op) === '#aiUrl' && /administrator/.test(await op.textContent('#aiMsg')),
+    'egress: Fetch models at a public AI address is refused (400 ai_egress), Address marked and focused');
+  await op.selectOption('#aiModelSelect', '__custom__'); await op.fill('#aiModel', 'gpt-4o');
+  blocked = op.waitForResponse((r) => r.url().endsWith('/api/ai') && r.request().method() === 'POST' && !/listModels/.test(r.request().postData() ?? ''));
   await op.click('#aiSave');
-  const br = await blocked;
+  br = await blocked;
   const bj = await br.json();
   await op.waitForFunction(() => $('#aiUrl').getAttribute('aria-invalid') === 'true');
   const eg = await op.evaluate(() => ({ focus: document.activeElement?.id, msg: $('#aiMsg').textContent, bad: $('#aiMsg').classList.contains('bad'), desc: $('#aiUrl').getAttribute('aria-describedby') }));
   ok(br.status() === 400 && bj.code === 'ai_egress', `egress: a public AI address is refused by the server (400 ${bj.code})`);
-  ok(eg.focus === 'aiUrl' && eg.bad && /allowed AI endpoints/.test(eg.msg) && /administrator/.test(eg.msg) && eg.desc === 'aiMsg', `egress: Address marked invalid, focused, with guidance (“${eg.msg}”)`);
+  ok(eg.focus === 'aiUrl' && eg.bad && /allowed AI endpoints/.test(eg.msg) && /administrator/.test(eg.msg) && eg.desc.split(' ').includes('aiMsg'), `egress: Address marked invalid, focused, with guidance (“${eg.msg}”)`);
   await (await op.$('#settingsScrim .picker')).screenshot({ path: path.join(OUT, 'settings-egress-error.png') });
   await op.fill('#aiUrl', fake.url);
   ok(await op.getAttribute('#aiUrl', 'aria-invalid') === null, 'egress: editing the address clears the error mark');
-  await op.fill('#aiModel', 'fake-model');
+  await op.click('#aiFetchModels');
+  await op.waitForFunction(() => [...$('#aiModelSelect').options].some((o) => o.value === 'fake-model'), null, { timeout: 10000 });
+  ok(await op.getAttribute('#aiUrl', 'aria-invalid') === null, 'egress: models listed from the allowed internal address');
+  await op.selectOption('#aiModelSelect', 'fake-model');
   await op.click('#aiSave');
   await op.waitForFunction(() => /Connected/.test($('#aiMsg').textContent), null, { timeout: 10000 });
   ok((await api(op, '/api/ai')).j.baseUrl === fake.url, 'egress: an allowed internal address is saved');
@@ -563,13 +684,44 @@ try {
   const logout = op.waitForRequest((r) => new URL(r.url()).pathname === '/auth/logout');
   await op.click('#signOutBtn');
   const lr = await logout;
-  await op.waitForURL((u) => u.pathname === '/idp/startSLO.ping', { timeout: 10000 });
+  await op.waitForURL((u) => u.pathname === '/auth/signin' && u.searchParams.get('signed_out') === '1', { timeout: 10000 });
   const slo = idp.st.endSession.at(-1);
   const cookies = (await o.ctx.cookies()).filter((c) => /session/.test(c.name) && c.value);
   ok(lr.method() === 'POST', 'Sign out: submits POST /auth/logout');
-  ok(slo?.client_id === CLIENT_ID && slo.post_logout_redirect_uri === new URL('/', B.url).href && !cookies.length, `Sign out: PingIdentity end-session with post_logout_redirect_uri, session cookie gone (${JSON.stringify(slo)})`);
+  ok(slo?.client_id === CLIENT_ID && slo.post_logout_redirect_uri === new URL('/auth/signin?signed_out=1', B.url).href && !cookies.length, `Sign out: PingIdentity end-session with post_logout_redirect_uri, session cookie gone (${JSON.stringify(slo)})`);
+  const authorizeAfter = idp.st.authorize.length;
+  await op.waitForTimeout(500);
+  ok(/You have been signed out/.test(await op.textContent('.banner')) && await op.textContent('a.cta') === 'Sign in again' && idp.st.authorize.length === authorizeAfter,
+    'Sign out: lands on “You have been signed out” with Sign in again, and stays there (no automatic sign-in loop)');
+  await op.screenshot({ path: path.join(OUT, 'signin-oidc-signed-out.png') });
   ok(o.errors.length === 0, `OIDC: no uncaught page errors (${o.errors.join(' | ')})`);
   await o.ctx.close();
+
+  // ======================================================================= C. shared password (AL_PASSWORD): sign-in page + session cookie
+  const PASS = crypto.randomBytes(15).toString('base64url');
+  const C = await startWeb('basic', () => ({ AL_PASSWORD: PASS, AI_VISION: '0' }));
+  const bb = await newPage(browser, C.url, { width: 1360, height: 900, scheme: 'light' });
+  const bp = bb.page;
+  await bp.goto(C.url);
+  await bp.waitForURL((u) => u.pathname === '/auth/signin');
+  ok(await bp.isVisible('#password') && await focused(bp) === '#password' && !(await bp.locator('a.cta').count()), 'basic sign-in screen: password field, focused; no SSO button');
+  await bp.fill('#password', 'not-it'); await bp.click('button.cta');
+  await bp.waitForSelector('.banner[role=alert]');
+  ok(/Wrong password/.test(await bp.textContent('.banner')) && await bp.getAttribute('#password', 'aria-invalid') === 'true' && await bp.getAttribute('#password', 'aria-describedby') === 'err',
+    'basic sign-in: a wrong password shows “Wrong password”, field marked and described');
+  await bp.screenshot({ path: path.join(OUT, 'signin-basic-error.png') });
+  await bp.fill('#password', PASS); await bp.click('button.cta');
+  await bp.waitForURL((u) => u.pathname === '/', { timeout: 10000 });
+  await ready(bp);
+  await bp.waitForSelector('#account:not([hidden])');
+  ok(await bp.textContent('#accountName') === 'Shared password' && await bp.getAttribute('#signOutForm', 'action') === '/auth/logout', 'basic sign-in: right password opens the app; badge “Shared password” with Sign out');
+  const sc = (await bb.ctx.cookies()).find((c) => c.name === 'al_session');
+  ok(sc?.httpOnly === true && sc.sameSite === 'Lax', 'basic sign-in: session cookie is HttpOnly, SameSite=Lax');
+  await bp.click('#signOutBtn');
+  await bp.waitForURL((u) => u.pathname === '/auth/signin' && u.searchParams.get('signed_out') === '1', { timeout: 10000 });
+  ok(/You have been signed out/.test(await bp.textContent('.banner')) && !(await bb.ctx.cookies()).some((c) => c.name === 'al_session' && c.value), 'basic sign out: lands on “You have been signed out”, cookie gone');
+  ok(bb.errors.length === 0 && bb.consoleErrors.length === 0, `basic: no page or console errors (${[...bb.errors, ...bb.consoleErrors].join(' | ')})`);
+  await bb.ctx.close();
 } catch (e) {
   ok(false, `crashed: ${e.stack}`);
 } finally {

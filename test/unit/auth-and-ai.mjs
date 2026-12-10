@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createAuthProvider, safeReturn, parseCookies, groupsOf } from '../../web/auth.mjs';
 import { loadConfig } from '../../web/config.mjs';
-import { createAiClient, traceOnly, RETRY_STATUS } from '../../ai-client.mjs';
+import { createAiClient, traceOnly, RETRY_STATUS, modelIds, MAX_MODELS } from '../../ai-client.mjs';
 import { createEventApi, STATE_DEFAULTS } from '../../event-api.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
 
@@ -285,6 +285,15 @@ try {
     r = await run([], { traceHeaders: () => ({ 'x-request-id': 'check-1' }) }, (c) => c.check());
     ok(r.value?.up === true && calls[0].headers['x-request-id'] === 'check-1', 'trace: check() forwards trace headers');
     ok(JSON.stringify(traceOnly({ TraceParent: 'x', Host: 'y' })) === '{"traceparent":"x"}', 'traceOnly() filters and lower-cases');
+    ok(typeof r.value?.hasModel === 'boolean' && JSON.stringify(r.value.models) === '["m"]', 'check(): returns the endpoint\'s model ids (for the Settings picker)');
+    r = await run([], { model: '' }, (c) => c.listModels());
+    ok(r.value?.up === true && JSON.stringify(r.value.models) === '["m"]' && calls[0]?.url === '/v1/models', 'listModels(): works before a model is chosen');
+    r = await run([], { validateUrl: () => false, model: '' }, (c) => c.listModels());
+    ok(r.value?.up === false && r.value.models.length === 0 && r.n === 0, 'listModels(): a blocked address is never called');
+    ok(JSON.stringify(modelIds({ data: [{ id: 'b' }, { id: 'a' }, { id: 'model-10' }, { id: 'model-2' }, { id: 'a' }, { id: ' ' }, { id: 5 }, { id: 'x\ny' }, 'plain'] })) === '["a","b","model-2","model-10","plain"]'
+      && JSON.stringify(modelIds({ models: [{ name: 'llama3' }] })) === '["llama3"]' && modelIds(null).length === 0 && modelIds({ data: 'x' }).length === 0,
+      'modelIds(): OpenAI and Ollama shapes; sorted naturally, de-duplicated, strings without control characters only');
+    ok(modelIds({ data: Array.from({ length: 500 }, (_, i) => ({ id: `m${i}` })) }).length === MAX_MODELS && modelIds({ data: [{ id: 'x'.repeat(201) }] }).length === 0, `modelIds(): at most ${MAX_MODELS} ids, each at most 200 characters`);
 
     r = await run([200], { validateUrl: () => false });
     ok(r.error?.code === 'ai_blocked' && r.n === 0 && /allowed AI endpoints/.test(r.error.message), 'egress: a blocked address is never called');
@@ -358,7 +367,44 @@ try {
     r = await req(port, '/api/status');
     ok(r.status === 401 && r.j?.error === 'not signed in' && !!r.headers['x-request-id'], 'oidc: API without credentials → 401 (with a request id)');
     r = await req(port, '/', { headers: { accept: 'text/html,application/xhtml+xml' } });
-    ok(r.status === 302 && r.headers.location === '/auth/login?return=%2F', 'oidc: a browser opening the page is sent to sign in');
+    ok(r.status === 302 && r.headers.location === '/auth/signin?return=%2F', 'oidc: a browser opening the page is sent to the sign-in screen');
+    r = await req(port, '/?view=sessions', { headers: { accept: 'text/html' } });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?return=%2F%3Fview%3Dsessions', 'oidc: the sign-in screen remembers where the browser was going');
+
+    // the sign-in screen (web/signin.mjs)
+    const html = { accept: 'text/html,application/xhtml+xml' };
+    r = await req(port, '/auth/signin?return=%2F%3Fview%3Dsessions', { headers: html });
+    const csp = r.headers['content-security-policy'] ?? '';
+    ok(r.status === 200 && /^text\/html/.test(r.headers['content-type']) && r.headers['cache-control'] === 'no-store', 'signin (oidc): 200 HTML, not cached');
+    ok(/Sign in with PingIdentity SSO/.test(r.text) && r.text.includes('href="/auth/login?return=%2F%3Fview%3Dsessions"'), 'signin (oidc): "Sign in with PingIdentity SSO" goes to /auth/login with the return path');
+    ok(/<span class="pill"[^>]*>.*local<\/span>/.test(r.text) && /Activity Log<\/span>/.test(r.text), 'signin: wordmark and region pill');
+    ok(/--bg: #08090b/.test(r.text) && /@media \(prefers-color-scheme: light\)[^]*--bg: #e9edf2/.test(r.text), 'signin: the app\'s dark metallic tokens, light ones under prefers-color-scheme');
+    ok(!/<script/i.test(r.text) && !/(src|href)="(https?:)?\/\//i.test(r.text) && !/@import|url\(/i.test(r.text), 'signin: no script and no external file of any kind');
+    ok(/default-src 'none'/.test(csp) && /form-action 'self'/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/script-src/.test(csp) && r.headers['x-frame-options'] === 'DENY',
+      `signin: served with its own strict CSP and the usual security headers (${csp})`);
+    r = await req(port, '/auth/signin?signed_out=1', { headers: html });
+    ok(r.status === 200 && /You have been signed out/.test(r.text) && /role="status"/.test(r.text) && />Sign in again</.test(r.text), 'signin: signed-out state ("You have been signed out", Sign in again, no auto sign-in)');
+    r = await req(port, '/auth/signin?error=forbidden', { headers: html });
+    ok(r.status === 403 && /Access restricted/.test(r.text) && /not in an authorized group for Activity Log/.test(r.text) && />Try another account</.test(r.text)
+      && r.text.includes('/auth/login?return=%2F&amp;prompt=login'), 'signin: 403 "Access restricted" card with "Try another account" (forces the IdP to ask again)');
+    for (const [e, text] of [['refused', /cancelled/], ['failed', /couldn’t confirm/], ['expired', /expired/], ['unavailable', /starting up/]]) {
+      r = await req(port, `/auth/signin?error=${e}`, { headers: html });
+      ok(r.status === (e === 'unavailable' ? 503 : 200) && text.test(r.text) && /role="alert"/.test(r.text) && />Try again</.test(r.text), `signin: "${e}" error card with Try again`);
+    }
+    r = await req(port, '/auth/signin?error=<b>x</b>', { headers: html });
+    ok(r.status === 200 && !/role="alert"/.test(r.text) && !r.text.includes('<b>x'), 'signin: unknown error codes are ignored, never echoed');
+    for (const evil of ['//evil.example/x', 'https://evil.example', '/\\evil.example', 'javascript:alert(1)']) {
+      r = await req(port, `/auth/signin?return=${encodeURIComponent(evil)}`, { headers: html });
+      ok(r.text.includes('href="/auth/login?return=%2F"') && !r.text.includes('evil'), `signin: return=${evil} is dropped (no open redirect)`);
+    }
+    r = await req(port, `/auth/signin?return=${encodeURIComponent('/x"><script>alert(1)</script>')}`, { headers: html });
+    ok(!/<script>alert/.test(r.text) && r.text.includes('%3Cscript%3E'), 'signin: the return path is encoded, never markup');
+    r = await req(port, '/auth/signin', { method: 'POST', headers: html });
+    ok(r.status === 405, 'signin (oidc): GET only');
+    r = await req(port, '/auth/login?prompt=login');
+    ok(new URL(r.headers.location).searchParams.get('prompt') === 'login', 'login: "Try another account" asks the IdP for a fresh sign-in (prompt=login)');
+    r = await req(port, '/', { headers: { ...html, authorization: `Bearer ${idp.sign(idp.claims({ groups: [] }), 'rsa1')}` } });
+    ok(r.status === 403 && /^text\/html/.test(r.headers['content-type']) && /Access restricted/.test(r.text), 'oidc: a browser outside the required group sees the "Access restricted" page, not JSON');
     r = await req(port, '/manifest.webmanifest');
     ok(r.status === 200, 'oidc: the web app manifest stays public (browsers fetch it without cookies)');
     const tok = idp.sign(idp.claims(), 'rsa1');
@@ -422,14 +468,27 @@ try {
     ok(r.status === 400, 'callback without the login cookie → 400');
     r = await req(port, `/auth/callback?error=access_denied&state=y`, { headers: { cookie: (await signIn()).tx } });
     ok(r.status === 401 && r.j?.error === 'sign-in was refused', 'callback with an IdP error → 401');
+    r = await req(port, `/auth/callback?error=access_denied&state=y`, { headers: { ...html, cookie: (await signIn()).tx } });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?error=refused' && (r.headers['set-cookie'] ?? []).some((c) => /^al_login=;/.test(c)),
+      'callback (browser): an IdP error lands on the sign-in screen\'s "refused" card, login cookie cleared');
+    r = await req(port, `/auth/callback?code=x&state=y`, { headers: html });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?error=expired', 'callback (browser): no login cookie → "expired" card');
     const ng = await signIn({ groups: ['Other'] });
     ok(ng.cb.status === 403 && !ng.session, 'sign-in by someone outside the required group → 403, no session');
+    {
+      const login = await req(port, '/auth/login');
+      const q = new URL(login.headers.location).searchParams;
+      const code = idp.issueCode({ challenge: q.get('code_challenge'), nonce: q.get('nonce'), redirect_uri: q.get('redirect_uri'), sub: 'bo', name: 'Bo', groups: ['Other'] });
+      r = await req(port, `/auth/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(q.get('state'))}`, { headers: { ...html, cookie: cookieOf(login, 'al_login') } });
+      ok(r.status === 302 && r.headers.location === '/auth/signin?error=forbidden' && !cookieOf(r, 'al_session'), 'callback (browser): outside the required group → "Access restricted" screen, no session');
+    }
     const evilRet = await signIn({ ret: '//evil.example/x' });
     ok(evilRet.cb.headers.location === '/', 'return address is same-site only (no open redirect)');
     r = await req(port, '/auth/logout', { headers: { cookie: f.session } });
     const out = new URL(r.headers.location ?? 'http://none/');
     ok(r.status === 302 && out.pathname === '/idp/startSLO.ping' && out.searchParams.get('client_id') === CLIENT_ID
       && (r.headers['set-cookie'] ?? []).some((c) => /^al_session=;/.test(c) && /Max-Age=0/.test(c)), '/auth/logout clears the session and goes to the IdP\'s logout');
+    ok(out.searchParams.get('post_logout_redirect_uri') === `http://localhost:${port}/auth/signin?signed_out=1`, 'logout: the IdP sends the browser back to the "You have been signed out" screen (no auto sign-in loop)');
     r = await req(port, '/auth/me');
     ok(r.status === 401, '/auth/me without a session → 401');
 
@@ -477,6 +536,106 @@ try {
     ok(!fs.existsSync(path.join(s.data, 'activity-log.db-wal')) || fs.statSync(path.join(s.data, 'activity-log.db-wal')).size === 0, 'shutdown: SQLite closed cleanly (WAL checkpointed)');
   }
 
+  // ---------------------------------------------------------------- basic (AL_PASSWORD): sign-in page + session cookie
+  {
+    const PASS = 'correct horse battery staple';
+    const s = await startServer('basic', { AL_PASSWORD: PASS, AI_VISION: '0' });
+    ok(s.exitCode() === undefined, 'server (basic) started');
+    const port = s.port, html = { accept: 'text/html' };
+    const cookieOf = (res, name) => (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`));
+    const lineOf = (res, name) => (res.headers['set-cookie'] ?? []).find((c) => c.startsWith(`${name}=`)) ?? '';
+    let r = await req(port, '/', { headers: html });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?return=%2F', 'basic: a browser opening the page goes to the sign-in screen (no browser password box)');
+    r = await req(port, '/api/status');
+    ok(r.status === 401 && r.headers['www-authenticate'] === 'Basic realm="Activity Log", charset="UTF-8"', 'basic: API clients still get the HTTP Basic challenge');
+    r = await req(port, '/api/status', { headers: { authorization: `Basic ${Buffer.from(`curl:${PASS}`).toString('base64')}` } });
+    ok(r.status === 200 && r.j?.features && !('account' in r.j), 'basic: Authorization: Basic still works (no badge for API clients)');
+
+    const page = async (q = '') => {
+      const g = await req(port, `/auth/signin${q}`, { headers: html });
+      return { g, token: /name="csrf" value="([^"]+)"/.exec(g.text)?.[1], cookie: cookieOf(g, 'al_csrf') };
+    };
+    let pg = await page('?return=%2F%3Fview%3Dsessions');
+    ok(pg.g.status === 200 && /<form class="form" method="post" action="\/auth\/login"/.test(pg.g.text) && /type="password"/.test(pg.g.text) && /autocomplete="current-password"/.test(pg.g.text)
+      && !/PingIdentity SSO/.test(pg.g.text), 'signin (basic): password form posting to /auth/login');
+    ok(pg.token?.length >= 32 && pg.cookie === `al_csrf=${pg.token}` && /SameSite=Strict/.test(lineOf(pg.g, 'al_csrf')) && /Path=\/auth/.test(lineOf(pg.g, 'al_csrf')) && /HttpOnly/.test(lineOf(pg.g, 'al_csrf')),
+      'signin (basic): a one-off form token, also in an HttpOnly SameSite=Strict cookie on /auth');
+    ok(/name="return" value="\/\?view=sessions"/.test(pg.g.text), 'signin (basic): carries the return path');
+    const post = (fields, headers = {}) => req(port, '/auth/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams(fields).toString() });
+
+    r = await post({ csrf: pg.token, password: PASS, return: '/' });
+    ok(r.status === 403 && /expired/.test(r.text) && !cookieOf(r, 'al_session'), 'basic login: without the form-token cookie → refused, no session');
+    r = await post({ csrf: 'x' + pg.token, password: PASS }, { cookie: pg.cookie });
+    ok(r.status === 403 && !cookieOf(r, 'al_session'), 'basic login: wrong form token → refused');
+    r = await post({ csrf: pg.token, password: PASS }, { cookie: pg.cookie, origin: 'https://evil.example' });
+    ok(r.status === 403 && !cookieOf(r, 'al_session'), 'basic login: posted from another site (Origin) → refused');
+    r = await post({ csrf: pg.token, password: PASS }, { cookie: pg.cookie, 'sec-fetch-site': 'cross-site' });
+    ok(r.status === 403 && !cookieOf(r, 'al_session'), 'basic login: Sec-Fetch-Site cross-site → refused');
+    r = await post({ csrf: pg.token, password: 'nope' }, { cookie: pg.cookie, origin: `http://localhost:${port}` });
+    ok(r.status === 200 && /Wrong password/.test(r.text) && /aria-invalid="true"/.test(r.text) && !cookieOf(r, 'al_session') && !r.headers['www-authenticate'], 'basic login: wrong password → the form again with "Wrong password" (no session, no browser password box)');
+    pg = await page();
+    r = await post({ csrf: pg.token, password: 'nope' }, { cookie: pg.cookie, origin: 'null', 'sec-fetch-site': 'same-origin' });
+    ok(r.status === 200 && /Wrong password/.test(r.text), 'basic login: our own form as browsers send it (Origin null under no-referrer, Sec-Fetch-Site same-origin) is accepted');
+    pg = await page();
+    r = await post({ csrf: pg.token, password: PASS, return: '//evil.example/' }, { cookie: pg.cookie, origin: `http://localhost:${port}` });
+    ok(r.status === 303 && r.headers.location === '/', 'basic login: return address is same-site only');
+    pg = await page();
+    r = await post({ csrf: pg.token, password: PASS, return: '/?view=sessions' }, { cookie: pg.cookie, origin: `http://localhost:${port}` });
+    const sess = cookieOf(r, 'al_session');
+    const line = lineOf(r, 'al_session');
+    ok(r.status === 303 && r.headers.location === '/?view=sessions' && !!sess, 'basic login: right password → back where the user was going, with a session cookie');
+    ok(/HttpOnly/.test(line) && /SameSite=Lax/.test(line) && /Path=\//.test(line) && !/Secure/.test(line) && (r.headers['set-cookie'] ?? []).some((c) => /^al_csrf=;/.test(c)),
+      'basic session cookie: HttpOnly, SameSite=Lax, no Secure on plain http; form token cleared');
+    ok(!sess.includes(Buffer.from(PASS).toString('base64url')) && !s.out().includes(PASS), 'basic: the password is in neither the cookie nor the log');
+    r = await req(port, '/api/status', { headers: { cookie: sess } });
+    ok(r.status === 200 && r.j?.account?.name === 'Shared password' && r.j.account.signOut === '/auth/logout' && r.j.account.signIn === '/auth/signin', 'basic: the session cookie opens the app; status.account shows the badge + Sign out');
+    r = await req(port, '/auth/me', { headers: { cookie: sess } });
+    ok(r.status === 200 && r.j.mode === 'basic' && r.j.via === 'basic-session', 'basic: /auth/me with the session cookie');
+    r = await req(port, '/auth/signin', { headers: { ...html, cookie: sess } });
+    ok(r.status === 302 && r.headers.location === '/', 'signin (basic): already signed in → straight to the app');
+    const [pl, mac] = sess.slice('al_session='.length).split('.');
+    r = await req(port, '/api/status', { headers: { cookie: `al_session=${b64u(JSON.stringify({ ...JSON.parse(Buffer.from(pl, 'base64url')), exp: Date.now() + 9e9 }))}.${mac}` } });
+    ok(r.status === 401 && r.j?.error === 'not signed in' && !r.headers['www-authenticate'], 'basic: a tampered/expired session → 401 "not signed in" (the viewer\'s Sign in again prompt, no browser password box)');
+    r = await req(port, '/', { headers: { ...html, cookie: 'al_session=junk' } });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?return=%2F', 'basic: a browser with a dead session goes to the sign-in screen');
+
+    pg = await page();
+    r = await post({ csrf: pg.token, password: PASS }, { cookie: pg.cookie, 'x-forwarded-proto': 'https' });
+    ok(/^__Host-al_session=/.test(r.headers['set-cookie']?.[0] ?? '') && /Secure/.test(r.headers['set-cookie'][0]) && /Path=\//.test(r.headers['set-cookie'][0]), 'basic session cookie on https: __Host- prefix + Secure');
+    r = await req(port, '/api/status', { headers: { cookie: cookieOf(r, '__Host-al_session') } });
+    ok(r.status === 200, 'basic: the __Host- cookie opens the app too');
+
+    r = await req(port, '/auth/logout', { method: 'POST', headers: { cookie: sess } });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?signed_out=1' && (r.headers['set-cookie'] ?? []).some((c) => /^al_session=;/.test(c) && /Max-Age=0/.test(c)),
+      'basic: POST /auth/logout clears the session and lands on the signed-out screen');
+    r = await req(port, '/auth/signin?signed_out=1', { headers: { ...html, cookie: sess } });
+    ok(r.status === 200 && /You have been signed out/.test(r.text) && /type="password"/.test(r.text), 'signin (basic): "You have been signed out" with the password form');
+    r = await req(port, '/auth/login?return=%2Fx', { headers: html });
+    ok(r.status === 302 && r.headers.location === '/auth/signin?return=%2Fx', 'basic: GET /auth/login → the sign-in screen');
+
+    // failed passwords are rate-limited per client
+    let last;
+    for (let i = 0; i < 11; i++) { pg = await page(); last = await post({ csrf: pg.token, password: `wrong-${i}` }, { cookie: pg.cookie }); }
+    pg = await page();
+    r = await post({ csrf: pg.token, password: PASS }, { cookie: pg.cookie });
+    ok(last.status === 429 && r.status === 429 && /Too many attempts/.test(r.text) && !cookieOf(r, 'al_session') && Number(r.headers['retry-after']) > 0,
+      'basic login: 10 wrong passwords → 429 for 5 minutes, even with the right one');
+    pg = await page();
+    r = await post({ csrf: pg.token, password: PASS }, { cookie: pg.cookie, 'x-forwarded-for': '203.0.113.9, 10.20.30.40' });
+    ok(r.status === 303 && !!cookieOf(r, 'al_session'), 'basic login: behind the mesh sidecar (loopback peer) each client is counted by the address the mesh added, so one client\'s lockout isn\'t everyone\'s');
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+  }
+  {
+    const s = await startServer('none-signin', { AI_VISION: '0' });
+    let r = await req(s.port, '/auth/signin', { headers: { accept: 'text/html' } });
+    ok(r.status === 404, 'none: no sign-in screen (unchanged)');
+    r = await req(s.port, '/', { headers: { accept: 'text/html' } });
+    ok(r.status === 200 && /<script src="\/app.js">/.test(r.text), 'none: the app opens directly (unchanged)');
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+  }
+
   // ---------------------------------------------------------------- production region: proxy sign-in + AI egress
   {
     const s = await startServer('prod', { REGION: 'east', OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, AI_VISION: '0' });
@@ -504,6 +663,25 @@ try {
     ok(r.status === 200 && r.j?.status?.up === true, 'egress: an in-cluster/private endpoint is accepted');
     r = await req(s.port, '/api/ai', { headers: who });
     ok(r.status === 200 && r.j.baseUrl === `http://127.0.0.1:${aiPort}/v1`, 'egress: the allowed address was saved');
+    ok(r.j.managed === true && r.j.local === false && Array.isArray(r.j.status?.models), 'managed deployment: /api/ai says so (the "runs on this computer" switch is hidden) and lists the models');
+    r = await post({ listModels: true, baseUrl: `http://127.0.0.1:${aiPort}/v1` });
+    ok(r.status === 200 && r.j.up === true && JSON.stringify(r.j.models) === '["fake-model"]', 'model picker: { listModels } returns the endpoint\'s models');
+    r = await post({ listModels: true, baseUrl: 'https://api.openai.com/v1' });
+    ok(r.status === 400 && r.j.code === 'ai_egress', 'model picker: listing models at a public SaaS address is refused too (400 ai_egress)');
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+  }
+  {
+    // AI_ALLOWED_HOSTS: only the listed LiteLLM host, even another internal one is refused
+    const s = await startServer('prod-allow', { REGION: 'central', OIDC_MODE: 'proxy', AI_ALLOWED_HOSTS: 'litellm.central.corp.internal', AI_VISION: '0' });
+    const who = { 'x-forwarded-user': 'ana' };
+    const post = (b) => req(s.port, '/api/ai', { method: 'POST', headers: { ...who, 'x-sp-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    let r = await post({ listModels: true, baseUrl: `http://127.0.0.1:${aiPort}/v1` });
+    ok(r.status === 400 && r.j.code === 'ai_egress', 'AI_ALLOWED_HOSTS: listing models at a host not on the list → 400 ai_egress');
+    r = await post({ listModels: true, baseUrl: 'http://litellm.central.corp.internal:4000/v1' });
+    ok(r.status === 200 && r.j.up === false && Array.isArray(r.j.models) && r.j.models.length === 0, 'AI_ALLOWED_HOSTS: an allowed host is tried (not answering here: up false, no models)');
+    r = await post({ listModels: true, baseUrl: '' });
+    ok(r.status === 400 && /endpoint address/.test(r.j.error), 'model picker: no address → 400 asking for it');
     s.proc.kill('SIGTERM');
     await Promise.race([s.exited, sleep(8000)]);
   }

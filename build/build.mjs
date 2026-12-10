@@ -23,7 +23,7 @@ const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true })
 const problems = [];
 // 1. no flavour-only UI: the extension folder holds only its recorder/API code
 const EXT_ALLOWED = new Set(['manifest.json', 'background.js', 'content.js', 'db.js', 'boot.js', 'README.md']);
-const WEB_ALLOWED = new Set(['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'Dockerfile', 'compose.yaml', 'README.md']);
+const WEB_ALLOWED = new Set(['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'Dockerfile', 'compose.yaml', 'README.md']);
 for (const f of fs.readdirSync(r('web'))) if (!WEB_ALLOWED.has(f)) problems.push(`web/${f}: UI files belong in viewer/ (shared by every flavour). If it isn't UI, add it to WEB_ALLOWED in build.mjs.`);
 for (const f of fs.readdirSync(r('extension'))) if (!EXT_ALLOWED.has(f)) problems.push(`extension/${f}: UI files belong in viewer/ (shared by every flavour). If it isn't UI, add it to EXT_ALLOWED in build.mjs.`);
 // 2. every /api route the UI calls is answered by both backends
@@ -96,7 +96,7 @@ for (const f of ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api
   'vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE']) copy(r(f), path.join(WEB, f));
 for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(WEB, 'viewer', f));
 for (const f of ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg']) copy(r('viewer/icons', f), path.join(WEB, 'viewer/icons', f));
-for (const f of ['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'compose.yaml', 'README.md']) copy(r('web', f), path.join(WEB, 'web', f));
+for (const f of ['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'compose.yaml', 'README.md']) copy(r('web', f), path.join(WEB, 'web', f));
 fs.writeFileSync(path.join(WEB, 'Dockerfile'), fs.readFileSync(r('web/Dockerfile'), 'utf8'));
 fs.writeFileSync(path.join(WEB, 'VERSION'), VERSION);
 

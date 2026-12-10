@@ -314,7 +314,7 @@ function renderModelBar() {
   $('#askSend').disabled = true;
   $('#askInput').placeholder = 'Connect an AI model in Settings to ask questions';
 }
-$('#modelBtn').addEventListener('click', () => { closeAll(); openSettings(); });
+$('#modelBtn').addEventListener('click', () => { closeAll(); openSettings('ai'); });
 
 // ---- recording control ----------------------------------------------------
 let recAction = null;                       // 'start' | 'stop' while in flight (this tab)
@@ -1047,7 +1047,7 @@ function renderSessions() {
   const box = $('#sessionList');
   $('#sessionCount').textContent = `${SS.list.length} session${SS.list.length === 1 ? '' : 's'}`;
   $('#sessionsFolder').replaceChildren('Saved in ', h('code', {}, SS.folder), ' as .json (to load or share) and .txt (to read). ',
-    ...(can('choose_folder') ? [h('a', { href: '#', onclick: (e) => { e.preventDefault(); openSettings(); } }, 'Change folder'), ' · '] : []),
+    ...(can('choose_folder') ? [h('a', { href: '#', onclick: (e) => { e.preventDefault(); openSettings('storage'); } }, 'Change folder'), ' · '] : []),
     h('a', { href: '#', 'data-help': 'storage' }, 'How much space?'));
   $('#openSelBtn').disabled = !SS.sel.size;
   $('#openSelBtn').lastChild.textContent = SS.sel.size > 1 ? `Open ${SS.sel.size} selected` : 'Open selected';
@@ -1512,26 +1512,63 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------ settings
 const ST = { cur: null, lastFocus: null };
-async function openSettings() {
+// Settings: four tabs (AI model, Storage, Sites & apps, Capabilities). Which one opens:
+//   openSettings('ai')       from an AI prompt ("Connect an AI model", Ask AI's model bar)
+//   openSettings('storage')  from Sessions › Change folder
+//   openSettings()           Storage where sessions are a folder you choose, else AI model
+const SET_TABS = ['ai', 'storage', 'plat', 'caps'];
+const tabBtn = (t) => document.querySelector(`#setTabs [data-tab="${t}"]`);
+function setTab(t, { focusTab = false } = {}) {
+  if (!SET_TABS.includes(t)) t = 'ai';
+  ST.tab = t;
+  for (const x of SET_TABS) {
+    const b = tabBtn(x), on = x === t;
+    b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+    $('#' + b.getAttribute('aria-controls')).hidden = !on;
+  }
+  setFoot();
+  if (focusTab) tabBtn(t).focus();
+}
+// the folder buttons (Use default / Save) belong to the Storage tab where there is a folder to choose
+function setFoot() {
+  const folder = ST.cur ? ST.cur.storage === 'folder' : can('choose_folder');
+  const show = folder && ST.tab === 'storage';
+  $('#setSave').hidden = $('#setReset').hidden = !show;
+  $('#setCancel').textContent = show ? 'Cancel' : 'Close';
+}
+$('#setTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+$('#setTabs').addEventListener('keydown', (e) => {
+  const i = SET_TABS.indexOf(ST.tab), n = SET_TABS.length;
+  const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: n - 1 }[e.key];
+  if (to == null) return;
+  e.preventDefault(); setTab(SET_TABS[(to + n) % n], { focusTab: true });
+});
+async function openSettings(tab) {
   ST.lastFocus = document.activeElement;
   $('#settingsScrim').hidden = false;
   $('#setWarn').hidden = true;
+  setTab(tab ?? (can('choose_folder') ? 'storage' : 'ai'));
   loadAiSettings();
   try {
     ST.cur = await api('/api/settings');
     const browser = ST.cur.storage !== 'folder';            // kept by the app itself: nothing to choose
     $('#setBrowser').hidden = !browser; $('#setFolder').hidden = browser;
-    $('#setSave').hidden = $('#setReset').hidden = browser; $('#setCancel').textContent = browser ? 'Close' : 'Cancel';
-    if (browser) $('#setUsage').textContent = ST.cur.usage != null ? `Using ${fmtBytes(ST.cur.usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity.` : '';
-    else {
+    setFoot();
+    if (browser) {
+      const { usage, quota } = ST.cur, known = usage != null;
+      $('#setUsage').textContent = known ? `Using ${fmtBytes(usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity${quota ? ` · ${fmtBytes(Math.max(quota - usage, 0))} free` : ''}.` : '';
+      const pct = known && quota ? Math.min(100, Math.max(1, Math.round((usage / quota) * 100))) : null;
+      $('#setUsageBar').hidden = pct == null;
+      if (pct != null) { $('#setUsageBar').setAttribute('aria-valuenow', String(pct)); $('#setUsageBar').setAttribute('aria-valuetext', `${pct}% used`); $('#setUsageFill').style.width = `${pct}%`; }
+    } else {
       $('#setDir').value = ST.cur.sessionsDir;
       $('#setDefault').textContent = ST.cur.isDefault ? 'Using the default folder.' : `Default: ${ST.cur.defaultSessionsDir}`;
       $('#setBrowse').hidden = !ST.cur.canPick;
       setRecWarn();
     }
   } catch (e) { $('#setWarn').hidden = false; $('#setWarn').textContent = `Couldn’t load settings: ${e.message}`; }
-  // first field this version shows (the folder where it can be chosen, else the AI address)
-  [$('#setDir'), $('#aiUrl'), $('#settingsClose')].find((x) => x.getClientRects().length)?.focus();
+  // first field of the open tab (the folder, the AI address), else the tab itself
+  [$('#setDir'), $('#aiUrl'), tabBtn(ST.tab)].find((x) => x.getClientRects().length)?.focus();
 }
 function setRecWarn() {
   const rec = ST.cur?.recording;
@@ -1551,7 +1588,7 @@ async function saveSettings(dir) {
   } catch (e) { $('#setWarn').hidden = false; $('#setWarn').textContent = e.message; }
   $('#setSave').disabled = false; setRecWarn();
 }
-$('#settingsBtn').addEventListener('click', openSettings);
+$('#settingsBtn').addEventListener('click', () => openSettings());
 $('#settingsClose').addEventListener('click', closeSettings);
 $('#setCancel').addEventListener('click', closeSettings);
 $('#settingsScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeSettings(); });
@@ -1559,6 +1596,7 @@ document.addEventListener('keydown', (e) => {
   if ($('#settingsScrim').hidden) return;
   if (e.key === 'Escape') { e.preventDefault(); closeSettings(); }
   else if (e.key === 'Enter' && e.target.id === 'setDir') $('#setSave').click();
+  else if (e.key === 'Enter' && e.target.id === 'aiUrl') { e.preventDefault(); fetchModels(); }
 });
 $('#setSave').addEventListener('click', () => {
   const v = $('#setDir').value.trim();
@@ -1678,7 +1716,7 @@ function engNotice(title, text, btn) {
   return h('div', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('sparkle')), h('h3', {}, title), h('p', {}, text), btn ?? '');
 }
 const retryEngBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => { EG.data = null; renderEngagement(); renderSummary(); loadEngagement(); } }, 'Try again');
-const settingsBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => openSettings() }, 'Open Settings');
+const settingsBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => openSettings('ai') }, 'Open Settings');
 const buildBtn = (what = 'all', label = 'Build summary and engagements') => h('button', { class: 'btn btn-primary', type: 'button', onclick: () => buildEngagement(what) }, icon('sparkle'), label);
 async function buildEngagement(what = 'all') {
   if (!EG.id) return;
@@ -1810,58 +1848,169 @@ $('#sumCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(text); toast('Summary copied'); } catch { toast('Copy failed'); }
 });
 
-// Settings › AI model and the sites/apps list.
+// Settings › AI model: status card, endpoint + key, model pickers filled from the endpoint's GET /models.
+// #aiModel / #aiVision hold the chosen ids (what is tested and saved); the pickers set them, and show them
+// as text boxes only for "Custom…" or when the endpoint doesn't list its models.
+const CUSTOM = '__custom__';
+const AIM = { models: [], fetchedFor: null, state: 'idle', saved: { model: '', visionModel: '' }, seq: 0 };
+function fillPicker(sel, input, { first, customLabel, value, saved }) {
+  const ids = AIM.models, opts = [h('option', { value: '' }, first)];
+  for (const id of ids) opts.push(h('option', { value: id }, id));
+  for (const v of new Set([value, saved].filter(Boolean))) if (!ids.includes(v)) opts.push(h('option', { value: v }, `${v} (${v === saved ? 'saved' : 'typed'}, not listed)`));
+  opts.push(h('option', { value: CUSTOM }, customLabel));
+  sel.replaceChildren(...opts);
+  const custom = input.dataset.custom === '1';
+  sel.value = custom ? CUSTOM : value || '';
+  input.hidden = !custom;
+}
+function renderPickers() {
+  const first = AIM.state === 'loading' ? 'Fetching models…' : AIM.models.length ? 'Choose a model…'
+    : AIM.state === 'empty' ? 'No models listed: choose Custom model ID' : AIM.state === 'failed' ? 'Couldn’t list models: choose Custom model ID' : 'Fetch models from endpoint…';
+  fillPicker($('#aiModelSelect'), $('#aiModel'), { first, customLabel: 'Custom model ID…', value: $('#aiModel').value.trim(), saved: AIM.saved.model });
+  fillPicker($('#aiVisionSelect'), $('#aiVision'), { first: 'Same as primary model', customLabel: 'Custom vision model…', value: $('#aiVision').value.trim(), saved: AIM.saved.visionModel });
+  $('#aiModelHint').textContent = AIM.models.length ? `${AIM.models.length} model${AIM.models.length === 1 ? '' : 's'} at this endpoint. Used by Ask AI, Engagement and AI summary.`
+    : 'Used by Ask AI, Engagement and AI summary.';
+}
+function pick(sel, input) {
+  const custom = sel.value === CUSTOM;
+  input.dataset.custom = custom ? '1' : '';
+  input.hidden = !custom;
+  if (custom) input.focus(); else input.value = sel.value;
+}
+$('#aiModelSelect').addEventListener('change', () => pick($('#aiModelSelect'), $('#aiModel')));
+$('#aiVisionSelect').addEventListener('change', () => pick($('#aiVisionSelect'), $('#aiVision')));
+function setModels(list, state) {
+  AIM.models = Array.isArray(list) ? list.filter((x) => typeof x === 'string').slice(0, 200) : [];
+  AIM.state = state ?? (AIM.models.length ? 'listed' : 'empty');
+  // nothing to pick from: the chosen id is typed
+  if (!AIM.models.length && (AIM.state === 'empty' || AIM.state === 'failed')) $('#aiModel').dataset.custom = '1';
+  else if ($('#aiModel').dataset.custom === '1' && AIM.models.includes($('#aiModel').value.trim())) $('#aiModel').dataset.custom = '';
+  renderPickers();
+}
+function fetchBusy(on) {
+  const b = $('#aiFetchModels');
+  // stays clickable: a click while a quiet fetch (from leaving the field) runs simply asks again, and reports it
+  b.classList.toggle('is-loading', on); b.setAttribute('aria-busy', String(on));
+  b.querySelector('.lbl').textContent = on ? 'Fetching…' : 'Fetch models';
+}
+function egressRefused(j, focus = true) {          // this deployment only allows its own AI endpoints
+  $('#aiUrl').setAttribute('aria-invalid', 'true'); if (focus) $('#aiUrl').focus();
+  return new Error(`${j.error} Use the AI address your administrator gave you for this region.`);
+}
+// GET /models through the server (it applies the egress policy); quiet: no message unless it fails
+async function fetchModels({ quiet = false } = {}) {
+  const baseUrl = $('#aiUrl').value.trim();
+  if (!baseUrl) { if (!quiet) { aiNote('Enter the endpoint URL first.', 'bad'); $('#aiUrl').focus(); } return; }
+  const seq = ++AIM.seq;
+  AIM.fetchedFor = baseUrl; AIM.state = 'loading'; renderPickers(); fetchBusy(true);
+  try {
+    const r = await post('/api/ai', { listModels: true, baseUrl, ...($('#aiKey').value ? { apiKey: $('#aiKey').value } : {}) });
+    const j = await r.json().catch(() => ({}));
+    if (seq !== AIM.seq) return;
+    if (j.code === 'ai_egress') throw egressRefused(j, !quiet);     // leaving the field doesn't pull focus back
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    if (!j.up) { setModels([], 'failed'); aiNote(`Couldn’t list models: ${j.error ?? 'no reply'}. Type the model ID instead.`, 'bad'); return; }
+    setModels(j.models);
+    if (!quiet || !j.models.length) aiNote(j.models.length ? `Found ${j.models.length} model${j.models.length === 1 ? '' : 's'}.` : 'The endpoint answers but lists no models. Type the model ID.', j.models.length ? 'ok' : '');
+  } catch (e) {
+    if (seq !== AIM.seq) return;
+    AIM.fetchedFor = null; setModels([], 'failed'); aiNote(e.message, 'bad');
+  } finally { if (seq === AIM.seq) fetchBusy(false); }
+}
+$('#aiFetchModels').addEventListener('click', () => fetchModels());
+$('#aiUrl').addEventListener('blur', (e) => {
+  const u = $('#aiUrl').value.trim();
+  // leaving the field for Fetch models / Test / Save: that button does the call itself (and says what happened)
+  if (e.relatedTarget && ['aiFetchModels', 'aiTest', 'aiSave'].includes(e.relatedTarget.id)) return;
+  if (/^https?:\/\/\S+$/i.test(u) && u !== AIM.fetchedFor && !$('#settingsScrim').hidden) fetchModels({ quiet: true });
+});
+$('#aiKeyToggle').addEventListener('click', () => {
+  const b = $('#aiKeyToggle'), show = b.getAttribute('aria-pressed') !== 'true';
+  $('#aiKey').type = show ? 'text' : 'password';
+  b.setAttribute('aria-pressed', String(show));
+  b.setAttribute('aria-label', show ? 'Hide key' : 'Show key'); b.title = show ? 'Hide key' : 'Show key';
+  b.querySelector('use').setAttribute('href', show ? '#i-lock' : '#i-eye');
+});
+function keyNote(hasKey) {
+  $('#aiKey').placeholder = hasKey ? '•••••••• saved' : 'none';
+  $('#aiKeyNote').textContent = hasKey ? 'Saved — leave blank to keep it.' : 'Optional. Sent only to this endpoint, never shown again.';
+  $('#aiKeyNote').classList.toggle('ok', !!hasKey);
+}
+function aiNote(text, cls = '') { const m = $('#aiMsg'); m.textContent = text; m.className = 'set-ai-msg' + (cls ? ` ${cls}` : ''); }
+// The card says what is saved and whether it answers; the tab dot says the same at a glance.
+function aiCard(c) {
+  const st = c?.status, configured = !!(c?.baseUrl && c?.model);
+  const state = !configured ? 'off' : !st ? 'off' : st.up && st.hasModel !== false ? 'on' : 'err';
+  $('#aiCard').dataset.state = state; $('#aiDot').dataset.state = state;
+  const host = st?.where ?? (() => { try { return new URL(c.baseUrl).host; } catch { return c?.baseUrl ?? ''; } })();
+  $('#aiCardTitle').textContent = !configured ? 'Not connected' : state === 'on' ? 'Connected' : !st?.up ? 'Not answering' : 'Model not listed';
+  $('#aiCardSub').textContent = !configured ? 'Connect an OpenAI-compatible endpoint to turn on Ask AI, Engagement and AI summary.'
+    : state === 'on' ? `${c.model} on ${host}${c.visionModel && c.visionModel !== c.model ? ` · pictures: ${c.visionModel}` : ''}`
+    : !st?.up ? `${host}: ${st?.error ?? 'no reply'}` : `${host} answers, but doesn’t list ${c.model}.`;
+  $('#tabAi').setAttribute('aria-label', `AI model, ${$('#aiCardTitle').textContent.toLowerCase()}`);
+}
 async function loadAiSettings() {
-  $('#aiMsg').textContent = ''; $('#aiMsg').className = 'set-ai-msg';
+  aiNote('');
   try {
     const c = await api('/api/ai');
     $('#aiUrl').value = c.baseUrl ?? ''; $('#aiModel').value = c.model ?? ''; $('#aiVision').value = c.visionModel ?? '';
-    $('#aiKey').value = ''; $('#aiKey').placeholder = c.hasKey ? 'saved (leave empty to keep)' : 'none';
+    $('#aiModel').dataset.custom = $('#aiVision').dataset.custom = '';
+    AIM.saved = { model: c.model ?? '', visionModel: c.visionModel ?? '' };
+    $('#aiKey').value = ''; keyNote(c.hasKey);
+    if ($('#aiKeyToggle').getAttribute('aria-pressed') === 'true') $('#aiKeyToggle').click();
     $('#aiLocal').checked = c.local !== false;
+    // a managed deployment (egress policy) never runs the model on your computer: nothing to choose
+    $('#aiLocalRow').hidden = !!c.managed;
     $('#aiClear').hidden = !c.baseUrl;
-    aiMsg(c.status);
-  } catch (e) { $('#aiMsg').textContent = `Couldn’t load: ${e.message}`; }
+    aiCard(c);
+    if (c.status?.up && c.status.models?.length) { AIM.fetchedFor = c.baseUrl; setModels(c.status.models); }
+    else { AIM.fetchedFor = null; setModels([], 'idle'); if (c.baseUrl) fetchModels({ quiet: true }); }
+  } catch (e) { aiNote(`Couldn’t load: ${e.message}`, 'bad'); }
   loadPlatforms();
 }
 function aiMsg(st, tested = false) {
-  const m = $('#aiMsg');
-  if (!st) { m.textContent = 'Not connected.'; m.className = 'set-ai-msg'; return; }
+  if (!st) return aiNote('Not connected.');
   const ok = st.up && st.hasModel !== false;
-  m.className = 'set-ai-msg ' + (ok ? 'ok' : 'bad');
-  m.textContent = !st.up ? `Not answering: ${st.error ?? 'no reply'}` : st.hasModel === false ? 'Answers, but doesn’t list that model.'
-    : `${tested ? 'Works' : 'Connected'}${st.hasVision === false ? ' (the picture model isn’t listed: profile pictures are off)' : ''}.`;
+  aiNote(!st.up ? `Not answering: ${st.error ?? 'no reply'}` : st.hasModel === false ? 'Answers, but doesn’t list that model.'
+    : `${tested ? 'Works' : 'Connected'}${st.hasVision === false ? ' (the picture model isn’t listed: profile pictures are off)' : ''}.`, ok ? 'ok' : 'bad');
 }
 const aiBody = () => ({ baseUrl: $('#aiUrl').value.trim(), model: $('#aiModel').value.trim(), visionModel: $('#aiVision').value.trim(),
-  local: $('#aiLocal').checked, ...($('#aiKey').value ? { apiKey: $('#aiKey').value } : {}) });
+  ...($('#aiLocalRow').hidden ? { local: false } : { local: $('#aiLocal').checked }), ...($('#aiKey').value ? { apiKey: $('#aiKey').value } : {}) });
 async function aiPost(body, tested) {
-  $('#aiMsg').className = 'set-ai-msg'; $('#aiMsg').textContent = tested ? 'Trying…' : 'Saving…';
+  aiNote(tested ? 'Trying…' : 'Saving…');
   try {
     const r = await post('/api/ai', body), j = await r.json().catch(() => ({}));
-    if (j.code === 'ai_egress') {          // this deployment only allows its own AI endpoints
-      $('#aiUrl').setAttribute('aria-invalid', 'true'); $('#aiUrl').focus();
-      throw new Error(`${j.error} Use the AI address your administrator gave you for this region.`);
-    }
+    if (j.code === 'ai_egress') throw egressRefused(j);
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-    if (tested) return aiMsg(j, true);
+    if (tested) {
+      if (j.up && Array.isArray(j.models)) { AIM.fetchedFor = body.baseUrl; setModels(j.models); }
+      return aiMsg(j, true);
+    }
     $('#aiKey').value = ''; aiMsg(j.status); $('#aiClear').hidden = !j.baseUrl;
-    $('#aiKey').placeholder = j.hasKey ? 'saved (leave empty to keep)' : 'none';
+    keyNote(j.hasKey); aiCard(j);
+    AIM.saved = { model: j.model ?? '', visionModel: j.visionModel ?? '' }; renderPickers();
     toast(j.baseUrl ? 'AI model saved' : 'AI model disconnected'); refreshStatus();
-  } catch (e) { $('#aiMsg').className = 'set-ai-msg bad'; $('#aiMsg').textContent = e.message; announce(e.message); }
+  } catch (e) { aiNote(e.message, 'bad'); announce(e.message); }
 }
 $('#aiUrl').addEventListener('input', () => $('#aiUrl').removeAttribute('aria-invalid'));
 $('#aiTest').addEventListener('click', () => aiPost({ ...aiBody(), test: true }, true));
 $('#aiSave').addEventListener('click', () => aiPost(aiBody()));
-$('#aiClear').addEventListener('click', () => { $('#aiUrl').value = $('#aiModel').value = $('#aiVision').value = ''; aiPost({ baseUrl: '', model: '', visionModel: '', apiKey: '' }); });
+$('#aiClear').addEventListener('click', () => {
+  $('#aiUrl').value = $('#aiModel').value = $('#aiVision').value = '';
+  $('#aiModel').dataset.custom = $('#aiVision').dataset.custom = '';
+  AIM.fetchedFor = null; setModels([], 'idle');
+  aiPost({ baseUrl: '', model: '', visionModel: '', apiKey: '' });
+});
 async function loadPlatforms() {
   try {
     const { platforms } = await api('/api/platforms');
-    $('#setPlat').hidden = !platforms.length;
+    $('#platList').hidden = !platforms.length; $('#platEmpty').hidden = !!platforms.length;
     $('#platList').replaceChildren(...platforms.map((p) => h('li', {},
       h('span', { class: 'nm', title: p.key }, p.name),
       h('span', { class: 'src' }, p.source === 'analyst' ? 'set by you' : 'AI'),
       h('label', { class: 'set-check' }, h('input', { type: 'checkbox', checked: p.social || undefined, 'aria-label': `${p.name} is social`,
         onchange: async (e) => { const r = await post('/api/platforms', { key: p.key, social: e.target.checked }); if (!r.ok) toast('Couldn’t save'); loadPlatforms(); } }), ' Social'))));
-  } catch { $('#setPlat').hidden = true; }
+  } catch { $('#platList').hidden = true; $('#platEmpty').hidden = false; }
 }
 
 // ------------------------------------------------------------------ installable app (PWA)

@@ -57,7 +57,7 @@ COPY --chown=1001:0 actions.mjs session-format.mjs features.mjs event-api.mjs ai
 COPY --chown=1001:0 vendor/jpeg-js/ vendor/jpeg-js/
 COPY --chown=1001:0 viewer/index.html viewer/app.js viewer/style.css viewer/manifest.webmanifest viewer/pwa-sw.js viewer/
 COPY --chown=1001:0 viewer/icons/icon-192.png viewer/icons/icon-512.png viewer/icons/maskable-512.png viewer/icons/icon.svg viewer/icons/
-COPY --chown=1001:0 web/server.mjs web/sqlite-db.mjs web/vision.mjs web/logger.mjs web/config.mjs web/auth.mjs web/
+COPY --chown=1001:0 web/server.mjs web/sqlite-db.mjs web/vision.mjs web/logger.mjs web/config.mjs web/auth.mjs web/signin.mjs web/
 
 # OpenShift assigns a random UID in group 0: give group 0 the owner's rights (g=u). The code is then made
 # read-only for everyone, so the app can't modify itself even without readOnlyRootFilesystem; /data stays writable.

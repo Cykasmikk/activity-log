@@ -112,6 +112,7 @@ await page.waitForSelector('#helpScrim:not([hidden])');
 await snap('storage-help', '#helpScrim .picker', { exclude: ['#helpYours'] });
 await page.click('#helpOk');
 await page.evaluate(() => openSettings());
+await page.click('#tabCaps');                   // Settings opens on Storage or AI model depending on the flavour
 await page.waitForSelector('#setCaps li');
 await snap('settings-capabilities', '#setCaps');
 await page.keyboard.press('Escape');

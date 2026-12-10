@@ -6,7 +6,8 @@
 //   const ai = createAiClient({ baseUrl, apiKey, model, visionModel })
 //   await ai.chat(messages, { tools, json, vision, timeoutMs })   → OpenAI response object
 //   await ai.json(system, content, { vision })                    → parsed JSON object
-//   await ai.check()                                              → { up, hasModel, error }
+//   await ai.check()                                              → { up, hasModel, hasVision, models, error }
+//   await ai.listModels()                                         → { up, models, error }   (no model needed)
 
 export const AI_DEFAULTS = { baseUrl: '', apiKey: '', model: '', visionModel: '', local: true };
 
@@ -32,6 +33,22 @@ export function mergeAiSettings(cur, b) {
 
 export const aiConfigured = (c) => !!(c?.baseUrl && c?.model);
 
+// Model ids from a GET /models answer (OpenAI shape { data: [{ id }] }; Ollama's { models: [{ name }] } too):
+// strings only, trimmed, no control characters, at most 200 characters each, de-duplicated, sorted, at most 200.
+export const MAX_MODELS = 200;
+export function modelIds(body) {
+  const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+  const ids = new Set();
+  for (const m of list) {
+    const id = typeof m === 'string' ? m : m?.id ?? m?.name ?? m?.model;
+    if (typeof id !== 'string') continue;
+    const t = id.trim();
+    if (t && t.length <= 200 && !/[\u0000-\u001f\u007f]/.test(t)) ids.add(t);
+    if (ids.size >= MAX_MODELS * 5) break;                    // don't walk an absurd list
+  }
+  return [...ids].sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' })).slice(0, MAX_MODELS);
+}
+
 // Trace headers a service mesh (Istio/Envoy, OpenTelemetry) needs propagated; nothing else may be passed this way.
 const TRACE_HEADER = /^(x-request-id|traceparent|tracestate|baggage|b3|x-b3-(traceid|spanid|parentspanid|sampled|flags)|x-ot-span-context)$/i;
 export const RETRY_STATUS = Object.freeze([429, 502, 503, 504]);
@@ -46,7 +63,7 @@ export function traceOnly(h) {
 //   validateUrl   (url) => boolean: refuse to call an address the deployment's egress policy doesn't allow
 //   retries       extra tries on 429/502/503/504 (default 2, at most 2); never on any other answer
 //   retryBaseMs   first back-off (default 500 ms, doubled each try, plus jitter); Retry-After honoured up to 10 s
-export function createAiClient({ baseUrl, apiKey = '', model, visionModel = '', traceHeaders = null, validateUrl = null, retries = 2, retryBaseMs = 500 }) {
+export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel = '', traceHeaders = null, validateUrl = null, retries = 2, retryBaseMs = 500 }) {
   const root = baseUrl.replace(/\/+$/, '');
   const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
   const where = (() => { try { return new URL(root).host; } catch { return root; } })();
@@ -106,16 +123,22 @@ export function createAiClient({ baseUrl, apiKey = '', model, visionModel = '', 
     try { return JSON.parse(m[0]); } catch { throw Object.assign(new Error('The AI model’s reply wasn’t valid JSON.'), { code: 'ai_error' }); }
   }
 
-  // Is the endpoint answering? (GET /models: LiteLLM, vLLM and Ollama all have it)
-  async function check() {
-    if (!allowed()) return { up: false, error: 'not an allowed AI endpoint' };
+  // Which models does the endpoint offer? (GET /models: LiteLLM, vLLM and Ollama all have it.) Needs no model.
+  async function listModels({ timeoutMs = 4000 } = {}) {
+    if (!allowed()) return { up: false, models: [], error: 'not an allowed AI endpoint' };
     try {
-      const r = await fetch(`${root}/models`, { headers: withTrace(), signal: AbortSignal.timeout(2500) });
-      if (!r.ok) return { up: false, error: r.status === 401 || r.status === 403 ? 'API key refused' : `HTTP ${r.status}` };
-      const ids = ((await r.json()).data ?? []).map((m) => m.id);
-      return { up: true, hasModel: !ids.length || ids.includes(model), hasVision: !visionModel || !ids.length || ids.includes(visionModel) };
-    } catch { return { up: false, error: 'not answering' }; }
+      const r = await fetch(`${root}/models`, { headers: withTrace(), signal: AbortSignal.timeout(timeoutMs) });
+      if (!r.ok) { await r.body?.cancel().catch(() => {}); return { up: false, models: [], error: r.status === 401 || r.status === 403 ? 'API key refused' : `HTTP ${r.status}` }; }
+      return { up: true, models: modelIds(await r.json().catch(() => null)) };
+    } catch { return { up: false, models: [], error: 'not answering' }; }
+  }
+  // Is the endpoint answering, and does it have the chosen models? (an empty list means "can't tell": accepted)
+  async function check() {
+    const l = await listModels({ timeoutMs: 2500 });
+    if (!l.up) return { up: false, error: l.error, models: [] };
+    const ids = l.models;
+    return { up: true, hasModel: !ids.length || ids.includes(model), hasVision: !visionModel || !ids.length || ids.includes(visionModel), models: ids };
   }
 
-  return { chat, json, check, model, visionModel: vModel, where };
+  return { chat, json, check, listModels, model, visionModel: vModel, where };
 }

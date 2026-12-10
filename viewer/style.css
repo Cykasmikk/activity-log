@@ -841,13 +841,121 @@ kbd { min-width: 20px; height: 20px; padding: 0 5px; font: 600 11px/18px var(--m
 .picker-head { padding: 20px 24px 16px; background: linear-gradient(180deg, var(--surface-hi), transparent) }
 .picker-head h2 { font-size: 17px; font-weight: 650; letter-spacing: -.015em }
 .picker-body { padding: 18px 24px 24px }
-.picker-foot { padding: 12px 24px; background: linear-gradient(180deg, var(--surface-2), var(--surface)); box-shadow: inset 0 1px 0 var(--rim-soft) }
+.picker-foot { padding: 12px 24px; border-radius: 0 0 15px 15px; background: linear-gradient(180deg, var(--surface-2), var(--surface)); box-shadow: inset 0 1px 0 var(--rim-soft) }
+.picker-head { border-radius: 15px 15px 0 0 }
 .pick-tile { border-radius: var(--r-lg); background: var(--metal-hi); box-shadow: var(--sheen) }
 .suggest button { border-radius: var(--r); background: var(--metal-hi); box-shadow: var(--sheen) }
 .msg-a { background: var(--metal-hi); box-shadow: var(--sheen) }
 .model-bar { background: linear-gradient(180deg, var(--surface-2), var(--surface)) }
 .toast { border-radius: 10px; box-shadow: var(--shadow-3), inset 0 1px 0 rgba(255,255,255,.15) }
 .auth-alert { border-radius: var(--r-lg); background: var(--metal); box-shadow: var(--sheen), var(--shadow-3) }
+
+/* ---------- Settings: two panes (tab rail + panel) */
+.picker.settings { width: min(780px, 100%); height: min(780px, 100%) }
+.set-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr) }
+.set-tabs { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; border-right: 1px solid var(--border); background: var(--brushed), linear-gradient(180deg, var(--surface-2), var(--surface)); overflow-y: auto }
+.set-tab { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--text-2); font: 550 13px var(--sans); text-align: left; cursor: pointer; white-space: nowrap; transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast) }
+.set-tab .ic { color: var(--text-3); transition: color var(--t-fast) }
+.set-tab:hover { background: color-mix(in srgb, var(--surface-3) 70%, transparent); color: var(--text) }
+.set-tab[aria-selected="true"] { background: var(--metal-hi); border-color: var(--border-2); color: var(--text); box-shadow: var(--sheen), var(--shadow-1) }
+.set-tab[aria-selected="true"]::before { content: ""; position: absolute; left: -11px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent) }
+.set-tab[aria-selected="true"] .ic { color: var(--accent) }
+.set-tab:focus-visible { outline-offset: -1px }
+.tab-dot { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--text-3); flex: none }
+.tab-dot[data-state="on"] { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent), 0 0 6px var(--ok) }
+.tab-dot[data-state="err"] { background: var(--rec); box-shadow: 0 0 0 3px var(--rec-soft) }
+.set-panes { padding: 22px 26px 26px }
+.set-pane:focus-visible { outline-offset: 4px; border-radius: var(--r) }
+.set-pane > .set-label:first-child, .set-plat > .set-label:first-child, #setBrowser > .set-label:first-child, #setFolder > .set-label:first-child { font-size: 14px; letter-spacing: -.005em; margin-bottom: 6px }
+.set-ai, .set-plat { margin-top: 0; padding-top: 0; border-top: 0 }
+.set-caps-title { margin-top: 0 }
+
+/* status card */
+.ai-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 18px; border: 1px solid var(--border-2); border-radius: var(--r-lg); background: var(--metal-hi); box-shadow: var(--sheen), var(--shadow-1) }
+.ai-card-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); box-shadow: 0 0 0 4px color-mix(in srgb, var(--text-3) 16%, transparent) }
+.ai-card[data-state="on"] { border-color: color-mix(in srgb, var(--ok) 40%, var(--border-2)) }
+.ai-card[data-state="on"] .ai-card-dot { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 18%, transparent), 0 0 10px var(--ok) }
+.ai-card[data-state="err"] { border-color: color-mix(in srgb, var(--rec) 45%, var(--border-2)) }
+.ai-card[data-state="err"] .ai-card-dot { background: var(--rec); box-shadow: 0 0 0 4px var(--rec-soft), 0 0 10px var(--rec) }
+.ai-card-text { min-width: 0; display: flex; flex-direction: column; gap: 2px }
+.ai-card-text b { font-size: 13.5px; font-weight: 650 }
+.ai-card-text small { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere }
+
+/* field groups */
+.set-group { margin: 0 0 18px; padding: 0; border: 0; min-width: 0 }
+.set-group > legend { padding: 0; margin-bottom: 10px; font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3) }
+.field { display: grid; gap: 6px; margin-bottom: 14px; min-width: 0 }
+.field > label { font-size: 12.5px; font-weight: 600; color: var(--text) }
+.field-row { display: flex; gap: 8px; min-width: 0 }
+.field-row > input { flex: 1; min-width: 0 }
+.field-hint { color: var(--text-3); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere }
+.field-hint.ok { color: var(--ok) }
+.field-hint code { font: 11px var(--mono) }
+.field input[type=url], .field input[type=password], .field input[type=text], .field .select {
+  height: 36px; padding: 0 12px; border: 1px solid var(--border-2); border-radius: var(--r); background: var(--well); box-shadow: var(--inset); color: var(--text); font: 13px var(--sans); min-width: 0; width: 100% }
+.field input#aiUrl, .field input#aiKey, .field input.custom-id { font: 12.5px var(--mono) }
+.field input:focus, .field .select:focus { outline: 0; border-color: var(--focus); box-shadow: var(--inset), 0 0 0 3px var(--focus-soft) }
+.field input[aria-invalid="true"] { border-color: var(--rec); box-shadow: var(--inset), 0 0 0 3px var(--rec-soft) }
+.field .select { appearance: none; padding-right: 36px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%), var(--metal-hi);
+  background-position: calc(100% - 17px) 15px, calc(100% - 12px) 15px, 0 0; background-size: 5px 5px, 5px 5px, 100% 100%; background-repeat: no-repeat; box-shadow: var(--sheen), var(--shadow-1) }
+.field .select:hover { border-color: var(--border-3) }
+.field .select option { background: var(--surface); color: var(--text) }
+.field-row > .btn { height: 36px; flex: none }
+.field-secret { position: relative }
+.field-secret > input { padding-right: 44px }
+.key-toggle { position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; border-radius: var(--r-sm) }
+.key-toggle[aria-pressed="true"] { color: var(--accent) }
+#aiFetchModels .spin { display: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: spin .7s linear infinite }
+#aiFetchModels.is-loading .spin { display: inline-block }
+#aiFetchModels.is-loading .ic { display: none }
+@keyframes spin { to { transform: rotate(360deg) } }
+
+/* switch */
+.switch-row { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-2) 70%, transparent); cursor: pointer }
+.switch-row[hidden] { display: none }
+.switch-row > input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none }
+.switch { position: relative; width: 36px; height: 20px; margin-top: 1px; border-radius: 999px; border: 1px solid var(--border-2); background: var(--well); box-shadow: var(--inset); transition: background var(--t) var(--ease), border-color var(--t) }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--metal-hover); box-shadow: var(--sheen), 0 1px 2px rgba(0,0,0,.4); border: 1px solid var(--border-3); transition: transform var(--t) var(--ease), background var(--t) }
+.switch-row > input:checked + .switch { background: var(--accent-solid); border-color: var(--accent-solid) }
+.switch-row > input:checked + .switch::after { transform: translateX(16px); background: #fff; border-color: #fff }
+.switch-row > input:focus-visible + .switch { outline: 2px solid var(--focus); outline-offset: 2px }
+.switch-text { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.switch-text b { font-size: 13px; font-weight: 600 }
+.switch-text small { color: var(--text-3); font-size: 11.5px; line-height: 1.45 }
+
+/* action bar */
+.set-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border) }
+.set-actions .btn { height: 34px }
+.btn-ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2) }
+.btn-ghost:hover { background: var(--rec-soft); border-color: color-mix(in srgb, var(--rec) 35%, transparent); color: var(--rec) }
+.set-ai-msg { flex: 1 1 200px; font-size: 12.5px }
+
+/* storage + sites panes */
+.usage-card { display: grid; gap: 10px; margin: 4px 0 12px; padding: 14px; border: 1px solid var(--border-2); border-radius: var(--r-lg); background: var(--metal-hi); box-shadow: var(--sheen), var(--shadow-1) }
+.usage-card .help-yours { padding: 0; background: none; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums }
+.usage-bar { height: 6px; border-radius: 999px; background: var(--well); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden }
+.usage-bar i { display: block; height: 100%; min-width: 4px; border-radius: inherit; background: linear-gradient(90deg, var(--accent-solid), var(--accent)) }
+.plat-list { max-height: none; border-radius: var(--r-lg); background: var(--well) }
+.plat-list li { padding: 8px 12px }
+.pane-empty { display: grid; justify-items: center; gap: 6px; padding: 32px 20px; border: 1px dashed var(--border-2); border-radius: var(--r-lg); text-align: center; color: var(--text-2); font-size: 12.5px }
+.pane-empty .ic { width: 22px; height: 22px; color: var(--text-3) }
+.pane-empty b { color: var(--text); font-size: 13.5px }
+.pane-empty span { max-width: 44ch; line-height: 1.5 }
+.set-caps li { padding: 9px 2px }
+
+@media (max-width: 720px) {
+  .picker.settings { height: 100% }
+  .set-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
+  .set-tabs { flex-direction: row; gap: 4px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none }
+  .set-tab { flex: none; min-height: 34px; padding: 0 10px; gap: 7px }
+  .set-tab[aria-selected="true"]::before { left: 10px; right: 10px; top: auto; bottom: -9px; width: auto; height: 3px; border-radius: 3px 3px 0 0 }
+  .tab-dot { margin-left: 2px }
+  .set-panes { padding: 16px 16px 20px }
+  .field-row { flex-wrap: wrap }
+  .field-row > .btn { flex: 1 1 auto }
+  .set-actions .btn { flex: 1 1 auto }
+}
 
 /* ---- responsive: small phones up to 4K */
 @media (max-width: 600px) {

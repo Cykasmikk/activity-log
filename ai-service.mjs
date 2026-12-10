@@ -1,6 +1,7 @@
 // Everything AI, the same in every flavour: settings, Ask AI, Engagement, AI summary.
 // A flavour plugs in where its data lives; this answers the routes and runs the passes:
-//   GET/POST /api/ai                        model settings (the key is never sent back)
+//   GET/POST /api/ai                        model settings (the key is never sent back); POST {test:true} tries
+//                                           them unsaved, POST {listModels:true, baseUrl, apiKey?} lists the models
 //   GET/POST /api/platforms                 sites/apps classified as social or not (analyst can override)
 //   GET      /api/engagement?session=<id>   people, engagements, summary of a session (default: the one recording)
 //   POST     /api/sessions/<id>/engagement  analyst edits: merge, split, dismiss, avatar
@@ -12,6 +13,7 @@
 //   kv: { get(name), set(name, value) }                 per-install storage (settings, platform list)
 //   aiDefaults?: {…}                                    e.g. from environment variables
 //   aiClientOptions?: { traceHeaders, validateUrl }     extra client options (web container: tracing + egress policy)
+//   aiManaged?: boolean                                 the deployment fixes where AI runs (egress policy): never "on this computer"
 //   sessions: { get(id), update(id, fn), currentId() }   update: the host's locked read-modify-write
 //   actionsOf(s) → actions                              fresh actions (for the recording session) or s.actions
 //   screens?(start, end), frames?({platform, thread, names, time}), crop?(buf, box)
@@ -29,6 +31,8 @@ export const LIVE_EVERY_MS = 2 * 60_000;
 export function createAiService(host) {
   const log = host.log ?? console;
   let cfg = null, client = null, seen = { at: 0, v: null };
+  // what Settings sees; a managed deployment's model is never on the user's own computer
+  const pub = (c) => ({ ...publicAi(c), ...(host.aiManaged ? { managed: true, local: false } : {}) });
   async function config() {
     if (!cfg) cfg = { ...AI_DEFAULTS, ...(host.aiDefaults ?? {}), ...((await host.kv.get('ai')) ?? {}) };
     return cfg;
@@ -39,11 +43,13 @@ export function createAiService(host) {
     client ??= createAiClient({ ...c, ...(host.aiClientOptions ?? {}) });
     return client;
   }
-  async function aiStatus() {
+  // withModels: also the endpoint's model list (Settings asks for it; /api/status, polled every few seconds, doesn't)
+  async function aiStatus({ withModels = false } = {}) {
     const c = await config(), a = await ai();
     if (!a) return null;
     if (Date.now() - seen.at > 10_000) seen = { at: Date.now(), v: await a.check() };
-    return { ...seen.v, model: a.model, visionModel: a.visionModel, where: a.where, local: c.local !== false };
+    const { models = [], ...v } = seen.v ?? {};
+    return { ...v, ...(withModels ? { models } : {}), model: a.model, visionModel: a.visionModel, where: a.where, local: !host.aiManaged && c.local !== false };
   }
   // The capability list depends on whether a model is connected.
   async function features() {
@@ -122,19 +128,30 @@ export function createAiService(host) {
   async function api(request) {
     const url = new URL(request.url), p = url.pathname, method = request.method;
     if (p === '/api/ai') {
-      if (method === 'GET') return json(200, { ...publicAi(await config()), status: await aiStatus() });
+      if (method === 'GET') return json(200, { ...pub(await config()), status: await aiStatus({ withModels: true }) });
       const b = await request.json().catch(() => ({}));
+      const okUrl = host.aiClientOptions?.validateUrl;
+      const egress = () => json(400, { error: 'That address isn’t one of this deployment’s allowed AI endpoints.', code: 'ai_egress' });
+      if (b.listModels === true) {                    // which models does this address offer? (nothing saved; no model needed)
+        let probe;
+        try { probe = mergeAiSettings(await config(), { baseUrl: b.baseUrl ?? '', ...('apiKey' in b ? { apiKey: b.apiKey } : {}), model: 'list' }); }
+        catch (e) { return json(e.status ?? 400, { error: e.message }); }
+        if (!probe.baseUrl) return json(400, { error: 'Enter the endpoint address first.' });
+        if (okUrl && okUrl(probe.baseUrl) !== true) return egress();
+        // a key saved for another address is not sent to this one
+        const key = 'apiKey' in b && b.apiKey !== null ? probe.apiKey : probe.baseUrl === (await config()).baseUrl ? probe.apiKey : '';
+        return json(200, await createAiClient({ baseUrl: probe.baseUrl, apiKey: key, ...(host.aiClientOptions ?? {}) }).listModels());
+      }
       let next;
       try { next = mergeAiSettings(await config(), b); } catch (e) { return json(e.status ?? 400, { error: e.message }); }
-      const okUrl = host.aiClientOptions?.validateUrl;
-      if (okUrl && next.baseUrl && okUrl(next.baseUrl) !== true) return json(400, { error: 'That address isn’t one of this deployment’s allowed AI endpoints.', code: 'ai_egress' });
+      if (okUrl && next.baseUrl && okUrl(next.baseUrl) !== true) return egress();
       if (b.test) {                                   // try it without saving
         if (!aiConfigured(next)) return json(400, { error: 'Enter the address and model first.' });
         return json(200, await createAiClient({ ...next, ...(host.aiClientOptions ?? {}) }).check());
       }
       cfg = next; client = null; seen = { at: 0, v: null };
       await host.kv.set('ai', cfg);
-      return json(200, { ...publicAi(cfg), status: await aiStatus() });
+      return json(200, { ...pub(cfg), status: await aiStatus({ withModels: true }) });
     }
     if (p === '/api/platforms') {
       await loadPlatforms();
