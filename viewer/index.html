@@ -182,7 +182,7 @@
       <div class="actions-bar">
         <span class="label" id="sumTitle">AI summary</span>
         <span class="actions-note">A short account of the session, written by the AI after recording stops. Check it against the Actions.</span>
-        <div class="actions-tools"><button class="btn btn-sm" id="sumBuild" type="button" hidden><svg class="ic"><use href="#i-sparkle"/></svg>Regenerate</button></div>
+        <div class="actions-tools"><button class="btn btn-sm" id="sumCopy" type="button" hidden><svg class="ic"><use href="#i-copy"/></svg>Copy</button><button class="btn btn-sm" id="sumBuild" type="button" hidden><svg class="ic"><use href="#i-sparkle"/></svg>Regenerate</button></div>
       </div>
       <div class="sum-body" id="sumBody"></div>
     </section>
@@ -296,7 +296,8 @@
     <div class="picker-body">
       <div id="setBrowser" hidden>
         <p class="set-label">Where sessions are kept</p>
-        <p class="set-help">Inside this browser profile (the extension’s own storage). Nothing is uploaded. Removing the extension deletes them, so use <b>JSON</b> on a session in the Sessions tab to keep a copy as a file. <a href="#" data-help="storage">How much space will I need?</a></p>
+        <p class="set-help">Inside this browser profile (the extension’s own storage). Nothing is uploaded. Removing the extension deletes them, so use <b>JSON</b> on a session in the Sessions tab to keep a copy as a file.</p>
+        <p class="set-help"><a href="#" data-help="storage">How much space will I need?</a></p>
         <p class="help-yours" id="setUsage"></p>
       </div>
       <div id="setFolder">

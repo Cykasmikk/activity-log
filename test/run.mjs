@@ -100,6 +100,8 @@ if (only !== 'parity') {
     try { await suite('flavour: web container (screen share)', 'test/flavours/web.mjs', [s.url, path.join(OUT, 'shots')]); }
     finally { s.stop(); }
   }
+  // starts its own web servers (local, then OIDC + production egress with a mock PingIdentity); screenshots in .out/ui-audit
+  await suite('ui (web container): enterprise UX click-through, keyboard, OIDC, egress', 'test/ui/enterprise-ux.mjs', []);
 }
 
 // ---------------------------------------------------------------- 3. cross-flavour parity

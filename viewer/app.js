@@ -55,13 +55,17 @@ const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Servers without sign-in never send it, so nothing changes for them.
 async function net(path, opts) {
   const r = await fetch(path, opts);
-  if (r.status === 401) r.clone().json().then((j) => { if (j?.error === 'not signed in') signedOut(); }).catch(() => {});
+  if (r.status === 401 && (await r.clone().json().catch(() => null))?.error === 'not signed in') signedOut();
   return r;
 }
 function signedOut() {
   if (S.signedOut) return;
   S.signedOut = true;
   $('#authAlert').hidden = false;
+  $('#account').hidden = true;
+  // whichever request saw the 401 first, the status pill says so now, not at the next status poll
+  S.status = { ...(S.status || {}), signedOut: true };
+  renderRecControl();
   if (SHARE.stream) stopShare();
 }
 function signedIn() {
@@ -233,7 +237,8 @@ async function poll() {
 // ------------------------------------------------------------------ status / recording control
 async function refreshStatus() {
   let st;
-  try { st = await api('/api/status'); signedIn(); } catch { st = { reachable: false, recording: false, viewerDown: true, signedOut: S.signedOut }; }
+  // unreachable: keep what this version can do (features), so wording and capabilities stay right
+  try { st = await api('/api/status'); signedIn(); } catch { st = { reachable: false, recording: false, viewerDown: true, signedOut: S.signedOut, features: S.status?.features }; }
   if (S.status && !st.viewerDown && !!S.status.recording !== !!st.recording && !recAction) announce(st.recording ? 'Recording started' : 'Recording stopped');
   S.status = st;
   if (!st.viewerDown) S.account = st.account ?? null;
@@ -252,8 +257,8 @@ async function refreshStatus() {
 // copy leaves it out, so the badge never shows there.
 function renderAccount() {
   const a = S.account, box = $('#account');
-  box.hidden = !a?.name;
-  if (!a?.name) return;
+  box.hidden = !a?.name || S.signedOut;
+  if (box.hidden) return;
   $('#accountName').textContent = a.name;
   $('#accountName').title = `Signed in as ${a.name}`;
   $('#accountInitials').textContent = initials(a.name);
@@ -300,7 +305,7 @@ function renderRecControl() {
   rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : 'off');
 
   if (st.signedOut) text.textContent = 'Signed out';
-  else if (st.viewerDown) text.textContent = 'Viewer server stopped — run node sp-viewer.mjs';
+  else if (st.viewerDown) text.textContent = T('serverDown', 'Viewer server stopped — run node sp-viewer.mjs');
   else if (busy === 'start') text.textContent = 'Starting recorder…';
   else if (busy === 'stop') text.textContent = 'Stopping…';
   else if (busy === 'restart') text.textContent = 'Switching windows…';
@@ -321,7 +326,10 @@ function renderRecControl() {
   start.hidden = !controllable || st.recording || !!busy;
   if (!controllable && !st.viewerDown && !st.recording) text.textContent += ' · start it from Windows';
 
-  const def = localStorage.getItem('sp.recMode') === 'all' ? 'all' : 'pick';
+  // the highlighted (and first-focused) choice: the last one used, if this version offers it
+  const offered = [...document.querySelectorAll('#startMenu [data-mode]')].filter((b) => !b.hidden && !b.classList.contains('cap-off')).map((b) => b.dataset.mode);
+  let def = localStorage.getItem('sp.recMode') === 'all' ? 'all' : 'pick';
+  if (!offered.includes(def)) def = offered[0];
   document.querySelectorAll('#startMenu [data-mode]').forEach((b) => b.classList.toggle('default', b.dataset.mode === def));
   if (start.hidden) closeMenu();
 }
@@ -329,7 +337,8 @@ function renderRecControl() {
 function openMenu() {
   const m = $('#startMenu');
   m.hidden = false; $('#startBtn').setAttribute('aria-expanded', 'true');
-  (m.querySelector('.default:not([hidden])') || m.querySelector('[data-mode]:not([hidden])')).focus();
+  const items = [...m.querySelectorAll('[data-mode]')].filter((b) => b.getClientRects().length);
+  (items.find((b) => b.classList.contains('default')) ?? items[0])?.focus();
 }
 function closeMenu() { $('#startMenu').hidden = true; $('#startBtn').setAttribute('aria-expanded', 'false'); }
 
@@ -797,6 +806,10 @@ function emptyState() {
   if (S.mode === 'session') return h('div', { class: 'empty-state' }, big('inbox'),
     h('h3', {}, 'Nothing was recorded in this session'), h('p', {}, 'The session file has no actions.'),
     h('button', { class: 'btn', onclick: () => closeSessions() }, 'Back to live'));
+  // only servers with sign-in ever send the 401 that sets this; starting a recording can't work until then
+  if (S.mode === 'live' && st.signedOut) return h('div', { class: 'empty-state' }, big('lock'),
+    h('h3', {}, 'Sign in to see your activity'), h('p', {}, 'Your sign-in has expired. Nothing recorded so far is lost.'),
+    h('button', { class: 'btn btn-primary', onclick: () => $('#authSignIn').click() }, 'Sign in again'));
   if (S.mode === 'live' && !st.recording) return h('div', { class: 'empty-state' }, big('pause'),
     h('h3', {}, 'Recording is off'), h('p', {}, 'Nothing has been captured in the last hour. Start recording and your activity will appear here within a few seconds.'),
     h('div', { class: 'empty-actions' },
@@ -1006,7 +1019,7 @@ function renderSessions() {
   const box = $('#sessionList');
   $('#sessionCount').textContent = `${SS.list.length} session${SS.list.length === 1 ? '' : 's'}`;
   $('#sessionsFolder').replaceChildren('Saved in ', h('code', {}, SS.folder), ' as .json (to load or share) and .txt (to read). ',
-    h('a', { href: '#', onclick: (e) => { e.preventDefault(); openSettings(); } }, 'Change folder'), ' · ',
+    ...(can('choose_folder') ? [h('a', { href: '#', onclick: (e) => { e.preventDefault(); openSettings(); } }, 'Change folder'), ' · '] : []),
     h('a', { href: '#', 'data-help': 'storage' }, 'How much space?'));
   $('#openSelBtn').disabled = !SS.sel.size;
   $('#openSelBtn').lastChild.textContent = SS.sel.size > 1 ? `Open ${SS.sel.size} selected` : 'Open selected';
@@ -1016,6 +1029,7 @@ function renderSessions() {
     const rec = s.id === SS.current;
     const nm = h('span', { class: 'nm' + (s.name ? '' : ' unnamed') }, sessLabel(s));
     const scope = s.scope?.only_apps?.length ? s.scope.only_apps.map((p) => onlyLabel([p])).join(', ') : 'Everything';
+    const lbl = sessLabel(s);                // row buttons say which session they act on (screen readers hear only the button)
     return h('li', { class: 'sess' + (rec ? ' is-rec' : '') },
       h('input', { type: 'checkbox', 'aria-label': `Select ${sessLabel(s)}`, checked: SS.sel.has(s.id) || undefined,
         onchange: (e) => { e.target.checked ? SS.sel.add(s.id) : SS.sel.delete(s.id); renderSessions(); } }),
@@ -1028,14 +1042,14 @@ function renderSessions() {
             : s.screenshots && rec ? ' · keeping screenshots' : '',
           ' · ', h('code', {}, s.id))),
       h('div', { class: 'sess-tools' },
-        h('button', { class: 'btn btn-sm', onclick: () => openSessions([s.id]) }, icon('eye'), 'Open'),
-        h('button', { class: 'btn btn-sm', onclick: () => renameSession(s, nm) }, 'Rename'),
+        h('button', { class: 'btn btn-sm', 'aria-label': `Open ${lbl}`, onclick: () => openSessions([s.id]) }, icon('eye'), 'Open'),
+        h('button', { class: 'btn btn-sm', 'aria-label': `Rename ${lbl}`, onclick: () => renameSession(s, nm) }, 'Rename'),
         !s.imported && can('save_shots_later') && (!s.screenshots || (s.ended_at && Date.parse(s.captures_until ?? 0) < Date.parse(s.ended_at) - 60_000))
-          ? h('button', { class: 'btn btn-sm', title: 'Copy this session’s screenshots out of the recorder’s database into the session folder, so they stay viewable after recording stops',
+          ? h('button', { class: 'btn btn-sm', 'aria-label': `Save screenshots of ${lbl}`, title: 'Copy this session’s screenshots out of the recorder’s database into the session folder, so they stay viewable after recording stops',
             onclick: (e) => saveSessionShots(s, e.currentTarget) }, icon('image'), 'Save screenshots') : '',
-        h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.json`, download: '', title: 'Download to share (load it with Import)', onclick: saveFile }, icon('download'), 'JSON'),
-        h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.txt`, download: '', title: 'Plain-text log', onclick: saveFile }, 'TXT'),
-        rec ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session’s files', onclick: () => deleteSession(s) }, icon('x'))));
+        h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.json`, download: '', title: 'Download to share (load it with Import)', 'aria-label': `Download ${lbl} as JSON`, onclick: saveFile }, icon('download'), 'JSON'),
+        h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.txt`, download: '', title: 'Plain-text log', 'aria-label': `Download ${lbl} as TXT`, onclick: saveFile }, 'TXT'),
+        rec ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session’s files', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
   }));
 }
 // Download through fetch: the browser extension answers /api from its worker, and Chrome cancels
@@ -1082,7 +1096,7 @@ function renameSession(s, nm) {
   input.addEventListener('blur', () => finish(true));
 }
 async function deleteSession(s) {
-  if (!confirm(`Delete “${sessLabel(s)}”? Its .json and .txt files are removed. The recording itself stays in screenpipe.`)) return;
+  if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'Its .json and .txt files are removed. The recording itself stays in screenpipe.')}`)) return;
   const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
   toast(r.ok ? 'Session deleted' : `Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
   SS.sel.delete(s.id); loadSessions();
@@ -1220,8 +1234,8 @@ function setBanner(msg, warn) {
   b.className = 'banner' + (warn ? ' warn' : '');
   if (warn) {
     b.replaceChildren(h('span', {}, icon('alert'), msg === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to show yet.' : msg),
-      h('button', { class: 'btn btn-sm', onclick: loadInitial }, 'Retry'));
-    announce(b.textContent.replace(/Retry$/, ''));
+      h('button', { class: 'btn btn-sm', onclick: loadInitial }, 'Try again'));
+    announce(b.textContent.replace(/Try again$/, ''));
   } else if (S.mode === 'day') {
     b.replaceChildren(h('span', {}, `Showing ${fmtDay(dayBounds(S.day)[0])}`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Back to live'));
   } else if (S.mode === 'session') {
@@ -1480,13 +1494,16 @@ async function openSettings() {
     const browser = ST.cur.storage !== 'folder';            // kept by the app itself: nothing to choose
     $('#setBrowser').hidden = !browser; $('#setFolder').hidden = browser;
     $('#setSave').hidden = $('#setReset').hidden = browser; $('#setCancel').textContent = browser ? 'Close' : 'Cancel';
-    if (browser) { $('#setUsage').textContent = ST.cur.usage != null ? `Using ${fmtBytes(ST.cur.usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity.` : ''; return; }
-    $('#setDir').value = ST.cur.sessionsDir;
-    $('#setDefault').textContent = ST.cur.isDefault ? 'Using the default folder.' : `Default: ${ST.cur.defaultSessionsDir}`;
-    $('#setBrowse').hidden = !ST.cur.canPick;
-    setRecWarn();
+    if (browser) $('#setUsage').textContent = ST.cur.usage != null ? `Using ${fmtBytes(ST.cur.usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity.` : '';
+    else {
+      $('#setDir').value = ST.cur.sessionsDir;
+      $('#setDefault').textContent = ST.cur.isDefault ? 'Using the default folder.' : `Default: ${ST.cur.defaultSessionsDir}`;
+      $('#setBrowse').hidden = !ST.cur.canPick;
+      setRecWarn();
+    }
   } catch (e) { $('#setWarn').hidden = false; $('#setWarn').textContent = `Couldn’t load settings: ${e.message}`; }
-  $('#setDir').focus();
+  // first field this version shows (the folder where it can be chosen, else the AI address)
+  [$('#setDir'), $('#aiUrl'), $('#settingsClose')].find((x) => x.getClientRects().length)?.focus();
 }
 function setRecWarn() {
   const rec = ST.cur?.recording;
@@ -1583,6 +1600,7 @@ function applyFlavour(f) {
     attr ? el.setAttribute(attr, val) : (el.textContent = val);
   }
   renderCapabilities();
+  if (SS.folder) renderSessions();          // the list may have drawn before this version's capabilities were known
 }
 const can = (cap) => S.status?.features?.caps?.[cap] === true;
 // A message app.js builds itself, with this flavour's wording if features.mjs has one.
@@ -1737,7 +1755,7 @@ const lastEng = (d, p) => d.engagements.filter((e) => e.person === p.id).at(-1)?
 function renderSummary() {
   if (S.view !== 'summary') return;
   const d = EG.data, body = $('#sumBody');
-  $('#sumBuild').hidden = true;
+  $('#sumBuild').hidden = true; $('#sumCopy').hidden = true;
   body.setAttribute('aria-busy', String(!d));
   if (!d) { body.replaceChildren(...skeletons(2)); return; }
   if (d.error) { body.replaceChildren(engNotice('Couldn’t load the summary', d.error, retryEngBtn())); return; }
@@ -1748,6 +1766,7 @@ function renderSummary() {
   const sm = d.summary;
   if (!sm) { body.replaceChildren(d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, buildBtn()) : engNotice('No summary yet', 'This session has no summary yet.', d.ai ? buildBtn() : settingsBtn())); return; }
   $('#sumBuild').hidden = !d.ai;
+  $('#sumCopy').hidden = false;
   body.replaceChildren(
     h('p', { class: 'sum-text' }, sm.text),
     sm.bullets?.length ? h('ol', { class: 'sum-bullets' }, ...sm.bullets.map((b) => h('li', {}, h('span', { class: 't' }, b.time ? fmtTime(Date.parse(b.time)) : ''), h('span', {}, b.text)))) : '',
@@ -1756,6 +1775,12 @@ function renderSummary() {
 }
 $('#engBuild').addEventListener('click', () => buildEngagement('all'));
 $('#sumBuild').addEventListener('click', () => buildEngagement('summary'));
+// the summary as plain text: paragraph, timed bullets, engagement line
+$('#sumCopy').addEventListener('click', async () => {
+  const sm = EG.data?.summary; if (!sm) return;
+  const text = [sm.text, ...(sm.bullets ?? []).map((b) => `- ${b.time ? `${fmtTime(Date.parse(b.time))} ` : ''}${b.text}`), sm.engagements ? `Engagement: ${sm.engagements}` : ''].filter(Boolean).join('\n');
+  try { await navigator.clipboard.writeText(text); toast('Summary copied'); } catch { toast('Copy failed'); }
+});
 
 // Settings › AI model and the sites/apps list.
 async function loadAiSettings() {

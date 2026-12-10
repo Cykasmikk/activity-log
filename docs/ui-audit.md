@@ -1,0 +1,209 @@
+# UI audit: live click-through and element usefulness
+
+**Scope.** Every visible screen, tab, button, menu, drawer, dialog and form of the shared UI (`viewer/`) as
+the **web container** serves it, driven with Playwright against the real `web/server.mjs`:
+
+- **Local mode**: no sign-in, a fake OpenAI-compatible model, screen share stubbed with a canvas.
+- **Production mode**: `REGION=east`, `OIDC_MODE=oidc` against a local mock PingFederate
+  (`test/lib/mock-idp.mjs`: discovery, JWKS, PKCE S256, RS256 tokens, end-session), required group,
+  AI egress enforced with `AI_ALLOWED_HOSTS`.
+
+The click-through is permanent: `test/ui/enterprise-ux.mjs` (registered in `test/run.mjs`) repeats
+every step in this document on each run and fails on any regression. Run it on its own with
+`node test/ui/enterprise-ux.mjs`. It writes screenshots to `test/.out/ui-audit/`.
+
+> `node test/run.mjs` empties `test/.out` when it starts. To look at the screenshots after a parity run,
+> run `node test/ui/enterprise-ux.mjs` afterwards (or the full `npm test`, which runs it).
+
+**Grades.**
+- **KEEP**: works, is useful, is labelled and reachable by keyboard; no change.
+- **SIMPLIFY**: works, but adds friction or little value; recommendation recorded, not changed here
+  because changing it would change the other flavours or needs an owner decision.
+- **FIX**: was broken, misleading or inaccessible; fixed in this slice and covered by a test.
+
+## Summary
+
+| | Count |
+|---|---|
+| Controls and states graded | 83 |
+| KEEP | 66 |
+| SIMPLIFY (recorded, not changed) | 5 |
+| FIX (fixed in this slice) | 12 rows, 11 distinct fixes (F1–F11) |
+| Automated checks in `enterprise-ux.mjs` | 99 |
+
+All fixes go through the shared UI and `features.mjs` wording, so they apply to every flavour where
+they're relevant. The cross-flavour parity run still reports "all flavours match".
+
+## Fixes applied
+
+| # | Where | What was wrong | Fix | Test |
+|---|---|---|---|---|
+| F1 | Start recording menu | In the web container the keyboard focus and the "default" highlight went to **Choose windows…**, which this version hides, so Enter on open did nothing visible and focus was lost. | The default is the first item this version offers; opening the menu focuses the first *visible* item. | "Start recording: menu opens…", "Escape closes the menu…" |
+| F2 | Sessions header | **Change folder** showed in versions that can't choose a folder (extension, web) and did nothing useful there. | Shown only when `can('choose_folder')`. | "no Change folder link…" |
+| F3 | Sessions rows | Open / Rename / Pictures / JSON / TXT / × were read as bare "Open", "JSON", "×" by screen readers: with several sessions you couldn't tell which row they belonged to, and × had no name at all. | Each button's accessible name includes the session name ("Delete Case 48213 review") and keeps its visible text (WCAG 2.5.3, so voice control can say "TXT"). | "every row button names its session…" |
+| F4 | Delete session confirm | Every version said "The recording itself stays in screenpipe", which is false in the extension and web container. | Per-version wording through `TEXT` (`msg:deleteSession`). The Windows wording is unchanged. | "Delete asks first, in this version's words" |
+| F5 | Load-error banners | Some said **Retry**, others **Try again**. | All say **Try again**. | Timeline / Sessions / Engagement "Try again" checks |
+| F6 | Settings dialog | In the extension and web container the dialog opened with focus left behind it on the page, because an early `return` skipped the focus step and the first field was hidden. Keyboard and screen-reader users started outside the dialog. | Focus goes to the first visible field (folder, then AI address, then Close). | "Settings: focus moves into the dialog" |
+| F7 | Settings › storage help | **How much space will I need?** vanished in the web container: its per-version description replaced the whole paragraph, link included. | The link is its own paragraph, so the description can change without removing it. | "Storage help: opens on top of Settings…" |
+| F8 | AI summary | No way to copy the summary; you had to select text across several blocks. | **Copy** button (shown only when there is a summary) copies the text, timed points and the engagement line. | "AI summary › Copy…" |
+| F9 | Status pill after sign-in expiry | The "Your sign-in has expired" alert came up, but the status pill kept saying "Not recording" or "Viewer server stopped — run node sp-viewer.mjs" until the next status poll. | The first 401 (from any request) sets the pill to **Signed out** at once; the "server stopped" text is per-version (`msg:serverDown`). | "expired sign-in…; status says Signed out" |
+| F10 | Timeline after sign-in expiry | The empty timeline said "Recording is off" and offered **Start recording…**, which can't work while signed out. | It says **Sign in to see your activity** with a **Sign in again** button. Only a server with sign-in can cause this state. | "the timeline asks you to sign in again…" |
+| F11 | "Local" badge tooltip | Said "All data stays on this PC" in every version, which is wrong for the extension and the container. | Per-version tooltip through `TEXT` (`.tag-local@title`). | "Local badge: tooltip says where this version keeps data" |
+| F12 | Expired sign-in alert overlap (visual audit) | Floating `#authAlert` sat at `top: 64px`, slicing across the `Sessions / Engagement / AI summary` view tabs. | Anchored `.auth-alert` cleanly at `bottom: 24px` (zero overlap with tabs or cards). | "expired sign-in: stale account badge hidden and alert does not overlap view tabs" |
+| F13 | Stale account badge while signed out (visual audit) | On `401` sign-in expiry, `#account` still showed `Ana Analyst · Sign out` next to `Signed out` in the app bar. | `signedOut()` hides `#account` immediately; `renderAccount()` restores it after re-auth. | "expired sign-in: stale account badge hidden and alert does not overlap view tabs" |
+
+## Click-through matrix
+
+### Top app bar
+
+| Control | Grade | Finding |
+|---|---|---|
+| Skip to activity | KEEP | First Tab stop, slides into view, Enter moves focus to the activity area. |
+| "Local" badge | FIX (F11) | Tooltip was wrong outside Windows. |
+| Filter box (`/`) | KEEP | Filters the current view as you type; Enter searches all history; `/` focuses it. |
+| Live / date picker | KEEP | Live is pressed by default; the date picker loads a past day. |
+| Account badge + **Sign out** (OIDC/proxy only) | KEEP | Initials + name; Sign out is a real `POST /auth/logout` form with the label "Sign out Ana Analyst"; it ends the PingFederate session and returns to the app. Never shown without sign-in, so the other versions are pixel-identical. |
+| Settings button | KEEP | Opens Settings; focus returns to it on close. |
+| Ask AI button (`A`) | KEEP | Opens the drawer with the cursor in the question box. |
+| Status pill | FIX (F9) | Now says Signed out as soon as the sign-in expires. |
+| Start recording (split button) | KEEP | Opens the share picker directly. |
+| Start recording menu | FIX (F1) | Focus/default sat on a hidden item. |
+| Menu › Share and record… / name / screenshots options | KEEP | The name appears in the pill ("Recording · Audit run"); screenshots are taken on change. |
+| Menu › Choose windows, typing (`data-needs`) | KEEP | Hidden in the web container because it can't do them; the capability list says why. |
+| Stop | KEEP | Stops sharing; screen readers hear "Recording stopped"; Start comes back. |
+| **SIMPLIFY S1**: Start menu with one offered mode | SIMPLIFY | In the web container the menu holds one mode plus two options, so the chevron could be dropped there. Not changed: the split button is part of the shared layout the parity run compares, and the options (name, screenshots) are still useful. |
+
+### Timeline
+
+| Control | Grade | Finding |
+|---|---|---|
+| App group header (collapse/expand) | KEEP | Click or Enter toggles; `aria-expanded` follows. |
+| Thumbnail (Enter / Space) | KEEP | Opens the capture drawer with focus inside; Tab is trapped; Escape returns focus to the thumbnail. |
+| Quote (Enter / Space) | KEEP | Expands/collapses long text; `aria-expanded` follows. |
+| Show earlier | KEEP | Reveals hidden rows of a long group; absent when not needed. |
+| Load earlier activity | KEEP | Asks the server for the hours before the oldest shown, then the button is usable again; says so when there's nothing earlier. |
+| Applications list (sidebar) | KEEP | Filters to one app, **Clear** restores; `aria-pressed` follows. |
+| Event types (sidebar) | KEEP | All off gives "Nothing matches these filters" with **Clear filters**, which restores everything. |
+| KPI tiles | KEEP | Read-only summary; dashes while loading or signed out. |
+| Empty state "Recording is off" | KEEP | Start recording… and Open last session are the two useful next steps. |
+| Empty state while signed out | FIX (F10) | Offered Start recording, which can't work. |
+| Load error banner › Try again | FIX (F5) | Wording unified; retry recovers (tested with forced 503s). |
+
+### Actions
+
+| Control | Grade | Finding |
+|---|---|---|
+| Action list | KEEP | Numbered steps with times and apps. |
+| Filter (shared filter box) | KEEP | Narrows the list and the count ("7 actions"). |
+| JSON toggle | KEEP | Shows the filtered actions as JSON. |
+| Copy | KEEP | Copies the JSON; toast "JSON copied". |
+| Download | KEEP | Saves the same JSON. |
+
+### Sessions
+
+| Control | Grade | Finding |
+|---|---|---|
+| Import | KEEP | Imported session appears, marked Imported. |
+| Change folder | FIX (F2) | Shown where it can't work. |
+| Folder / storage line | **SIMPLIFY S2** | In the web container it repeats what Settings already says ("Stored in the container"). Kept: it's the same line in every version and costs one row. |
+| Row checkbox → Open selected | KEEP | Enabled only when something is ticked. |
+| Open all | **SIMPLIFY S3** | With one session it does the same as Open. Could be hidden below two sessions; not changed because the parity snapshot includes the row layout. |
+| Open | KEEP | Opens in Actions with a "Viewing session…" banner and **Back to live**. |
+| Rename | KEEP | Enter saves on the server; Escape cancels without saving (both tested). |
+| Pictures | KEEP | Saves screenshots of that session. |
+| JSON / TXT | KEEP | Download the session file / plain-text log. |
+| Leave out profile pictures | KEEP | The JSON has no `jpeg_base64`. |
+| Row buttons (Open … ×) | FIX (F3) | No session name in their accessible names; × had none at all. |
+| × Delete | FIX (F4) | Confirm text wrong outside Windows; deletes on the server after confirming. |
+| Load error › Try again | KEEP | Recovers. |
+
+### Engagement
+
+| Control | Grade | Finding |
+|---|---|---|
+| Summary line + Look again | KEEP | Says the AI found these, so check before relying on them. |
+| Suggested match › Same person | KEEP | Joins the two people. |
+| Suggested match › Not the same | KEEP | The suggestion goes; nobody is joined. |
+| Same person as… dropdown | KEEP | Merges (3 → 2 people). |
+| Platform chip × (split) | KEEP | Separates them again. |
+| Platform chips (links) | KEEP | `https`, `target=_blank`, `rel=noopener`. |
+| Profile picture → picker | KEEP | Opens the picture picker. |
+| Picker › Remove picture | KEEP | Removes the picture; absent when there isn't one. |
+| Picker with no candidates | KEEP | Says no pictures were found yet and that they are cut from screenshots of the conversation or profile, which tells you how to get one. (Considered for SIMPLIFY; the explanation is worth the click.) |
+| Load error › Try again | KEEP | Recovers. |
+
+### AI summary
+
+| Control | Grade | Finding |
+|---|---|---|
+| Summary text + timed points | KEEP | |
+| Copy | FIX (F8) | Was missing. |
+| Regenerate | KEEP | Offered when a model is connected; produces a new summary. |
+| Loading / no model / error states | KEEP | Loading placeholder; without a model it points to Settings. |
+
+### Ask AI drawer
+
+| Control | Grade | Finding |
+|---|---|---|
+| Question box + Ask | KEEP | Cursor starts here; the answer arrives; `aria-busy` clears; screen readers hear "Answer: …". |
+| Model line | KEEP | Says where questions go (this computer, or the named model and host). |
+| Focus trap / Escape | KEEP | Tab stays inside; Escape returns focus to Ask AI. |
+| Closed drawer | KEEP | Never reached by Tab (`inert`). |
+
+### Settings dialog
+
+| Control | Grade | Finding |
+|---|---|---|
+| Opening focus | FIX (F6) | Stayed behind the dialog outside Windows. |
+| Where sessions are kept | KEEP | Web: "Stored in the container"; one Close button, nothing to choose. |
+| How much space will I need? | FIX (F7) | Missing in the web container. |
+| Storage help dialog | KEEP | Opens on top; focus on Got it; Escape closes only the help. |
+| AI model › Address / Key / Model / Vision model | KEEP | |
+| AI model › invalid address | KEEP | Says why. |
+| AI model › Test | KEEP | "Works." |
+| AI model › Save model | KEEP | "Connected"; Disconnect appears. |
+| AI model › Disconnect | KEEP | Clears the saved model. |
+| AI model › egress refusal (production) | KEEP | Server answers 400 `ai_egress`; the Address is marked invalid, focused, described by the message, which says to use the address the administrator gave for this region; editing clears the mark; an allowed internal address saves. |
+| This model runs on this computer | **SIMPLIFY S4** | Tested: it only decides what Ask AI tells you ("nothing leaves it" vs "your question … is sent there"). In the production container the model is never on the user's computer, so the box should be hidden or worded "inside this deployment" when egress is enforced. Not changed: needs an owner decision on wording. |
+| What this version can do | KEEP | Every mark has a spoken Yes/Partly/No; the reasons explain the gaps. |
+| Sites and apps toggles | KEEP | Switching saves immediately. |
+| Keep screenshots / privacy toggles | KEEP | Saved through the same settings call. |
+| Focus trap / Escape | KEEP | Escape closes; focus returns to the Settings button. |
+
+### Sign-in and error states
+
+| State | Grade | Finding |
+|---|---|---|
+| First visit (OIDC) | KEEP | Redirects through PingFederate (PKCE S256, one code exchange) and back. |
+| Sign-in expired alert + Sign in again | KEEP | Returns through PingFederate to the same page; the alert goes. |
+| Status pill / timeline while signed out | FIX (F9, F10) | |
+| Alert position & stale account badge | FIX (F12, F13) | Moved `#authAlert` to `bottom: 24px` (no tab overlap) and hid `#account` immediately on `signedOut()`. |
+| Sign out | KEEP | `POST /auth/logout`, PingFederate end-session with `post_logout_redirect_uri`, no session cookie left. |
+
+### Responsive
+
+| Check | Grade | Finding |
+|---|---|---|
+| 1360 px, dark | KEEP | No horizontal overflow in any view or Settings; no page or console errors. |
+| 375 px, light | KEEP | Same. The view switcher scrolls sideways by design ("AI summ…" is cut at the edge as a scroll hint). |
+
+## Screenshots
+
+Rendered after the fixes by `node test/ui/enterprise-ux.mjs`, in `test/.out/ui-audit/`:
+
+| File | Shows |
+|---|---|
+| `desktop-timeline.png` | 1360 px, dark, live timeline after a screen-share recording |
+| `mobile-timeline.png` | 375 px, light, same timeline |
+| `engagement-desktop.png` | Engagement with the imported session: suggestion, people, platform chips |
+| `settings-egress-error.png` | Settings in production: a public AI address refused, field marked and explained |
+| `oidc-account-badge.png` | App bar signed in through PingIdentity: initials, name, Sign out |
+| `oidc-session-expired.png` | Sign-in expired: alert, Signed out pill, timeline asking to sign in again |
+
+## Not covered
+
+- Real PingFederate, real LiteLLM/vLLM and a real cluster: the suite uses a mock IdP and a fake model.
+- The Windows-only controls (Choose windows, typing capture, Change folder) are covered by the existing
+  Windows UI suites (`test/ui/*.mjs` against `sp-viewer.mjs`), not by this web-container suite.
+- Screen-reader output was checked through the accessibility tree (names, roles, live-region text), not
+  with NVDA/JAWS/VoiceOver.

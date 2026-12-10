@@ -95,6 +95,21 @@ No runtime npm dependencies were added.
 - **Responsive layout** from 320 px phones to 4K. The view switcher scrolls on narrow screens, the
   event-type filters wrap, and wide screens get a wider, centred content column. Touch screens get
   larger targets, and high-contrast (forced colours) mode keeps borders visible.
+- **UI audit** (`docs/ui-audit.md`): every visible control of the shared UI was clicked through in the web
+  container, locally and signed in through a mock PingIdentity with the production AI egress policy, and
+  graded KEEP / SIMPLIFY / FIX, with the fixes listed below and five SIMPLIFY items left for a decision.
+- **Permanent end-to-end UX suite** (`test/ui/enterprise-ux.mjs`, run by `npm test`). It starts the real
+  `web/server.mjs` twice:
+  - local: every control above, keyboard paths (skip link, focus traps, closed drawers unreachable,
+    Escape), load errors with Try again, and 375 px / 1360 px with no overflow and no console errors;
+  - production (`REGION=east`, OIDC): sign-in through the IdP, the account badge, the AI egress refusal and
+    an allowed address, sign-in expiry with Sign in again, and Sign out through PingFederate end-session.
+
+  It saves screenshots to `test/.out/ui-audit/` and has 99 checks.
+- `test/lib/mock-idp.mjs`: a local mock PingFederate for browser tests: discovery, JWKS with a key
+  generated at run time, authorization with PKCE S256, token endpoint with client authentication,
+  end-session.
+- **AI summary › Copy** copies the summary, its timed points and the engagement line.
 
 ### Changed
 
@@ -117,6 +132,9 @@ No runtime npm dependencies were added.
   - shared motion timings, all disabled under `prefers-reduced-motion`;
   - text selection, the text cursor and scrollbars follow the theme.
 - `AGENTS.md` rule 7 now allows approved UI slices that keep four-flavour parity.
+- Load-error banners all say **Try again** (some said Retry).
+- The status pill's "server stopped" text and the "Local" badge's tooltip have per-flavour wording
+  (`msg:serverDown`, `.tag-local@title` in `features.mjs`). The Windows wording is unchanged.
 
 ### Fixed
 
@@ -134,6 +152,21 @@ No runtime npm dependencies were added.
   image build would have failed at `COPY`.
 - `HEALTHCHECK` used `/api/status`, which returns 401 once sign-in is on. It now uses `/healthz`.
 - Oversized OIDC session cookies keep one required group instead of dropping all groups.
+- Found by the UI audit:
+  - Start recording menu: in the web container, keyboard focus and the default highlight went to the
+    hidden "Choose windows…" item. They now go to the first item this flavour offers.
+  - Settings opened with focus left behind the dialog in the extension and web container.
+  - Settings › "How much space will I need?" disappeared in the web container, because its per-flavour
+    description overwrote the link.
+  - Sessions showed **Change folder** in flavours that can't choose a folder.
+  - Sessions row buttons (Open, Rename, JSON, TXT, ×) didn't say which session they act on, and × had no
+    accessible name. The new names keep the visible text (WCAG 2.5.3 label in name).
+  - Deleting a session said "The recording itself stays in screenpipe" in every flavour; each flavour
+    now says what really happens.
+  - When a sign-in expired, the status pill kept the old text (or "Viewer server stopped — run node
+    sp-viewer.mjs") until the next poll, and the empty timeline offered Start recording. The pill now
+    says **Signed out** at once and the timeline offers **Sign in again**.
+  - The "Local" badge's tooltip said "All data stays on this PC" in the extension and web container.
 
 ### Security
 

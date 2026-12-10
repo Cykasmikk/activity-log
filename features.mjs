@@ -64,6 +64,9 @@ export const TEXT = {
     'msg:pickNone': 'Select at least one site or tab',
     'msg:pickFinding': 'Finding open tabs…',
     'msg:pickWholeTitle': 'Every page on {name}, including ones opened later',
+    'msg:deleteSession': 'It is removed from this browser. This can’t be undone.',
+    'msg:serverDown': 'The extension isn’t answering — reload this page',
+    '.tag-local@title': 'All data stays in this browser',
   },
   web: {
     '#startMenu [data-mode="all"] b': 'Share and record…',
@@ -71,6 +74,9 @@ export const TEXT = {
     '#shotsOpt + span small': 'Keeps a picture of what you share each time it changes, so you can review it later. Screenshots show private messages too and use disk space (very roughly 5–25 MB per hour).',
     '#settingsSub': 'Stored in the container.',
     '#setBrowser .set-help': 'In the container’s data volume (/data), on the machine running it. Nothing is sent anywhere else. Use JSON on a session in the Sessions tab to keep a copy as a file.',
+    'msg:deleteSession': 'It is removed from the container, with its screenshots. This can’t be undone.',
+    'msg:serverDown': 'Can’t reach the server — trying again',
+    '.tag-local@title': 'Recordings stay in this deployment’s storage, not in a public cloud',
   },
 };
 
