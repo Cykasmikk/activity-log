@@ -52,31 +52,60 @@ const truncate = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s ||
 const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ------------------------------------------------------------------ theme
-// data-theme="dark" | "light" once the user picks one with the app bar button (kept as sp.theme).
-// Unset, the stylesheet follows the operating system's light/dark setting.
-const THEME_KEY = 'sp.theme';
+// Two choices, kept apart: the mode (sp.theme: "dark" = Deep, "light" = Paper; unset = follow the operating
+// system) flipped by the app bar button, and the Patina palette (sp.palette: teal, black, burgundy, ink) picked in
+// Settings › Appearance. data-theme on <html> names the theme: teal is "dark" | "light", the others are
+// "<palette>" | "<palette>-light". Teal with no saved mode leaves data-theme unset so the stylesheet follows the OS.
+const THEME_KEY = 'sp.theme', PALETTE_KEY = 'sp.palette', PALETTES = ['teal', 'black', 'burgundy', 'ink'];
 const lightMQ = matchMedia('(prefers-color-scheme: light)');
-function savedTheme() {
-  try { const t = localStorage.getItem(THEME_KEY); return t === 'dark' || t === 'light' ? t : null; } catch { return null; }
-}
-const currentTheme = () => document.documentElement.dataset.theme || (lightMQ.matches ? 'light' : 'dark');
-function applyTheme(t) {
+const stored = (k, ok) => { try { const v = localStorage.getItem(k); return ok.includes(v) ? v : null; } catch { return null; } };
+const savedTheme = () => stored(THEME_KEY, ['dark', 'light']);
+const savedPalette = () => stored(PALETTE_KEY, PALETTES) || 'teal';
+const modeOf = (name) => (name === 'light' || /-light$/.test(name) ? 'light' : 'dark');
+const currentTheme = () => { const t = document.documentElement.dataset.theme; return t ? modeOf(t) : lightMQ.matches ? 'light' : 'dark'; };
+const themeName = (palette, mode) => (palette === 'teal' ? mode : mode === 'dark' ? palette : `${palette}-light`);
+function applyTheme(mode = savedTheme(), palette = savedPalette()) {
   const root = document.documentElement;
-  if (t) root.dataset.theme = t; else delete root.dataset.theme;
+  if (mode || palette !== 'teal') root.dataset.theme = themeName(palette, mode || (lightMQ.matches ? 'light' : 'dark'));
+  else delete root.dataset.theme;
   const next = currentTheme() === 'dark' ? 'light' : 'dark', btn = $('#themeBtn');
   btn.setAttribute('aria-label', `Switch to ${next} theme`); btn.title = `Switch to ${next} theme`;
   btn.querySelector('use').setAttribute('href', next === 'light' ? '#i-sun' : '#i-moon');
   // the installed app's title bar follows the page (the extension build has no theme-color tag)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--ground').trim());
+  syncLook();
 }
-applyTheme(savedTheme());
-lightMQ.addEventListener('change', () => applyTheme(savedTheme()));
-$('#themeBtn').addEventListener('click', () => {
-  const next = currentTheme() === 'dark' ? 'light' : 'dark', root = document.documentElement;
-  try { localStorage.setItem(THEME_KEY, next); } catch {}
+// Settings › Appearance shows what is in force
+function syncLook() {
+  const pal = document.querySelector(`input[name="lookPalette"][value="${savedPalette()}"]`);
+  const mode = document.querySelector(`input[name="lookMode"][value="${savedTheme() || 'system'}"]`);
+  if (pal) pal.checked = true;
+  if (mode) mode.checked = true;
+}
+function themeSwitch(fn) {
+  const root = document.documentElement;
   if (motionOK()) { root.classList.add('theme-switching'); setTimeout(() => root.classList.remove('theme-switching'), 320); }
-  applyTheme(next);
+  fn(); applyTheme();
+}
+const PALETTE_NAMES = { teal: 'Teal', black: 'Black', burgundy: 'Burgundy', ink: 'Ink' };
+applyTheme();
+lightMQ.addEventListener('change', () => applyTheme());
+$('#themeBtn').addEventListener('click', () => {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  themeSwitch(() => { try { localStorage.setItem(THEME_KEY, next); } catch {} });
   announce(`${next === 'light' ? 'Light' : 'Dark'} theme`);
+});
+$('#lookPalette').addEventListener('change', (e) => {
+  const v = e.target.value;
+  if (!PALETTES.includes(v)) return;
+  themeSwitch(() => { try { if (v === 'teal') localStorage.removeItem(PALETTE_KEY); else localStorage.setItem(PALETTE_KEY, v); } catch {} });
+  announce(`${PALETTE_NAMES[v]} palette`);
+});
+$('#lookMode').addEventListener('change', (e) => {
+  const v = e.target.value;
+  if (!['dark', 'light', 'system'].includes(v)) return;
+  themeSwitch(() => { try { if (v === 'system') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, v); } catch {} });
+  announce(v === 'system' ? 'Theme follows the system' : `${v === 'light' ? 'Light' : 'Dark'} theme`);
 });
 // Every request goes through net(): a server that signs people in (the web container) answers 401
 // "not signed in" once a sign-in has expired. That shows one clear prompt instead of a broken page.
@@ -1516,7 +1545,7 @@ const ST = { cur: null, lastFocus: null };
 //   openSettings('ai')       from an AI prompt ("Connect an AI model", Ask AI's model bar)
 //   openSettings('storage')  from Sessions › Change folder
 //   openSettings()           Storage where sessions are a folder you choose, else AI model
-const SET_TABS = ['ai', 'storage', 'plat', 'caps'];
+const SET_TABS = ['ai', 'storage', 'plat', 'caps', 'look'];
 const tabBtn = (t) => document.querySelector(`#setTabs [data-tab="${t}"]`);
 function setTab(t, { focusTab = false } = {}) {
   if (!SET_TABS.includes(t)) t = 'ai';

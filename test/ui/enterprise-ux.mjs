@@ -354,7 +354,11 @@ try {
   const meter = await p.evaluate(() => ({ text: $('#setUsage').textContent, bar: !$('#setUsageBar').hidden, now: $('#setUsageBar').getAttribute('aria-valuenow'), role: $('#setUsageBar').getAttribute('role') }));
   ok(/Using/.test(meter.text) && (!meter.bar || (meter.role === 'meter' && meter.now !== null)), `Storage: usage card (${meter.text}${meter.bar ? `, meter ${meter.now}%` : ''})`);
   await p.keyboard.press('End');
-  ok(JSON.stringify((await tabs()).selected) === '["tabCaps"]' && await focused(p) === '#tabCaps', 'Settings tabs: End goes to Capabilities');
+  ok(JSON.stringify((await tabs()).selected) === '["tabLook"]' && await focused(p) === '#tabLook', 'Settings tabs: End goes to Appearance');
+  ok(await p.locator('#paneLook input[name=lookPalette]').count() === 4 && await p.isChecked('#paneLook input[name=lookPalette][value=teal]') && await p.isChecked('#paneLook input[name=lookMode][value=system]'),
+    'Appearance: four Patina palettes (Teal chosen) and the mode set to match the system');
+  await p.keyboard.press('ArrowUp');
+  ok(JSON.stringify((await tabs()).selected) === '["tabCaps"]' && await focused(p) === '#tabCaps', 'Settings tabs: ArrowUp goes back to Capabilities');
   ok(await p.locator('#setCaps li .cap-mark[role="img"][aria-label]').count() === await p.locator('#setCaps li').count() && await p.locator('#setCaps li').count() > 5, 'Capabilities: every mark has a spoken Yes/Partly/No');
   await p.keyboard.press('ArrowUp');
   ok(JSON.stringify((await tabs()).visible) === '["panePlat"]', 'Settings tabs: ArrowUp goes back to Sites & apps');
@@ -517,10 +521,28 @@ try {
 
   // ---- theme: the app bar button switches dark <-> light, remembers it, and follows the OS until used
   {
-    const css = fs.readFileSync(path.join(ROOT, 'viewer', 'style.css'), 'utf8');
-    const vars = (re) => [...(css.match(re)?.[1] ?? '').matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, k, v]) => `${k}:${v.trim()}`).join(';');
-    const chosen = vars(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/), osLight = vars(/:root:not\(\[data-theme="dark"\]\) \{([\s\S]*?)\n  \}/);
-    ok(chosen.length > 200 && chosen === osLight, 'theme: the chosen light theme and the OS-light fallback use identical tokens');
+    const css = ['patina-tokens.css', 'patina-fonts.css', 'style.css'].map((f) => fs.readFileSync(path.join(ROOT, 'viewer', f), 'utf8')).join('\n');
+    // custom properties of a rule body (values may hold url("data:...;...") masks)
+    const decls = (body) => [...body.matchAll(/(--[\w-]+)\s*:\s*((?:url\("[^"]*"\)|[^;}"])+)/g)].map(([, k, v]) => `${k}:${v.trim()}`).sort().join(';');
+    // Paper = the [data-theme="light"] tokens plus the rules shared by every Paper theme; the OS fallback must say exactly the same
+    const paper = decls([...css.matchAll(/^(?:\[data-theme="light"\]|:is\(\[data-theme="light"\], \[data-theme\$="-light"\]\)) ?\{([\s\S]*?)\}/gm)].map((m) => m[1]).join(';'));
+    const osLight = decls(css.match(/:root:not\(\[data-theme\]\) \{([\s\S]*?)\n  \}/)?.[1] ?? '');
+    const nProps = (paper.match(/(?:^|;)--/g) ?? []).length;
+    ok(nProps >= 50 && paper === osLight, `theme: the chosen Paper theme and the OS-light fallback use identical tokens (${nProps} properties)`);
+    const themes = [...css.matchAll(/^(?::root, )?\[data-theme="([\w-]+)"\] ?\{/gm)].map((m) => m[1]);
+    ok(JSON.stringify(themes) === '["dark","light","black","black-light","burgundy","burgundy-light","ink","ink-light"]', `theme: all eight Patina themes are defined (${themes.join(', ')})`);
+    ok(!/999px|@import|https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(css), 'theme: no pill radii, no @import, no external URL in the stylesheet');
+    // WCAG AA for every text colour on every surface it sits on, in all eight themes
+    const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+    const lowAA = [];
+    for (const m of css.matchAll(/^(?::root, )?\[data-theme="([\w-]+)"\] ?\{([\s\S]*?)\}/gm)) {
+      const tk = Object.fromEntries([...m[2].matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-f]{6})/gi)].map((x) => [x[1], x[2]]));
+      const pairs = ['--ink', '--ink-muted', '--seaglass-ink', '--danger-ink'].flatMap((f) => ['--ground', '--surface-1', '--surface-2', '--surface-3', '--well'].map((b) => [f, b]))
+        .concat([['--on-primary', '--primary'], ['--on-secondary', '--secondary'], ['--on-seaglass', '--seaglass'], ['--on-danger', '--danger'], ['--ink', '--seaglass-wash'], ['--ink', '--danger-wash'], ['--danger-ink', '--danger-wash'], ['--seaglass-ink', '--seaglass-wash']]);
+      for (const [f, b] of pairs) if (!tk[f] || !tk[b] || ratio(tk[f], tk[b]) < 4.5) lowAA.push(`${m[1]} ${f}/${b} ${tk[f] && tk[b] ? ratio(tk[f], tk[b]).toFixed(2) : 'missing'}`);
+    }
+    ok(!lowAA.length, `theme: every text colour is WCAG AA (4.5:1) on its surfaces in all eight themes (${lowAA.join(', ') || 'ok'})`);
 
     const t = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'dark' });
     const tp = t.page;
@@ -531,9 +553,9 @@ try {
     ok(s0.attr === null && s0.stored === null && s0.label === 'Switch to light theme' && s0.scheme === 'dark', `theme: first visit follows the OS (dark) and offers light (${JSON.stringify(s0)})`);
     await tp.click('#themeBtn');
     // the switch cross-fades colours for ~0.3 s; read them once it has settled
-    await tp.waitForFunction(() => !document.documentElement.classList.contains('theme-switching') && getComputedStyle(document.body).backgroundColor === 'rgb(233, 237, 242)', null, { timeout: 3000 }).catch(() => {});
+    await tp.waitForFunction(() => !document.documentElement.classList.contains('theme-switching') && getComputedStyle(document.body).backgroundColor === 'rgb(244, 240, 231)', null, { timeout: 3000 }).catch(() => {});
     let s1 = await look();
-    ok(s1.attr === 'light' && s1.stored === 'light' && s1.label === 'Switch to dark theme' && s1.title === 'Switch to dark theme' && s1.scheme === 'light' && s1.bg === 'rgb(233, 237, 242)',
+    ok(s1.attr === 'light' && s1.stored === 'light' && s1.label === 'Switch to dark theme' && s1.title === 'Switch to dark theme' && s1.scheme === 'light' && s1.bg === 'rgb(244, 240, 231)',
       `theme: clicking switches to light at once, relabels the button and remembers it (${JSON.stringify(s1)})`);
     await tp.reload(); await ready(tp);
     ok((await look()).attr === 'light', 'theme: light is kept after a reload');
@@ -556,6 +578,43 @@ try {
     await tp.reload(); await ready(tp);
     bad = await overflowIn();
     ok((await look()).attr === 'dark' && !bad.length, `theme: dark is kept after a reload, no horizontal overflow (${bad.join(', ') || 'none'})`);
+    // ---- Patina palettes: Settings › Appearance picks one; the app bar button still flips Deep <-> Paper inside it
+    const settled = (bg) => tp.waitForFunction((bg) => !document.documentElement.classList.contains('theme-switching') && getComputedStyle(document.body).backgroundColor === bg, bg, { timeout: 3000 }).catch(() => {});
+    const pal = () => tp.evaluate(() => ({ attr: document.documentElement.dataset.theme ?? null, palette: localStorage.getItem('sp.palette'), mode: localStorage.getItem('sp.theme'),
+      bg: getComputedStyle(document.body).backgroundColor, meta: document.querySelector('meta[name="theme-color"]')?.content ?? null,
+      checked: document.querySelector('input[name=lookPalette]:checked')?.value, modeChecked: document.querySelector('input[name=lookMode]:checked')?.value, said: $('#announcer')?.textContent ?? '' }));
+    await tp.evaluate(() => openSettings('look')); await tp.waitForTimeout(200);
+    ok(await tp.isVisible('#paneLook') && await tp.getAttribute('#tabLook', 'aria-selected') === 'true', 'palette: openSettings("look") opens Settings › Appearance');
+    await tp.screenshot({ path: path.join(OUT, 'settings-appearance.png') });
+    await tp.click('#paneLook label.look-opt:has(input[value=burgundy])');
+    await settled('rgb(47, 21, 25)');
+    let p1 = await pal();
+    ok(p1.attr === 'burgundy' && p1.palette === 'burgundy' && p1.mode === 'dark' && p1.bg === 'rgb(47, 21, 25)' && p1.checked === 'burgundy' && p1.modeChecked === 'dark',
+      `palette: choosing Burgundy applies Deep Burgundy at once and remembers it (${JSON.stringify(p1)})`);
+    await tp.keyboard.press('Escape');
+    await tp.click('#themeBtn'); await settled('rgb(244, 240, 231)');
+    p1 = await pal();
+    ok(p1.attr === 'burgundy-light' && p1.mode === 'light' && p1.palette === 'burgundy' && p1.bg === 'rgb(244, 240, 231)', `palette: the app bar button flips to Burgundy Paper (${JSON.stringify(p1)})`);
+    await tp.reload(); await ready(tp);
+    p1 = await pal();
+    ok(p1.attr === 'burgundy-light' && p1.checked === 'burgundy' && p1.modeChecked === 'light' && p1.meta === '#f4f0e7', `palette: kept after a reload, Appearance shows it, title bar colour follows (${JSON.stringify(p1)})`);
+    await tp.evaluate(() => { setView('timeline'); goLive(); }); await tp.waitForSelector('.session'); await tp.waitForTimeout(400);
+    await tp.screenshot({ path: path.join(OUT, 'palette-burgundy-light.png') });
+    // keyboard: arrow keys move through the native radio group
+    await tp.evaluate(() => openSettings('look')); await tp.waitForTimeout(200);
+    await tp.focus('#paneLook input[name=lookPalette][value=burgundy]'); await tp.keyboard.press('ArrowRight'); await settled('rgb(244, 240, 231)');
+    await tp.click('#paneLook label.look-mode:has(input[value=dark])'); await settled('rgb(20, 30, 49)'); await tp.waitForTimeout(150);
+    p1 = await pal();
+    ok(p1.attr === 'ink' && p1.palette === 'ink' && p1.mode === 'dark' && /Dark theme|Ink palette/.test(p1.said), `palette: arrow keys reach Ink, Mode › Deep gives Deep Ink, both announced (${JSON.stringify(p1)})`);
+    await tp.keyboard.press('Escape');
+    await tp.screenshot({ path: path.join(OUT, 'palette-ink.png') });
+    bad = await overflowIn();
+    ok(!bad.length, `palette: Ink, no horizontal overflow in any view or Settings (${bad.join(', ') || 'none'})`);
+    await tp.evaluate(() => openSettings('look')); await tp.waitForTimeout(200);
+    await tp.click('#paneLook label.look-mode:has(input[value=system])'); await tp.click('#paneLook label.look-opt:has(input[value=teal])'); await settled('rgb(0, 36, 36)');
+    p1 = await pal();
+    ok(p1.attr === null && p1.palette === null && p1.mode === null && p1.bg === 'rgb(0, 36, 36)', `palette: Teal + Match system forgets both choices and follows the OS again (${JSON.stringify(p1)})`);
+    await tp.keyboard.press('Escape');
     ok(t.errors.length === 0 && t.consoleErrors.length === 0, `theme: no page or console errors (${[...t.errors, ...t.consoleErrors].join(' | ')})`);
     await t.ctx.close();
 
@@ -563,7 +622,7 @@ try {
     const u = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'light' });
     await u.page.goto(A.url); await ready(u.page);
     const su = await u.page.evaluate(() => ({ attr: document.documentElement.dataset.theme ?? null, label: $('#themeBtn').getAttribute('aria-label'), bg: getComputedStyle(document.body).backgroundColor }));
-    ok(su.attr === null && su.label === 'Switch to dark theme' && su.bg === 'rgb(233, 237, 242)', `theme: an OS set to light gets the light theme until you choose (${JSON.stringify(su)})`);
+    ok(su.attr === null && su.label === 'Switch to dark theme' && su.bg === 'rgb(244, 240, 231)', `theme: an OS set to light gets the light theme until you choose (${JSON.stringify(su)})`);
     await u.ctx.close();
   }
 
@@ -583,13 +642,13 @@ try {
     await sp.page.goto(`${B.url}?view=sessions`);
     await sp.page.waitForSelector('a.cta');
     const look = await sp.page.evaluate(() => ({ path: location.pathname + location.search, h1: document.querySelector('h1').textContent, cta: document.querySelector('a.cta').textContent.trim(),
-      href: document.querySelector('a.cta').getAttribute('href'), pill: document.querySelector('.pill').textContent.trim(), bg: getComputedStyle(document.body).backgroundColor,
+      href: document.querySelector('a.cta').getAttribute('href'), pill: document.querySelector('.region').textContent.trim(), bg: getComputedStyle(document.body).backgroundColor,
       ink: getComputedStyle(document.body).color, scripts: document.scripts.length, over: document.documentElement.scrollWidth > innerWidth }));
     ok(look.path === '/auth/signin?return=%2F%3Fview%3Dsessions' && look.h1 === 'Sign in to Activity Log' && look.cta === 'Sign in with PingIdentity SSO' && look.pill === 'east'
       && look.href === '/auth/login?return=%2F%3Fview%3Dsessions' && look.scripts === 0 && !look.over,
-      `sign-in screen (${scheme}): opening the app lands here with the region pill and “Sign in with PingIdentity SSO” (${JSON.stringify(look)})`);
-    ok(scheme === 'dark' ? look.bg === 'rgb(8, 9, 11)' && look.ink === 'rgb(236, 238, 242)' : look.bg === 'rgb(233, 237, 242)' && look.ink === 'rgb(14, 17, 22)',
-      `sign-in screen (${scheme}): the app's ${scheme} metallic colours (${look.bg} / ${look.ink})`);
+      `sign-in screen (${scheme}): opening the app lands here with the region tag and “Sign in with PingIdentity SSO” (${JSON.stringify(look)})`);
+    ok(scheme === 'dark' ? look.bg === 'rgb(0, 36, 36)' && look.ink === 'rgb(241, 235, 222)' : look.bg === 'rgb(244, 240, 231)' && look.ink === 'rgb(2, 40, 40)',
+      `sign-in screen (${scheme}): Patina ${scheme === 'dark' ? 'Deep Teal' : 'Paper'} colours (${look.bg} / ${look.ink})`);
     await sp.page.screenshot({ path: path.join(OUT, `signin-oidc-${scheme}.png`) });
     await sp.page.setViewportSize({ width: 375, height: 760 });
     ok(!(await sp.page.evaluate(() => document.documentElement.scrollWidth > innerWidth)), `sign-in screen (${scheme}): no horizontal overflow at 375px`);

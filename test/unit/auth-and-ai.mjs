@@ -377,9 +377,10 @@ try {
     const csp = r.headers['content-security-policy'] ?? '';
     ok(r.status === 200 && /^text\/html/.test(r.headers['content-type']) && r.headers['cache-control'] === 'no-store', 'signin (oidc): 200 HTML, not cached');
     ok(/Sign in with PingIdentity SSO/.test(r.text) && r.text.includes('href="/auth/login?return=%2F%3Fview%3Dsessions"'), 'signin (oidc): "Sign in with PingIdentity SSO" goes to /auth/login with the return path');
-    ok(/<span class="pill"[^>]*>.*local<\/span>/.test(r.text) && /Activity Log<\/span>/.test(r.text), 'signin: wordmark and region pill');
-    ok(/--bg: #08090b/.test(r.text) && /@media \(prefers-color-scheme: light\)[^]*--bg: #e9edf2/.test(r.text), 'signin: the app\'s dark metallic tokens, light ones under prefers-color-scheme');
-    ok(!/<script/i.test(r.text) && !/(src|href)="(https?:)?\/\//i.test(r.text) && !/@import|url\(/i.test(r.text), 'signin: no script and no external file of any kind');
+    ok(/<span class="region"[^>]*>.*local<\/span>/.test(r.text) && /Activity Log<\/span>/.test(r.text), 'signin: wordmark and region tag');
+    ok(/--ground: #002424/.test(r.text) && /@media \(prefers-color-scheme: light\)[^]*--ground: #f4f0e7/.test(r.text), 'signin: Patina Deep Teal tokens, Paper ones under prefers-color-scheme');
+    ok(!/999px|border-radius: 50%/.test(r.text) && /--pt-tide: url\("data:image\/svg\+xml/.test(r.text) && !/@import|https:\/\//.test(r.text), 'signin: no pills, marks are inline masks, nothing fetched');
+    ok(!/<script/i.test(r.text) && !/(src|href)="(https?:)?\/\//i.test(r.text) && !/@import/i.test(r.text) && (r.text.match(/url\(/gi) ?? []).length === (r.text.match(/url\("data:image\/svg\+xml;/g) ?? []).length, 'signin: no script and no external file of any kind (its only url()s are inline data: SVG masks)');
     ok(/default-src 'none'/.test(csp) && /form-action 'self'/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/script-src/.test(csp) && r.headers['x-frame-options'] === 'DENY',
       `signin: served with its own strict CSP and the usual security headers (${csp})`);
     r = await req(port, '/auth/signin?signed_out=1', { headers: html });

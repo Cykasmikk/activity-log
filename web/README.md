@@ -94,7 +94,7 @@ OIDC details:
   **Sign out** in the top bar; the server adds `account: { name, signOut, signIn }` to `/api/status` only for them.
 
 The sign-in screen (`web/signin.mjs`, modes `oidc` and `basic`) is one self-contained page in the app's
-metallic look, dark or light following the operating system, with the region pill. It has no script and
+Patina look (Deep Teal, or Paper when the operating system is light), with a cut-corner region tag. It has no script and
 loads nothing (served with `default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'`).
 States: start (*Sign in with PingIdentity SSO*, or the password form), `?signed_out=1` (*You have been
 signed out*, no automatic sign-in), and `?error=forbidden|refused|expired|failed|unavailable` (403 and 503

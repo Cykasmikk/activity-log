@@ -193,7 +193,7 @@ two-pane dialog, the same in all four versions:
 
 The user asked "where's the sign in screen?": before, `oidc` bounced straight to PingFederate and `basic`
 used the browser's own password box. `GET /auth/signin` (`web/signin.mjs`) is now one self-contained,
-script-free page in the metallic look, dark or light following the OS, with the region pill:
+script-free page in Patina (Deep Teal, or Paper following the OS), with a cut-corner region tag:
 
 | State | Grade | Finding |
 |---|---|---|
@@ -242,33 +242,52 @@ Rendered after the fixes by `node test/ui/enterprise-ux.mjs`, in `test/.out/ui-a
 | `signin-oidc-signed-out.png` | After Sign out: *You have been signed out* |
 | `signin-oidc-forbidden.png` / `signin-oidc-failed.png` | Access restricted (dark) and sign-in failed (light) cards |
 | `signin-basic-error.png` | Shared-password sign-in after a wrong password (light) |
+| `settings-appearance.png` | Settings › Appearance: the four Patina palettes and Deep / Paper / Match system |
+| `palette-burgundy-light.png` / `palette-ink.png` | The timeline in Burgundy Paper and in Deep Ink |
 
-## Visual redesign: 2025 metallic minimalist
+## Visual redesign: Patina Design System
 
-After the user found the first visual pass indistinguishable from the original, the shared UI was redone
-(`viewer/style.css`, plus the theme button in `index.html`/`app.js`). It applies to all four versions alike.
+The metallic pass was replaced, before release, by the owner's Patina Design System (`viewer/style.css`,
+the sprite and logo in `index.html`, the palette logic in `app.js`, and `web/signin.mjs`). It applies to all
+four versions alike; `node test/run.mjs --only parity` reports all flavours match, including a new
+`settings-appearance` snapshot.
 
-- **Themes.** Dark: brushed graphite on a carbon canvas with an overhead steel glow. Light: anodized aluminium
-  (`#e9edf2`) with platinum cards. You choose with `#themeBtn` (`data-theme` on `<html>`, kept in `sp.theme`);
-  until then the operating system's setting decides. The two light token blocks (chosen and OS fallback) are
-  checked to be identical by the suite.
-- **Materials.** Raised surfaces have metal gradients and a 1px specular top rim. Fields, the search box, the
-  Live/date control and the recording pill sit in inset wells. The active view tab and Live are raised pills.
-  The app bar is frosted glass (`backdrop-filter`). Dialogs and drawers have a blurred backdrop.
-- **App bar.** Pill-shaped "Local" badge with a green lock, command-bar search with a keycap, framed icon
-  buttons (theme, Settings), an accent-tinted Ask AI button, and glowing status dots for Live, recording and
-  the Start button.
-- **Sidebar.** Brushed rail, tracked uppercase labels, 3px gradient meters per app with tabular durations,
-  custom metal checkboxes for event types, and a separated shortcut legend.
-- **Header.** 24px title, raised view-tab rail, and three separate stat tiles with an accent top edge,
-  uppercase labels and 24px tabular figures.
-- **Content.** Timeline groups are elevated cards with a gradient spine and ringed event nodes; thumbnails
-  lift on hover. Sessions rows group their tools in one inset tray. Engagement people are raised cards with
-  pill chips; the suggested match is accent-tinted. The AI summary has a ruled, timed bullet list.
-- **Contrast.** Every text colour was checked against every surface and gradient stop it sits on: worst case
-  5.00:1 (dark) and 5.42:1 (light). The dark hover blue under white text was darkened to stay above 4.5:1.
-- No fonts or other files are fetched; the system font stack is used with tabular figures.
-- The installable app's cache was renamed (`activity-log-shell-v2`) so installed copies pick up the new look.
+- **Themes.** The eight Patina themes are copied verbatim from `tokens.css`: Teal (`dark`/`light`), Black,
+  Burgundy and Ink, each with a Deep and a Paper side. `#themeBtn` flips Deep/Paper (`sp.theme`); Settings ›
+  Appearance chooses the palette (`sp.palette`, default Teal) and the mode. With Teal and no mode chosen,
+  `data-theme` stays unset and the OS decides; the Paper OS fallback is checked to equal the chosen Paper
+  tokens and treatment.
+- **The cut.** Buttons are plates lit from the top left (1px sheen, darker floor, 118° sheen gradient) with
+  the bottom-right corner cut at 45°. The cut grows from 8 to 12px on hover and focus, focus adds a 2px sea glass
+  rule beneath, and pressing sinks the plate 1px. Where `corner-shape: bevel` is supported the corner is a
+  real bevel. Primary is bone on Deep and deep teal on Paper, Ask AI is the mid-teal secondary plate, and Stop
+  is an oxide-red outline. The chosen view tab, the Local tag, status tags, platform chips, the default
+  start-menu row, checkboxes, switch thumbs and toasts carry the cut too.
+- **The dissolve.** Search, Settings fields and selects, the Ask composer, name fields and the engagement
+  selects are soft wells rising from a crisp 1px bottom rule. On focus the well spreads and the rule becomes
+  2px sea glass; invalid fields turn oxide. The current sidebar app and the open Settings tab use the same edge.
+- **Containers.** Timeline cards, stat tiles, the Actions/Sessions panels, people cards, menus, dialogs and
+  drawers have crisp 10px (dialogs 16px) corners, emboss or float shadows and no cut. Raised panels carry a
+  faint hatch in their top-left corner, and a suggested match has its top-right corner folded.
+- **Marks.** The backdrop has a pool of light, tide contour lines rising from the lower left and arcs
+  ringing the top right. The sidebar dissolves into the page on its right edge over pressed dots, and the app
+  bar ends in a fine hatch. All are inline SVG masks scaled by `--texture-strength`. Ambient drift (70s, 52s,
+  16s, 9s) runs only under `prefers-reduced-motion: no-preference`. Fetching models shows a tide line along
+  the button's floor instead of a spinner.
+- **No pills, no glows.** Every `999px` and round radius became a 1–4px square. Status dots (Live, recording,
+  AI tab, AI card) are small crisp squares; recording breathes in opacity, never in a halo.
+- **Type and icons.** Grenze (display), Familjen Grotesk (sans) and Sometype Mono, with no `@import`; installed
+  faces are used where present, otherwise the stacks fall back. The display face sets the wordmark, the page
+  title, dialog titles and the sign-in heading. The icons are Patina line icons (24px grid, 1.75px, butt caps,
+  miter joins) and keep every `#i-*` id. The Delete × is a filled outline, because overlapping strokes
+  rasterized one pixel differently between flavours.
+- **Sign-in screen.** Deep Teal (Paper under a light OS), with the backdrop marks, a 16px raised card with a
+  hatch corner, the folded Patina mark and display wordmark, and a cut region tag. The CTA is a cut primary
+  plate and the password field a dissolve well. Banners are sea glass for signed-out and oxide for
+  refused/forbidden/wrong password. Same strict CSP: its only `url()`s are inline `data:` SVG masks.
+- **Contrast.** `test/ui/enterprise-ux.mjs` computes every text colour (ink, muted, sea glass, oxide, on-plate)
+  against every surface in all eight themes. The worst case is 4.53:1, so everything is AA.
+- The installable app's cache is `activity-log-shell-v3`.
 
 ## Not covered
 

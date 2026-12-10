@@ -523,6 +523,8 @@ async function aiRoute(req, res, url) {
 
 // ---------------------------------------------------------------- http
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/patina-tokens.css': ['patina-tokens.css', 'text/css; charset=utf-8'],
+  '/patina-fonts.css': ['patina-fonts.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   // installable app (PWA)
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/pwa-sw.js': ['pwa-sw.js', 'text/javascript; charset=utf-8'],
@@ -625,6 +627,11 @@ const server = http.createServer(async (req, res) => {
 
     const st = STATIC[url.pathname];
     if (st) return send(res, 200, await readFile(path.join(HERE, 'viewer', st[0])), st[1]);
+    const fm = url.pathname.match(/^\/fonts\/([\w.-]+\.woff2)$/);
+    if (fm) {
+      try { return send(res, 200, await readFile(path.join(HERE, 'viewer', 'fonts', fm[1])), 'font/woff2'); }
+      catch { return send(res, 404, { error: 'not found' }); }
+    }
     if (url.pathname === '/api/status') return send(res, 200, await status());
     if (req.method === 'GET' && AI_ROUTE.test(url.pathname)) return aiRoute(req, res, url);
     if (url.pathname === '/api/settings') return send(res, 200, { storage: 'folder', sessionsDir: sessions.dir, defaultSessionsDir: path.resolve(DEFAULT_SESSIONS_DIR),

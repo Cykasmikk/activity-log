@@ -65,12 +65,15 @@ export function cleanOcr(tsv) {
 }
 
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/patina-tokens.css': ['patina-tokens.css', 'text/css; charset=utf-8'],
+  '/patina-fonts.css': ['patina-fonts.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/pwa-sw.js': ['pwa-sw.js', 'text/javascript; charset=utf-8'],
   '/icons/icon-192.png': ['icons/icon-192.png', 'image/png'], '/icons/icon-512.png': ['icons/icon-512.png', 'image/png'],
   '/icons/maskable-512.png': ['icons/maskable-512.png', 'image/png'], '/icons/icon.svg': ['icons/icon.svg', 'image/svg+xml'] };
-// Browsers fetch the web app manifest (and its icons) without cookies: with OIDC these stay public. They hold no data.
-const PUBLIC_WITH_OIDC = new Set(['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-512.png', '/icons/icon.svg']);
+// Browsers fetch the web app manifest (and its icons) without cookies; Patina fonts/tokens also style /auth/signin. They hold no data.
+const PUBLIC_WITH_OIDC = new Set(['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-512.png', '/icons/icon.svg', '/patina-fonts.css', '/patina-tokens.css']);
+const FONT_PATH = /^\/fonts\/([\w.-]+\.woff2)$/;
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'" };
 const MAX_BODY = { '/api/capture': 7 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
@@ -228,7 +231,7 @@ export async function startServer(cfg, {
       const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
       if (!HOSTS.has(host)) return send(res, 403, '{"error":"forbidden"}');                 // DNS-rebinding guard
       if (auth.handles(url.pathname)) return reply(res, await auth.handle(req, url));
-      if (!(auth.mode === 'oidc' && req.method === 'GET' && PUBLIC_WITH_OIDC.has(url.pathname))) {
+      if (!(req.method === 'GET' && (PUBLIC_WITH_OIDC.has(url.pathname) || FONT_PATH.test(url.pathname)) && (auth.mode === 'oidc' || auth.mode === 'basic'))) {
         const who = await auth.authenticate(req);
         if (!who.ok) {
           // a browser opening a page goes to the sign-in screen (or sees why it can't get in); API clients get JSON / challenges
@@ -270,6 +273,11 @@ export async function startServer(cfg, {
       }
       const st = STATIC[url.pathname];
       if (st && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(VIEWER, st[0])), st[1]);
+      const fm = req.method === 'GET' && url.pathname.match(FONT_PATH);
+      if (fm) {
+        const fp = path.join(VIEWER, 'fonts', fm[1]);
+        if (fs.existsSync(fp)) return send(res, 200, fs.readFileSync(fp), 'font/woff2');
+      }
       send(res, 404, '{"error":"not found"}');
     } catch (e) {
       rlog.error('request failed', { err: e, method: req.method, path: url.pathname });

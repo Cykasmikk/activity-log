@@ -50,7 +50,8 @@ fs.rmSync(DIST, { recursive: true, force: true });
 const EXT = path.join(DIST, 'extension');
 for (const f of ['manifest.json', 'background.js', 'content.js', 'db.js', 'boot.js']) copy(r('extension', f), path.join(EXT, f));
 for (const f of ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs']) copy(r(f), path.join(EXT, f));
-for (const f of ['app.js', 'style.css']) copy(r('viewer', f), path.join(EXT, f));
+for (const f of ['app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css']) copy(r('viewer', f), path.join(EXT, f));
+for (const f of fs.readdirSync(r('viewer/fonts'))) copy(r('viewer/fonts', f), path.join(EXT, 'fonts', f));
 for (const f of ['ext-16.png', 'ext-32.png', 'ext-48.png', 'ext-128.png', 'icon.svg']) copy(r('viewer/icons', f), path.join(EXT, 'icons', f));
 let html = fs.readFileSync(r('viewer/index.html'), 'utf8')
   .replace(/<link rel="manifest"[^>]*>\n?/, '').replace(/<meta name="theme-color"[^>]*>\n?/, '')
@@ -69,7 +70,8 @@ for (const f of ['sp-viewer.mjs', 'actions.mjs', 'sessions.mjs', 'session-format
   'vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE',
   'start-screenpipe.ps1', 'stop-screenpipe.ps1', 'list-windows.ps1', 'pick-folder.ps1', 'watch-claude.ps1']) copy(r(f), path.join(APP, f));
 copy(r('windows/ActivityLog.ps1'), path.join(APP, 'ActivityLog.ps1'));
-for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(APP, 'viewer', f));
+for (const f of ['index.html', 'app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(APP, 'viewer', f));
+for (const f of fs.readdirSync(r('viewer/fonts'))) copy(r('viewer/fonts', f), path.join(APP, 'viewer/fonts', f));
 for (const f of ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg']) copy(r('viewer/icons', f), path.join(APP, 'viewer/icons', f));
 fs.writeFileSync(path.join(APP, 'focus-apps.txt'), '# One app name or window title per line: used by "Choose windows…" as the last selection.\r\n');
 fs.writeFileSync(path.join(APP, 'VERSION'), VERSION);
@@ -94,7 +96,8 @@ fs.writeFileSync(path.join(WIN, 'README.txt'), [
 const WEB = path.join(DIST, 'web');
 for (const f of ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'crop.mjs',
   'vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE']) copy(r(f), path.join(WEB, f));
-for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(WEB, 'viewer', f));
+for (const f of ['index.html', 'app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(WEB, 'viewer', f));
+for (const f of fs.readdirSync(r('viewer/fonts'))) copy(r('viewer/fonts', f), path.join(WEB, 'viewer/fonts', f));
 for (const f of ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg']) copy(r('viewer/icons', f), path.join(WEB, 'viewer/icons', f));
 for (const f of ['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'compose.yaml', 'README.md']) copy(r('web', f), path.join(WEB, 'web', f));
 fs.writeFileSync(path.join(WEB, 'Dockerfile'), fs.readFileSync(r('web/Dockerfile'), 'utf8'));

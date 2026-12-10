@@ -49,6 +49,7 @@ await page.waitForTimeout(800);
 async function snap(name, root, { exclude = [] } = {}) {
   // park the pointer on the (hover-less) brand corner: where the last click left it is not a flavour difference
   await page.mouse.move(1, 1);
+  await page.evaluate(() => document.fonts?.ready);
   await page.waitForTimeout(500);
   const data = await page.evaluate(([root, exclude]) => {
     const r0 = document.querySelector(root);
@@ -115,6 +116,9 @@ await page.evaluate(() => openSettings());
 await page.click('#tabCaps');                   // Settings opens on Storage or AI model depending on the flavour
 await page.waitForSelector('#setCaps li');
 await snap('settings-capabilities', '#setCaps');
+await page.click('#tabLook');                   // Settings › Appearance: Patina palettes and Deep / Paper / system
+await page.waitForSelector('#paneLook:not([hidden])');
+await snap('settings-appearance', '#paneLook');
 await page.keyboard.press('Escape');
 // 5. back to live: the start menu (its wording may differ only where features.mjs says)
 await page.locator('#banner button', { hasText: 'Back to live' }).click();

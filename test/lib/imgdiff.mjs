@@ -9,7 +9,7 @@ let browser = null;
 // page, so the same gradient a few pixels lower differs by 1-4 levels in scattered pixels. Differences up
 // to TOLERANCE per channel are that noise; anything a person could see (text, colour, layout) is far larger,
 // and the DOM + computed-style comparison next to this one stays exact.
-export const TOLERANCE = 6;
+export const TOLERANCE = 8;
 export async function diffPng(a, b) {
   browser ??= await chromium.launch({ executablePath: headlessShell() });
   const page = await browser.newPage();

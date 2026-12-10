@@ -112,8 +112,8 @@ No runtime npm dependencies were added.
 - **AI summary › Copy** copies the summary, its timed points and the engagement line.
 
 - **Sign-in screen** (`web/signin.mjs`, `GET /auth/signin`) for `oidc` and `basic`. It is one
-  self-contained, script-free page in the metallic look (dark/light from the OS) with the region pill,
-  served with its own strict CSP. States:
+  self-contained, script-free page in Patina (Deep Teal, or Paper when the OS is light) with a cut-corner
+  region tag, served with its own strict CSP. States:
   - start: *Sign in with PingIdentity SSO*, or the password form;
   - *You have been signed out*;
   - *Access restricted* (403, with *Try another account* → `prompt=login`);
@@ -156,19 +156,26 @@ No runtime npm dependencies were added.
 - `web/compose.yaml` passes the Harbor/apt build arguments and defaults to Docker Hub on a developer machine.
 - `ai-service.mjs` passes `traceHeaders`/`validateUrl` through to the AI client, and rejects AI
   addresses outside the deployment's policy.
-- **Shared UI redesign, "2025 metallic minimalist"** (all four flavours; details in `docs/ui-audit.md`).
-  It replaces the earlier token-only refresh, which looked nearly identical to the original:
-  - a dark brushed-graphite theme and a light anodized-aluminium theme, with metal gradients, a 1px
-    specular top rim on raised surfaces, inset wells for fields and status, and a frosted app bar;
-  - **theme button** (`#themeBtn`) in the app bar: switches dark/light at once, labelled with the theme it
-    switches to, remembered in `sp.theme`, and following the operating system until first used;
-  - raised view-tab and Live pills, separate stat tiles with 24px tabular figures, a brushed sidebar with
-    gradient meters and metal checkboxes, elevated timeline cards with a machined spine, a grouped tool tray
-    on session rows, raised Engagement cards and pill chips, a ruled AI summary;
-  - frosted backdrops behind dialogs and drawers;
-  - WCAG AA kept in both themes (worst text contrast 5.00:1 dark, 5.42:1 light); system fonts only, nothing
-    fetched; motion still off under `prefers-reduced-motion`;
-  - the installable app's cache is now `activity-log-shell-v2`, so installed copies update.
+- **Shared UI in the Patina Design System** (all four flavours and the sign-in screen; details in
+  `docs/ui-audit.md`). It replaces the unreleased "2025 metallic minimalist" pass:
+  - all eight Patina themes, token for token (Teal, Black, Burgundy and Ink, each with a Deep and a Paper
+    side); the OS decides until you choose, with the Paper fallback checked to match `[data-theme="light"]`;
+  - **theme button** (`#themeBtn`) still flips Deep/Paper (`sp.theme`), labelled with the theme it switches
+    to; the new **Settings › Appearance** tab picks the palette (`sp.palette`, default Teal) and the mode
+    (Deep, Paper, Match system) with native radio groups; the installed app's title bar follows the ground;
+  - one material, crisp corners, no pills and no glows. Two edges, never both on one element: *the cut*
+    (45° bottom-right corner that opens on hover/focus, plate sinks 1px when pressed) on buttons, the chosen
+    view tab, tags, chips, checked rows, checkboxes, switches and toasts; *the dissolve* (soft well over a
+    crisp bottom rule that becomes 2px sea glass on focus) on search, fields, selects, the Ask composer, the
+    current app and the open Settings tab. Containers are crisp 10/16px panels lifted from the top left;
+  - Patina marks as inline SVG masks: tide contours (lower left) and arcs (top right) over a pool of light,
+    pressed dots in the sidebar, hatch at the app bar's end and in raised panels' corners; quiet ambient
+    motion and a tide-line loading indicator, all still under `prefers-reduced-motion: reduce`;
+  - Patina's font stacks (Grenze display, Familjen Grotesk, Sometype Mono) named but never fetched; the
+    display face sets the wordmark, page and dialog titles; tabular mono for times, figures and IDs;
+  - icons redrawn as Patina line icons (1.75px, flat ends, sharp joins), every `#i-*` id kept;
+  - WCAG AA checked for every text colour on every surface in all eight themes (worst 4.53:1);
+  - the installable app's cache is now `activity-log-shell-v3`, so installed copies update.
 - Parity pixel comparison (`test/lib/imgdiff.mjs`) ignores differences of up to 6 levels per colour
   channel: Chromium dithers gradients by page position, so the new metal gradients differed by 1–4 levels
   when an element sat a few pixels lower in one flavour. Text, colour and layout changes are still caught

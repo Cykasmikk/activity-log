@@ -55,7 +55,8 @@ WORKDIR /app
 # only what this flavour runs: the shared UI, the shared API and the web server
 COPY --chown=1001:0 actions.mjs session-format.mjs features.mjs event-api.mjs ai-client.mjs ai-service.mjs ask-agent.mjs engage.mjs crop.mjs ./
 COPY --chown=1001:0 vendor/jpeg-js/ vendor/jpeg-js/
-COPY --chown=1001:0 viewer/index.html viewer/app.js viewer/style.css viewer/manifest.webmanifest viewer/pwa-sw.js viewer/
+COPY --chown=1001:0 viewer/index.html viewer/app.js viewer/patina-tokens.css viewer/patina-fonts.css viewer/style.css viewer/manifest.webmanifest viewer/pwa-sw.js viewer/
+COPY --chown=1001:0 viewer/fonts/ viewer/fonts/
 COPY --chown=1001:0 viewer/icons/icon-192.png viewer/icons/icon-512.png viewer/icons/maskable-512.png viewer/icons/icon.svg viewer/icons/
 COPY --chown=1001:0 web/server.mjs web/sqlite-db.mjs web/vision.mjs web/logger.mjs web/config.mjs web/auth.mjs web/signin.mjs web/
 
