@@ -1,0 +1,22 @@
+# VKS / VCF (vanilla Kubernetes, Pod Security Admission "restricted"): unlike OpenShift, nothing assigns a UID
+# or fsGroup, and the vSphere CSI volume root is owned by root. Pin the image's numeric user and give the
+# volume group 1001 so /data is writable. Enable in an overlay with:  components: [../../components/vks]
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: StatefulSet
+      name: activity-log
+    patch: |-
+      - op: add
+        path: /spec/template/spec/securityContext/runAsUser
+        value: 1001
+      - op: add
+        path: /spec/template/spec/securityContext/runAsGroup
+        value: 1001
+      - op: add
+        path: /spec/template/spec/securityContext/fsGroup
+        value: 1001
+      - op: add
+        path: /spec/template/spec/securityContext/fsGroupChangePolicy
+        value: OnRootMismatch

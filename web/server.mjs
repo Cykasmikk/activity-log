@@ -1,0 +1,342 @@
+// Activity Log, web container flavour: serves the shared viewer (viewer/) and the shared /api
+// (event-api.mjs) from SQLite. It records what you share from the page (a screen, window or
+// tab): the page sends a picture when the view changes, this server reads the text on it
+// (tesseract OCR) and keeps the picture only if "Keep screenshots" is on.
+//
+// Settings come from the environment, validated by config.mjs (see there and web/README.md):
+//       AL_DATA      data folder (default ../web-data; /data in the container)
+//       AL_PORT      port (default 3050)          AL_HOST  bind address (default 127.0.0.1)
+//       AL_HOSTS     extra host names the page may be opened as, comma-separated (default: localhost only)
+//       AL_PASSWORD  if set, the browser asks for it (user name: anything). Some sign-in is required when
+//                    AL_HOSTS names anything other than this machine.
+//       AL_KEEP_DAYS raw activity kept this long (default 30); sessions stay until deleted
+//       AI_BASE_URL  default AI model endpoint (OpenAI-compatible): LiteLLM in production, e.g.
+//                    https://litellm.example.com/v1; Ollama for testing, http://host.docker.internal:11434/v1.
+//       AI_API_KEY   its key (LiteLLM virtual key)    AI_MODEL  model name    AI_VISION_MODEL  model that sees pictures
+//       AI_LOCAL     1 if the model runs on this machine (changes the privacy note in the Ask panel)
+//                    These are defaults: Settings › AI model in the page can change them (saved in /data).
+//       AI_VISION    1 (default) = the model also reads each step off the shared screen and logs what the
+//                    user did ("seen on screen"); 0 = off.
+//       REGION, OIDC_*, AL_SESSION_SECRET, AI_ALLOW_EXTERNAL, AI_ALLOWED_HOSTS, AL_SHUTDOWN_GRACE_MS, LOG_LEVEL:
+//                    production settings, see config.mjs (sign-in modes: auth.mjs).
+//
+// Probes (no Host check, no sign-in): GET /healthz (alive) and GET /readyz (database answers, sign-in ready,
+// not shutting down). Logs are JSON lines (logger.mjs), one per request with request_id/trace_id; the
+// request id is echoed in X-Request-Id and trace headers are passed on to the AI model.
+// SIGTERM/SIGINT: /readyz turns 503, new connections stop, in-flight requests finish (AL_SHUTDOWN_GRACE_MS),
+// the recording session is saved and SQLite closed.
+//
+// `node web/server.mjs` runs it; importing this file only defines startServer() and cleanOcr().
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './sqlite-db.mjs';
+import { createEventApi, STATE_DEFAULTS, newEventId, json } from '../event-api.mjs';
+import { LIVE_EVERY_MS } from '../ai-service.mjs';
+import { traceOnly } from '../ai-client.mjs';
+import { cropJpeg } from '../crop.mjs';
+import { createScreenReader } from './vision.mjs';
+import { loadConfig, aiHostAllowed, ConfigError } from './config.mjs';
+import { createLogger, requestContext } from './logger.mjs';
+import { createAuthProvider } from './auth.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const VIEWER = path.join(HERE, '..', 'viewer');           // the shared UI (same layout in the repo and the image)
+
+// Tesseract reads icons, buttons and wallpaper as characters too (a browser's back/forward/reload
+// come out as "€ > G"). From its word-by-word output keep only words it's fairly sure of that
+// contain a letter or digit; single characters are mostly icons, so keep only digits, "a" and "I".
+export function cleanOcr(tsv) {
+  const lines = new Map();
+  for (const row of tsv.split('\n').slice(1)) {
+    const c = row.split('\t');
+    if (c.length < 12 || c[0] !== '5') continue;               // level 5 = a word
+    const word = c[11].trim(), conf = Number(c[10]);
+    if (!word || conf < 60 || !/[\p{L}\p{N}]/u.test(word)) continue;
+    if (word.length === 1 && !/^[\daAI]$/.test(word)) continue;
+    const key = `${c[2]}.${c[3]}.${c[4]}`;                    // block.paragraph.line
+    if (!lines.has(key)) lines.set(key, []);
+    lines.get(key).push(word);
+  }
+  return [...lines.values()].map((w) => w.join(' ')).filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).join('\n').slice(0, 4000);
+}
+
+const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/pwa-sw.js': ['pwa-sw.js', 'text/javascript; charset=utf-8'],
+  '/icons/icon-192.png': ['icons/icon-192.png', 'image/png'], '/icons/icon-512.png': ['icons/icon-512.png', 'image/png'],
+  '/icons/maskable-512.png': ['icons/maskable-512.png', 'image/png'], '/icons/icon.svg': ['icons/icon.svg', 'image/svg+xml'] };
+// Browsers fetch the web app manifest (and its icons) without cookies: with OIDC these stay public. They hold no data.
+const PUBLIC_WITH_OIDC = new Set(['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/maskable-512.png', '/icons/icon.svg']);
+const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'" };
+const MAX_BODY = { '/api/capture': 7 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
+const TRACE_IN = ['traceparent', 'tracestate', 'baggage', 'b3', 'x-b3-traceid', 'x-b3-spanid', 'x-b3-parentspanid', 'x-b3-sampled', 'x-b3-flags', 'x-ot-span-context'];
+const QUIET = new Set(['/healthz', '/readyz', '/api/capture', '/api/status', '/api/feed']);   // polled: logged at debug
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Start the web container's server. Resolves once it is listening; { server, port, shutdown(signal) }.
+export async function startServer(cfg, {
+  log = createLogger({ region: cfg.region, level: cfg.logLevel }),
+  fetch: fetchImpl = globalThis.fetch,
+  drainDelayMs = Math.min(5_000, Math.floor(cfg.shutdownGraceMs / 3)),   // time for probes/load balancers to see 503 before closing
+  authOptions = {},
+} = {}) {
+  for (const w of cfg.warnings) log.warn(`config: ${w}`);
+  const als = new AsyncLocalStorage();
+  const ctxLog = () => als.getStore()?.log ?? log;
+  const apiLog = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, (m, e) => ctxLog()[k](m, e)]));
+
+  fs.mkdirSync(cfg.dataDir, { recursive: true });
+  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'));
+  const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+  const auth = createAuthProvider(cfg, { log, fetch: fetchImpl, ...authOptions });
+  auth.start();                                              // oidc: discovery + keys; /readyz waits for it
+
+  // ---------------------------------------------------------------- AI egress policy + trace propagation
+  const egress = cfg.ai.egress.enforce ? cfg.ai.egress : { allowExternal: true };     // link-local is refused either way
+  const validateUrl = (u) => aiHostAllowed(u, egress);
+  const aiClientOptions = { traceHeaders: () => als.getStore()?.trace ?? null, validateUrl };
+  const saved = await db.kv.get('ai');
+  if (saved?.baseUrl && !validateUrl(saved.baseUrl)) {
+    log.warn('the AI address saved in Settings is outside the AI egress policy: calls to it are blocked until it is changed', { host: (() => { try { return new URL(saved.baseUrl).host; } catch { return '?'; } })() });
+  }
+
+  // ---------------------------------------------------------------- reading text off a picture
+  const OCR = spawnSync('tesseract', ['--version'], { encoding: 'utf8' }).status === 0;
+  if (!OCR) log.warn('tesseract not found: shared pictures are recorded without their text (the container image includes it)');
+  let ocrBusy = 0;
+  function ocr(buf) {
+    if (!OCR || ocrBusy >= 2) return Promise.resolve('');      // falling behind: skip this picture's text
+    ocrBusy++;
+    return new Promise((resolve) => {
+      const p = spawn('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '3', 'tsv'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      let out = '';
+      const t = setTimeout(() => p.kill('SIGKILL'), 30_000);
+      p.stdout.on('data', (d) => { out += d; });
+      p.on('error', () => {});
+      p.on('close', () => { clearTimeout(t); ocrBusy--; resolve(cleanOcr(out)); });
+      p.stdin.on('error', () => {});
+      p.stdin.end(buf);
+    });
+  }
+
+  // ---------------------------------------------------------------- the recorder: pictures from the page
+  const APP = 'Shared screen';
+  let lastBeat = Date.now();                 // after a restart, give an open page a moment to report in
+  let shown = null;                          // title of what's being shared, to notice switches
+  let events = null;                         // the API (below); the screen reader uses its AI model
+  const VISION = cfg.ai.vision ? createScreenReader({
+    ai: () => events.ai(),
+    record: (e) => db.put('events', { id: newEventId(), ...e }),
+    log: apiLog,
+    // pictures taken since the model's previous look show the app it has just named
+    relabel: async (from, to, app) => {
+      const { list } = await db.range(from ?? to, to, { newestFirst: false, limit: 2000, filter: (e) => e.kind === 'screen' && e.app !== app });
+      for (const e of list) await db.put('events', { ...e, app });
+    },
+  }) : null;
+  async function capture(request, st, { noteFrame }) {
+    if (!st.recording) return json(409, { error: 'not recording' });
+    lastBeat = Date.now();
+    const title = decodeURIComponent(request.headers.get('x-al-title') ?? '').slice(0, 200) || 'Shared window';
+    const now = new Date().toISOString();
+    const reader = VISION && (await events.ai()) ? VISION : null;
+    if (title !== shown && !reader) {               // (with the screen reader, it names the app itself)
+      await db.put('events', { id: newEventId(), time: now, app: APP, action: shown == null ? 'app_switch' : 'window_focus', window: title });
+      shown = title;
+    }
+    const buf = Buffer.from(await request.arrayBuffer());
+    if (!buf.length) return json(200, { ok: true });            // heartbeat
+    if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
+    reader?.frame(buf, now, title);
+    const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: reader?.window() ?? title, text: await ocr(buf) };
+    noteFrame({ buf, time: now, app: ev.app, window: ev.window, url: reader?.url() ?? undefined });     // for profile pictures
+    if (st.screenshots) {
+      const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
+      await db.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
+      ev.frame = frame;
+    }
+    await db.put('events', ev);
+    return json(200, { ok: true, text: ev.text.length });
+  }
+  const dirSize = () => fs.readdirSync(cfg.dataDir).reduce((n, f) => n + (fs.statSync(path.join(cfg.dataDir, f)).size || 0), 0);
+
+  events = createEventApi({
+    db, state, flavour: 'web', kv: db.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, featureOpts: () => ({ screenReader: !!VISION }), log: apiLog,
+    recorder: {
+      name: 'web-container',
+      async started() { lastBeat = Date.now(); shown = null; VISION?.reset(); },
+      async stopped() { shown = null; },
+      async restarted() {},
+      async windows() { return []; },
+      async storage() { return { kind: 'server', label: 'the container’s data volume', usage: dirSize() }; },
+      capture,
+      sharing: () => Date.now() - lastBeat < 20_000,
+      reader: () => VISION?.stats() ?? null,
+    },
+  });
+  const { api, snapshot, prune, setRecording } = events;
+  const timers = [
+    // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
+    setInterval(async () => {
+      const st = await state.get();
+      if (st.recording && Date.now() - lastBeat > 45_000) { log.info('screen share stopped reporting: session ended'); await setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e })); }
+    }, 10_000),
+    setInterval(() => state.get().then((st) => st.recording && snapshot()).catch((e) => log.warn('session autosave failed', { err: e })), 30_000),
+    setInterval(() => events.live(), LIVE_EVERY_MS),          // engagements while recording
+    setInterval(() => prune(cfg.keepDays).catch((e) => log.warn('pruning old activity failed', { err: e })), 6 * 3600_000),
+  ];
+  for (const t of timers) t.unref();
+  prune(cfg.keepDays).catch((e) => log.warn('pruning old activity failed', { err: e }));
+
+  // ---------------------------------------------------------------- http
+  const HOSTS = new Set(cfg.hosts);
+  const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SECURITY }); res.end(body); };
+  const reply = (res, r) => { res.writeHead(r.status, { ...r.headers, ...SECURITY }); res.end(r.body ?? ''); };
+  const internalError = (res, requestId) => send(res, 500, JSON.stringify({ error: 'internal server error', requestId }));
+  const traceOf = (req, requestId) => {
+    const h = { 'x-request-id': requestId };
+    for (const k of TRACE_IN) if (typeof req.headers[k] === 'string') h[k] = req.headers[k];
+    return traceOnly(h);
+  };
+  let draining = false, inflight = 0;
+  const accountOf = (u) => (u && (auth.mode === 'oidc' || auth.mode === 'proxy') && u.via !== 'bearer'
+    ? { name: String(u.name ?? u.sub).slice(0, 120), signOut: auth.mode === 'oidc' ? '/auth/logout' : null, signIn: auth.mode === 'oidc' ? '/auth/login' : null }
+    : null);
+
+  async function route(req, res, ctx, rlog, seen) {
+    let url;
+    try { url = new URL(req.url, 'http://local'); } catch { return send(res, 400, '{"error":"bad request"}'); }
+    seen.path = url.pathname;
+    try {
+      // probes: kubelet and the mesh call these by pod IP, without a Host name or credentials
+      if (url.pathname === '/healthz' || url.pathname === '/readyz') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"method not allowed"}');
+        if (url.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, region: cfg.region }));
+        const checks = { db: db.ping(), auth: auth.isReady(), draining };
+        const ready = checks.db && checks.auth && !draining;
+        return send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, region: cfg.region, checks }));
+      }
+      const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+      if (!HOSTS.has(host)) return send(res, 403, '{"error":"forbidden"}');                 // DNS-rebinding guard
+      if (auth.handles(url.pathname)) return reply(res, await auth.handle(req, url));
+      if (!(auth.mode === 'oidc' && req.method === 'GET' && PUBLIC_WITH_OIDC.has(url.pathname))) {
+        const who = await auth.authenticate(req);
+        if (!who.ok) {
+          if (who.login && req.method === 'GET' && !url.pathname.startsWith('/api/') && /text\/html/.test(req.headers.accept ?? '')) {
+            return reply(res, { status: 302, headers: { Location: `/auth/login?return=${encodeURIComponent(url.pathname + url.search)}`, 'Cache-Control': 'no-store' }, body: '' });
+          }
+          return reply(res, who);
+        }
+        seen.user = who.user.sub;
+        seen.who = who.user;
+      }
+      if (url.pathname.startsWith('/api/')) {
+        // state-changing calls need the viewer's header: a cross-site page can't send it without a CORS preflight we never grant
+        if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-sp-viewer'] !== '1') return send(res, 403, '{"error":"forbidden"}');
+        const chunks = []; let n = 0; const max = MAX_BODY[url.pathname] ?? 64 * 1024;
+        for await (const c of req) { n += c.length; if (n > max) return send(res, 413, '{"error":"too large"}'); chunks.push(c); }
+        const headers = Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding|keep-alive|upgrade)$/i.test(k));
+        const request = new Request(`http://local${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
+        const r = await api(request);
+        if (r.status === 500) {                                    // the shared API's own message stays in the log
+          rlog.error('api error', { path: url.pathname, detail: (await r.text().catch(() => '')).slice(0, 2000) });
+          return internalError(res, ctx.request_id);
+        }
+        // The signed-in person, for the viewer's account badge: only where people sign in as themselves
+        // (oidc, proxy). Other modes and the other flavours never send it, so their UI is unchanged.
+        const account = accountOf(seen.who);
+        if (account && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
+          const st = await r.json().catch(() => null);
+          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, account }));
+        }
+        res.writeHead(r.status, { ...Object.fromEntries(r.headers), ...SECURITY });
+        if (!r.body) return res.end();
+        const reader = r.body.getReader();                       // stream (Ask AI sends its steps as they happen)
+        res.on('close', () => reader.cancel().catch(() => {}));
+        for (;;) { const { value, done } = await reader.read(); if (done) break; res.write(value); }
+        return res.end();
+      }
+      const st = STATIC[url.pathname];
+      if (st && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(VIEWER, st[0])), st[1]);
+      send(res, 404, '{"error":"not found"}');
+    } catch (e) {
+      rlog.error('request failed', { err: e, method: req.method, path: url.pathname });
+      if (!res.headersSent) internalError(res, ctx.request_id);
+      else res.destroy();
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    const ctx = requestContext(req.headers);
+    const rlog = log.child(ctx);
+    const t0 = process.hrtime.bigint();
+    const seen = { path: null, user: null };
+    inflight++;
+    res.setHeader('X-Request-Id', ctx.request_id);
+    if (draining) res.setHeader('Connection', 'close');
+    res.on('close', () => {
+      inflight--;
+      const level = res.statusCode >= 500 ? 'error' : QUIET.has(seen.path) ? 'debug' : 'info';
+      rlog[level]('request', { method: req.method, path: seen.path?.slice(0, 200), status: res.statusCode,
+        duration_ms: Math.round(Number(process.hrtime.bigint() - t0) / 1e4) / 100, user: seen.user ?? undefined, aborted: !res.writableFinished || undefined });
+    });
+    als.run({ log: rlog, trace: traceOf(req, ctx.request_id) }, () => route(req, res, ctx, rlog, seen))
+      .catch((e) => { rlog.error('request failed', { err: e }); if (!res.headersSent) internalError(res, ctx.request_id); else res.destroy(); });
+  });
+  server.keepAliveTimeout = 65_000;          // longer than the mesh's idle timeout, so Envoy never reuses a closed socket
+  server.headersTimeout = 66_000;
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(cfg.port, cfg.host, () => { server.off('error', reject); resolve(); }); });
+  const port = server.address().port;
+  log.info('listening', { url: `http://localhost:${port}/`, bind: cfg.host, port, data: cfg.dataDir, region: cfg.region, auth: auth.mode,
+    ocr: OCR, screen_reader: !!VISION, ai_model: cfg.ai.defaults?.model || null, ai_host: cfg.ai.defaults ? (() => { try { return new URL(cfg.ai.defaults.baseUrl).host; } catch { return null; } })() : null,
+    ai_egress: cfg.ai.egress.enforce ? (cfg.ai.egress.allowExternal ? 'any host' : cfg.ai.egress.allowedHosts.length ? 'allow-list' : 'internal only') : 'not enforced' });
+
+  // ---------------------------------------------------------------- graceful shutdown
+  let stopping = null;
+  function shutdown(signal = 'shutdown') {
+    stopping ??= (async () => {
+      draining = true;
+      const deadline = Date.now() + cfg.shutdownGraceMs;
+      log.info('shutting down: draining', { signal, inflight, grace_ms: cfg.shutdownGraceMs });
+      for (const t of timers) clearInterval(t);
+      if (drainDelayMs > 0) await sleep(Math.min(drainDelayMs, cfg.shutdownGraceMs));
+      const closed = new Promise((r) => server.close(() => r()));
+      server.closeIdleConnections();
+      while (inflight > 0 && Date.now() < deadline) await sleep(25);
+      if (inflight > 0) log.warn('shutdown grace period over: closing open connections', { inflight });
+      server.closeAllConnections();
+      await Promise.race([closed, sleep(1000)]);
+      auth.close();
+      await state.get().then((st) => st.recording && snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
+      try { db.close(); } catch (e) { log.error('closing the database failed', { err: e }); }
+      log.info('shutdown complete', { signal });
+    })();
+    return stopping;
+  }
+
+  return { server, port, shutdown, auth, isDraining: () => draining };
+}
+
+// ---------------------------------------------------------------- `node web/server.mjs`
+async function main() {
+  let cfg;
+  try { cfg = loadConfig(); } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    createLogger().error('invalid configuration', { problems: e.problems });
+    process.exit(1);
+  }
+  const log = createLogger({ region: cfg.region, level: cfg.logLevel });
+  process.on('unhandledRejection', (e) => log.error('unhandled promise rejection', { err: e }));
+  process.on('uncaughtException', (e) => { log.error('uncaught exception', { err: e }); process.exit(1); });
+  let app;
+  try { app = await startServer(cfg, { log }); } catch (e) { log.error('could not start', { err: e }); process.exit(1); }
+  const stop = (signal) => app.shutdown(signal).then(() => process.exit(0), (e) => { log.error('shutdown failed', { err: e }); process.exit(1); });
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

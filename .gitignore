@@ -9,6 +9,9 @@ dist/
 node_modules/
 test/.out/
 
-# personal local model stack (machine-specific paths), not part of Activity Log
-docker-compose.yml
-hf-cache/
+web-data/
+
+# CI / local-only artefacts (templates: .npmrc.example, .env.example)
+.npmrc
+image.tar
+rendered/

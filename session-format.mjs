@@ -28,6 +28,19 @@ export function toText(s) {
     `Actions:  ${s.actions.length}`,
     '-'.repeat(72),
   ];
+  if (s.summary?.text) {
+    head.push('SUMMARY', wrap(s.summary.text));
+    for (const b of s.summary.bullets ?? []) head.push(`  ${b.time ? fmtTime(b.time) + '  ' : ''}${b.text}`);
+    if (s.summary.engagements) head.push(`  Engagement: ${s.summary.engagements}`);
+    head.push(`  (written by ${s.summary.model}, ${fmtDate(s.summary.generated_at)})`, '-'.repeat(72));
+  }
+  if (s.engagements?.length) {
+    const byId = new Map((s.people ?? []).map((p) => [p.id, p]));
+    head.push('ENGAGEMENTS');
+    for (const e of s.engagements) head.push(`${fmtTime(e.time)}  ${e.platform.padEnd(18).slice(0, 18)}  ${e.kind.replace(/_/g, ' ')}`
+      + `${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${e.text ? `: “${e.text.replace(/\s+/g, ' ').slice(0, 200)}”` : ''}`);
+    head.push('-'.repeat(72));
+  }
   let day = null;
   const lines = [];
   for (const a of s.actions) {
@@ -36,6 +49,13 @@ export function toText(s) {
     lines.push(`${fmtTime(a.time)}  ${(a.app ?? '').padEnd(14).slice(0, 14)}  ${a.summary}`);
   }
   return [...head, ...lines, ''].join('\r\n');
+}
+
+const wrap = (t, w = 72) => t.replace(/\s+/g, ' ').replace(new RegExp(`(.{1,${w}})(\\s|$)`, 'g'), '$1\n').trim().split('\n').join('\r\n');
+
+// A copy without profile pictures ("Leave out profile pictures" when exporting).
+export function withoutAvatars(s) {
+  return { ...s, people: (s.people ?? []).map((p) => ({ ...p, identities: p.identities.map(({ avatar, avatar_candidates, ...i }) => i) })) };
 }
 
 // Accept only known fields with sane types: imported files come from other people.
@@ -50,7 +70,7 @@ export function sanitize(raw) {
     if (!a || typeof a !== 'object' || !isoOk(a.time) || !ACTIONS.has(a.action) || typeof a.summary !== 'string') continue;
     const x = { time: new Date(a.time).toISOString(), app: str(a.app, 80), action: a.action, target: str(a.target, 300), url: str(a.url, 1000),
       text: str(a.text, 2000), window: str(a.window, 300), count: Number.isInteger(a.count) && a.count > 0 ? a.count : undefined,
-      entered: a.entered === true || undefined, exact: a.exact === true || undefined,
+      entered: a.entered === true || undefined, exact: a.exact === true || undefined, seen: a.seen === true || undefined,
       vm: a.vm && typeof a.vm === 'object' ? { kind: str(a.vm.kind, 40), name: str(a.vm.name, 120) ?? null } : undefined, summary: a.summary.slice(0, 2500) };
     for (const k of Object.keys(x)) if (x[k] === undefined) delete x[k];
     actions.push(x);
@@ -58,8 +78,45 @@ export function sanitize(raw) {
   actions.sort((p, q) => Date.parse(p.time) - Date.parse(q.time));
   const only = Array.isArray(raw.scope?.only_apps) ? raw.scope.only_apps.map((x) => str(x, 120)).filter(Boolean).slice(0, 30) : [];
   return {
-    format: FORMAT, version: 1, name: cleanName(raw.name),
+    format: FORMAT, version: 2, name: cleanName(raw.name),
     started_at: new Date(raw.started_at).toISOString(), ended_at: isoOk(raw.ended_at) ? new Date(raw.ended_at).toISOString() : null,
     scope: only.length ? { only_apps: only } : 'all apps', typing: raw.typing === true, actions,
+    ...sanitizeEngagement(raw),
   };
+}
+
+// Format 2: people, engagements, platforms, summary (see docs/engagement-plan.md).
+const KINDS = new Set(['message_sent', 'post', 'comment', 'reply', 'reaction', 'follow', 'connect', 'profile_view']);
+const httpOk = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v) ? v.slice(0, 1000) : undefined);
+const num01 = (v) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : undefined);
+const b64 = (v) => (typeof v === 'string' && v.length < 60_000 && /^[A-Za-z0-9+/=]+$/.test(v) && v.startsWith('/9j/') ? v : undefined);   // JPEG only
+const avatarOf = (a) => (a && b64(a.jpeg_base64) ? clean({ jpeg_base64: a.jpeg_base64, time: isoOk(a.time) ? new Date(a.time).toISOString() : undefined,
+  frame: Number.isFinite(a.frame) ? a.frame : undefined, source: a.source === 'analyst' ? 'analyst' : 'ai' }) : undefined);
+function clean(o) { for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k]; return o; }
+const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
+function sanitizeEngagement(raw) {
+  const ids = new Set();
+  const people = list(raw.people, 500).filter((p) => p && str(p.id, 40) && str(p.name, 120)).map((p) => {
+    ids.add(p.id);
+    return clean({ id: p.id.slice(0, 40), name: p.name.slice(0, 120),
+      identities: list(p.identities, 20).filter((i) => i && str(i.platform, 100) && str(i.display_name, 120)).map((i) => clean({
+        platform: i.platform.slice(0, 100), display_name: i.display_name.slice(0, 120), handle: str(i.handle, 120), profile_url: httpOk(i.profile_url),
+        avatar: avatarOf(i.avatar), avatar_candidates: list(i.avatar_candidates, 4).map(avatarOf).filter(Boolean),
+        avatar_removed: i.avatar_removed === true || undefined })),
+      merged_by: ['name', 'analyst'].includes(p.merged_by) ? p.merged_by : null,
+      suggested_matches: list(p.suggested_matches, 10).filter((m) => m && str(m.person, 40)).map((m) => clean({ person: m.person.slice(0, 40), reason: str(m.reason, 200) ?? '', confidence: num01(m.confidence) })) });
+  });
+  for (const p of people) p.suggested_matches = p.suggested_matches.filter((m) => ids.has(m.person));
+  const engagements = list(raw.engagements, 5000).filter((e) => e && isoOk(e.time) && KINDS.has(e.kind) && str(e.platform, 100)).map((e) => clean({
+    id: str(e.id, 40), time: new Date(e.time).toISOString(), platform: e.platform.slice(0, 100),
+    platform_kind: ['social', 'messaging', 'work_chat', 'email', 'forum', 'other'].includes(e.platform_kind) ? e.platform_kind : undefined,
+    kind: e.kind, person: ids.has(e.person) ? e.person : undefined, text: str(e.text, 2000), url: httpOk(e.url), thread: str(e.thread, 160),
+    source: ['ai_live', 'ai_final', 'analyst'].includes(e.source) ? e.source : undefined, confidence: num01(e.confidence),
+    actions: Array.isArray(e.actions) ? e.actions.filter(Number.isInteger).slice(0, 5) : undefined, frame: Number.isFinite(e.frame) ? e.frame : undefined }));
+  const platforms = list(raw.platforms, 500).filter((p) => p && str(p.key, 100)).map((p) => clean({ key: p.key.slice(0, 100), name: str(p.name, 60) ?? p.key.slice(0, 60),
+    social: p.social === true, source: p.source === 'analyst' ? 'analyst' : 'ai' }));
+  const sm = raw.summary && typeof raw.summary === 'object' && str(raw.summary.text, 1200) != null ? clean({
+    text: raw.summary.text.slice(0, 1200), bullets: list(raw.summary.bullets, 8).filter((b) => b && str(b.text, 300)).map((b) => clean({ time: isoOk(b.time) ? new Date(b.time).toISOString() : undefined, text: b.text.slice(0, 300) })),
+    engagements: str(raw.summary.engagements, 1000) ?? '', model: str(raw.summary.model, 200) ?? '', generated_at: isoOk(raw.summary.generated_at) ? new Date(raw.summary.generated_at).toISOString() : undefined }) : null;
+  return { ...(people.length ? { people } : {}), ...(engagements.length ? { engagements } : {}), ...(platforms.length ? { platforms } : {}), ...(sm ? { summary: sm } : {}) };
 }

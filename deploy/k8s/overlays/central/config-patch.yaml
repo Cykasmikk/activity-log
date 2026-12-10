@@ -1,0 +1,14 @@
+# Region-specific settings (validated at start-up by web/config.mjs).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: activity-log-config
+  namespace: activity-log
+data:
+  REGION: central
+  AL_HOSTS: activity-central.corp.internal
+  OIDC_ISSUER_URL: https://sso.corp.internal                       # PingFederate issuer (exact string in its tokens' "iss")
+  OIDC_CLIENT_ID: activity-log-central
+  OIDC_REDIRECT_URI: https://activity-central.corp.internal/auth/callback
+  AI_BASE_URL: https://litellm.central.corp.internal/v1                 # regional LiteLLM (vLLM behind it)
+  AI_ALLOWED_HOSTS: litellm.central.corp.internal                       # the only AI endpoint this region may call

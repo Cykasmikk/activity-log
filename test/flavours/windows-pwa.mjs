@@ -14,7 +14,7 @@ const swOk = await p.evaluate(async () => !!(await Promise.race([navigator.servi
 ok(swOk, 'app service worker active');
 ok(await p.isVisible('#installBtn'), '"Install app" button offered');
 const st = await p.evaluate(() => fetch('/api/status').then((r) => r.json()));
-ok(st.features?.flavour === 'windows' && st.features.ask === false, 'Windows flavour, Ask off');
+ok(st.features?.flavour === 'windows' && st.features.ask === false, 'Windows flavour, Ask off until a model is connected');
 ok(await p.isHidden('#askBtn') && await p.isHidden('.ask-only'), 'Ask button and A-shortcut hint hidden');
 await p.keyboard.press('a'); await p.waitForTimeout(300);
 ok(!(await p.evaluate(() => document.querySelector('#ask').classList.contains('open'))), 'pressing A does nothing');

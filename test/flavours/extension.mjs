@@ -30,7 +30,7 @@ v.on('pageerror', (e) => errors.push('viewer: ' + e.message));
 await v.waitForSelector('#startBtn:not([hidden])', { timeout: 15000 });
 const st = await v.evaluate(() => fetch('/api/status').then((r) => r.json()));
 ok(st.features?.flavour === 'extension' && st.recording === false, 'API answered by the extension (status)');
-ok(await v.isHidden('#askBtn'), 'Ask hidden (no model in this flavour)');
+ok(await v.isHidden('#askBtn'), 'Ask hidden until a model is connected');
 ok(await v.evaluate(() => document.documentElement.dataset.flavour) === 'extension', 'UI switched to extension wording');
 
 // start recording: everything, typing + screenshots

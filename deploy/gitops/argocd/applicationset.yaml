@@ -1,0 +1,80 @@
+# Argo CD (OpenShift GitOps) — hub-and-spoke: this ApplicationSet lives on the management cluster and deploys
+# deploy/k8s/overlays/<region> to each region's cluster (registered in Argo CD as below).
+# Use Argo CD OR Flux (deploy/gitops/flux) for a region, never both: they would fight over the same objects.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: activity-log
+  namespace: openshift-gitops
+spec:
+  description: Activity Log web container (east, central, west)
+  sourceRepos:
+    - https://gitlab.corp.internal/security-engineering/activity-log.git
+  destinations:
+    - { server: https://api.ocp-east.corp.internal:6443, namespace: activity-log }
+    - { server: https://api.ocp-central.corp.internal:6443, namespace: activity-log }
+    - { server: https://api.ocp-west.corp.internal:6443, namespace: activity-log }
+    - { server: https://api.ocp-east.corp.internal:6443, namespace: istio-ingress }      # optional OpenShift Route
+    - { server: https://api.ocp-central.corp.internal:6443, namespace: istio-ingress }
+    - { server: https://api.ocp-west.corp.internal:6443, namespace: istio-ingress }
+  clusterResourceWhitelist: []          # namespaced objects only
+  namespaceResourceWhitelist:
+    - { group: "", kind: ServiceAccount }
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: apps, kind: StatefulSet }
+    - { group: policy, kind: PodDisruptionBudget }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: external-secrets.io, kind: ExternalSecret }
+    - { group: security.istio.io, kind: PeerAuthentication }
+    - { group: security.istio.io, kind: AuthorizationPolicy }
+    - { group: networking.istio.io, kind: VirtualService }
+    - { group: networking.istio.io, kind: DestinationRule }
+    - { group: route.openshift.io, kind: Route }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: activity-log
+  namespace: openshift-gitops
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - region: east
+            cluster: https://api.ocp-east.corp.internal:6443
+          - region: central
+            cluster: https://api.ocp-central.corp.internal:6443
+          - region: west
+            cluster: https://api.ocp-west.corp.internal:6443
+  template:
+    metadata:
+      name: 'activity-log-{{.region}}'
+      labels:
+        app.kubernetes.io/name: activity-log
+        app.kubernetes.io/region: '{{.region}}'
+    spec:
+      project: activity-log
+      source:
+        repoURL: https://gitlab.corp.internal/security-engineering/activity-log.git
+        targetRevision: main
+        path: 'deploy/k8s/overlays/{{.region}}'
+      destination:
+        server: '{{.cluster}}'
+        namespace: activity-log
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false          # namespace, quota and SCC come from platform onboarding
+          - ServerSideApply=true
+          - PruneLast=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m

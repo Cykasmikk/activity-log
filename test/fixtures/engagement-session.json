@@ -1,0 +1,29 @@
+{
+  "format": "activity-log-session", "version": 1, "name": "Engagement fixture",
+  "started_at": "2026-12-10T01:00:00.000Z", "ended_at": "2026-12-10T01:40:00.000Z",
+  "scope": "all apps", "typing": true,
+  "actions": [
+    { "time": "2026-12-10T01:00:10.000Z", "app": "Chrome", "action": "switched_app", "summary": "Switched to Chrome" },
+    { "time": "2026-12-10T01:00:20.000Z", "app": "Chrome", "action": "navigated", "url": "https://www.facebook.com/messages/t/100001", "target": "facebook.com", "summary": "Navigated to facebook.com" },
+    { "time": "2026-12-10T01:00:30.000Z", "app": "Chrome", "action": "viewed", "target": "Messenger | Bob Smith", "summary": "Viewed 'Messenger | Bob Smith'" },
+    { "time": "2026-12-10T01:01:10.000Z", "app": "Chrome", "action": "typed", "text": "hey Bob, did you get the CASE-48213 files?", "target": "Message", "entered": true, "summary": "Typed 'hey Bob, did you get the CASE-48213 files?' in 'Message' and pressed Enter" },
+    { "time": "2026-12-10T01:03:00.000Z", "app": "Chrome", "action": "typed", "text": "thanks, I'll check the login logs", "target": "Message", "entered": true, "summary": "Typed 'thanks, I'll check the login logs' in 'Message' and pressed Enter" },
+    { "time": "2026-12-10T01:05:00.000Z", "app": "Chrome", "action": "navigated", "url": "https://www.seek.com.au/jobs", "target": "seek.com.au", "summary": "Navigated to seek.com.au" },
+    { "time": "2026-12-10T01:05:20.000Z", "app": "Chrome", "action": "typed", "text": "security analyst", "target": "What", "entered": true, "summary": "Typed 'security analyst' in 'What' and pressed Enter" },
+    { "time": "2026-12-10T01:10:00.000Z", "app": "Chrome", "action": "navigated", "url": "https://www.linkedin.com/in/bob-smith-sec", "target": "linkedin.com", "summary": "Navigated to linkedin.com" },
+    { "time": "2026-12-10T01:10:10.000Z", "app": "Chrome", "action": "viewed", "target": "Bob Smith | LinkedIn", "summary": "Viewed 'Bob Smith | LinkedIn'" },
+    { "time": "2026-12-10T01:11:00.000Z", "app": "Chrome", "action": "clicked", "target": "Connect", "summary": "Clicked 'Connect'" },
+    { "time": "2026-12-10T01:15:00.000Z", "app": "Chrome", "action": "viewed", "target": "Feed | LinkedIn", "summary": "Viewed 'Feed | LinkedIn'" },
+    { "time": "2026-12-10T01:15:30.000Z", "app": "Chrome", "action": "clicked", "target": "Start a post", "summary": "Clicked 'Start a post'" },
+    { "time": "2026-12-10T01:16:40.000Z", "app": "Chrome", "action": "typed", "text": "Great talk on incident response today, thanks to everyone who came", "target": "What do you want to talk about?", "summary": "Typed 'Great talk on incident response today, thanks to everyone who came' in 'What do you want to talk about?'" },
+    { "time": "2026-12-10T01:16:50.000Z", "app": "Chrome", "action": "clicked", "target": "Post", "summary": "Clicked 'Post'" },
+    { "time": "2026-12-10T01:20:00.000Z", "app": "Chrome", "action": "navigated", "url": "https://www.linkedin.com/in/alice-nguyen-42", "target": "linkedin.com", "summary": "Navigated to linkedin.com" },
+    { "time": "2026-12-10T01:20:10.000Z", "app": "Chrome", "action": "viewed", "target": "Alice Nguyen | LinkedIn", "summary": "Viewed 'Alice Nguyen | LinkedIn'" },
+    { "time": "2026-12-10T01:25:00.000Z", "app": "Claude", "action": "switched_app", "summary": "Switched to Claude" },
+    { "time": "2026-12-10T01:25:30.000Z", "app": "Claude", "action": "typed", "text": "summarise these login logs", "target": "Login triage", "entered": true, "exact": true, "summary": "Typed 'summarise these login logs' in 'Login triage' and pressed Enter" },
+    { "time": "2026-12-10T01:30:00.000Z", "app": "Outlook", "action": "switched_app", "summary": "Switched to Outlook" },
+    { "time": "2026-12-10T01:30:20.000Z", "app": "Outlook", "action": "viewed", "target": "RE: CASE-48213 - Message (HTML)", "summary": "Viewed 'RE: CASE-48213 - Message (HTML)'" },
+    { "time": "2026-12-10T01:31:30.000Z", "app": "Outlook", "action": "typed", "text": "Hi Alice, closing CASE-48213 as benign. Bob confirmed.", "target": "Message body", "summary": "Typed 'Hi Alice, closing CASE-48213 as benign. Bob confirmed.' in 'Message body'" },
+    { "time": "2026-12-10T01:31:40.000Z", "app": "Outlook", "action": "clicked", "target": "Send", "summary": "Clicked 'Send'" }
+  ]
+}

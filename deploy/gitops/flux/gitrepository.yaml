@@ -1,0 +1,20 @@
+# Flux — hub-and-spoke, like the Argo CD option: the management cluster's Flux reads this repository and
+# applies each region's overlay to that region's cluster (kustomizations.yaml, spec.kubeConfig).
+# Use Flux OR Argo CD (deploy/gitops/argocd) for a region, never both.
+# Secret "activity-log-gitlab" (namespace flux-system): username + password = a GitLab deploy token with
+# read_repository, plus ca.crt = the internal CA.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: activity-log
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://gitlab.corp.internal/security-engineering/activity-log.git
+  ref:
+    branch: main
+  secretRef:
+    name: activity-log-gitlab
+  ignore: |
+    /*
+    !/deploy/k8s/

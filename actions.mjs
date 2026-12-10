@@ -114,7 +114,8 @@ export function toActions(events) {
   let focusApp = null;              // app that has focus, or '(away)' for an app that isn't recorded
   const last = () => out[out.length - 1];
   const emit = (ev, action, extra = {}) => {
-    const a = { time: ev.time, app: ev.kind === 'audio' ? null : appName(ev.app), action, ...extra };
+    const a = { time: ev.time, app: ev.kind === 'audio' ? null : appName(ev.app), action, ...extra,
+      seen: ev.seen === true || undefined };                 // read off the screen by a model, not recorded input
     for (const k of Object.keys(a)) if (a[k] == null || a[k] === '') delete a[k];
     out.push(a);
     return a;

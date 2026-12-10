@@ -1,0 +1,523 @@
+// Web container: characterization safety net + enterprise modules.
+//   node test/unit/web-enterprise.mjs
+// (a) locks in what the web container and the shared AI code do today (the behavioural oracle the
+//     production hardening must keep): the shared /api (event-api.mjs) on SQLite, the real
+//     web/server.mjs over HTTP, AI settings handling (publicAi, mergeAiSettings) and cleanOcr;
+// (b) unit tests for web/logger.mjs and web/config.mjs.
+// Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { openDb } from '../../web/sqlite-db.mjs';
+import { createEventApi, STATE_DEFAULTS, newEventId } from '../../event-api.mjs';
+import { publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from '../../ai-client.mjs';
+import { createLogger, requestContext, traceIdFrom, redact, REDACTED, LEVELS } from '../../web/logger.mjs';
+import { loadConfig, safeConfig, ConfigError, aiHostAllowed, isInternalHost, DEFAULTS } from '../../web/config.mjs';
+import { startFakeAi } from '../lib/fake-ai.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..', '..');
+let failed = 0;
+const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
+const throwsConfig = (env) => { try { loadConfig(env); return null; } catch (e) { return e instanceof ConfigError ? e : Object.assign(new ConfigError([`not a ConfigError: ${e.message}`]), { wrong: true }); } };
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'al-web-enterprise-'));
+const cleanups = [];
+
+try {
+  // ====================================================================== (a) characterization
+  // ---------------------------------------------------------------- cleanOcr (web/server.mjs)
+  // importing server.mjs has no side effects (it only starts when run as `node web/server.mjs`)
+  {
+    const { cleanOcr, startServer } = await import('../../web/server.mjs');
+    ok(typeof cleanOcr === 'function' && typeof startServer === 'function', 'web/server.mjs imports cleanly (no server started)');
+    const row = (block, par, line, conf, word) => ['5', '1', block, par, line, '1', '0', '0', '10', '10', String(conf), word].join('\t');
+    const tsv = ['level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+      '4\t1\t1\t1\t1\t0\t0\t0\t10\t10\t-1\t',                   // a line row, not a word
+      row(1, 1, 1, 95, 'Inbox'), row(1, 1, 1, 91, '(3)'), row(1, 1, 1, 40, 'blurry'),
+      row(1, 1, 2, 90, '€'), row(1, 1, 2, 90, '>'), row(1, 1, 2, 90, 'G'),     // browser chrome icons
+      row(2, 1, 1, 88, 'I'), row(2, 1, 1, 88, 'a'), row(2, 1, 1, 88, '7'), row(2, 1, 1, 88, 'x'),
+      row(3, 1, 1, 99, 'Q'), row(3, 1, 1, 99, '!!'),             // nothing left with 2+ letters/digits
+      row(4, 1, 1, 80, 'Bob Smith'), 'garbage'].join('\n');
+    const out = cleanOcr(tsv);
+    ok(out === 'Inbox (3)\nI a 7\nBob Smith', `cleanOcr keeps confident words, drops icons, groups by line: ${JSON.stringify(out)}`);
+    ok(cleanOcr('') === '' && cleanOcr('header only') === '', 'cleanOcr of empty output is empty');
+    const long = ['h', ...Array.from({ length: 2000 }, (_, i) => row(i, 1, 1, 99, 'word'))].join('\n');
+    ok(cleanOcr(long).length === 4000, 'cleanOcr caps text at 4000 characters');
+  }
+
+  // ---------------------------------------------------------------- AI settings (ai-client.mjs)
+  {
+    const pub = publicAi({ baseUrl: 'https://litellm.example.com/v1', apiKey: 'sk-very-secret', model: 'm', visionModel: 'v', local: false });
+    ok(!JSON.stringify(pub).includes('sk-very-secret') && pub.hasKey === true && !('apiKey' in pub), 'publicAi never returns the API key, only hasKey');
+    ok(JSON.stringify(Object.keys(pub)) === JSON.stringify(['baseUrl', 'model', 'visionModel', 'local', 'hasKey']), `publicAi shape: ${Object.keys(pub)}`);
+    ok(publicAi({}).hasKey === false && publicAi({}).local === true && publicAi({}).baseUrl === '', 'publicAi defaults: no key, local, empty address');
+    ok(publicAi({ local: false }).local === false, 'publicAi keeps local=false');
+
+    const err = (fn) => { try { fn(); return null; } catch (e) { return e; } };
+    const e1 = err(() => mergeAiSettings(AI_DEFAULTS, { baseUrl: 'ftp://x', model: 'm' }));
+    ok(e1?.status === 400 && /http:\/\/ or https:\/\//.test(e1.message), 'mergeAiSettings rejects non-http(s) addresses with 400');
+    const e2 = err(() => mergeAiSettings(AI_DEFAULTS, { baseUrl: 'https://x.example/v1' }));
+    ok(e2?.status === 400 && /model/.test(e2.message), 'mergeAiSettings needs a model with an address');
+    ok(err(() => mergeAiSettings(AI_DEFAULTS, { baseUrl: 'http://a b/v1', model: 'm' }))?.status === 400, 'mergeAiSettings rejects addresses with spaces');
+    const m = mergeAiSettings({ ...AI_DEFAULTS, apiKey: 'keep-me' }, { baseUrl: '  https://x.example/v1///  ', model: ` ${'m'.repeat(300)} `, apiKey: null, local: false });
+    ok(m.baseUrl === 'https://x.example/v1' && m.model.length === 200 && m.apiKey === 'keep-me' && m.local === false, 'mergeAiSettings trims, strips trailing slashes, caps lengths, apiKey:null keeps the key');
+    const m2 = mergeAiSettings({ ...AI_DEFAULTS, apiKey: 'old' }, { apiKey: 'x'.repeat(600), model: 42 });
+    ok(m2.apiKey.length === 500 && m2.model === '', 'mergeAiSettings caps keys at 500 and treats non-strings as empty');
+    ok(mergeAiSettings(AI_DEFAULTS, { baseUrl: '', model: '' }).baseUrl === '', 'mergeAiSettings allows clearing the address');
+    ok(aiConfigured({ baseUrl: 'u', model: 'm' }) && !aiConfigured({ baseUrl: 'u' }) && !aiConfigured(null), 'aiConfigured needs address and model');
+  }
+
+  // ---------------------------------------------------------------- shared /api on SQLite (event-api.mjs)
+  {
+    const db = openDb(path.join(TMP, 'api.db'));
+    cleanups.push(() => db.close());
+    const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+    const calls = [];
+    const recorder = {
+      name: 'web-container',
+      async started(st) { calls.push(['started', st.current]); },
+      async stopped() { calls.push(['stopped']); },
+      async restarted(st) { calls.push(['restarted', st.only]); },
+      async windows() { return []; },
+      async storage() { return { kind: 'server', label: 'the container’s data volume', usage: 123 }; },
+      async capture(request, st, helpers) { calls.push(['capture', st.recording, typeof helpers.snapshot, typeof helpers.noteFrame, await request.text()]); return new Response('{"ok":true}', { status: 200 }); },
+      sharing: () => true,
+      reader: () => null,
+    };
+    const quiet = { warn() {}, error() {}, info() {}, log() {} };
+    const { api } = createEventApi({ db, state, flavour: 'web', kv: db.kv, recorder, log: quiet, featureOpts: () => ({ screenReader: false }) });
+    const call = async (p, { method = 'GET', body } = {}) => {
+      const r = await api(new Request(`http://local${p}`, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) }));
+      const text = await r.text();
+      let j = null; try { j = JSON.parse(text); } catch {}
+      return { status: r.status, headers: r.headers, text, j };
+    };
+
+    let r = await call('/api/status');
+    const want = ['demo', 'can_control', 'features', 'ai', 'recording', 'reachable', 'last_capture', 'audio', 'ollama', 'ollama_busy', 'session', 'focus', 'active', 'busy', 'sharing', 'reader'];
+    ok(r.status === 200 && JSON.stringify(Object.keys(r.j)) === JSON.stringify(want), `status shape: ${Object.keys(r.j ?? {})}`);
+    ok(r.j.recording === false && r.j.session === null && r.j.ai === null && r.j.can_control === true && r.j.demo === false && r.j.sharing === true, 'status: idle, no AI, sharing from the recorder');
+    ok(r.headers.get('cache-control') === 'no-store' && r.headers.get('x-content-type-options') === 'nosniff', 'API responses are no-store + nosniff');
+
+    r = await call('/api/recording', { method: 'POST', body: { action: 'explode' } });
+    ok(r.status === 400 && r.j.error === 'action must be start|stop|restart', 'recording: unknown action is 400');
+    r = await call('/api/recording', { method: 'POST', body: { action: 'start', apps: [] } });
+    ok(r.status === 400 && /at least one/.test(r.j.error), 'recording: empty app list is 400');
+    r = await call('/api/recording', { method: 'POST', body: { action: 'restart' } });
+    ok(r.status === 400 && r.j.error === 'restart needs apps', 'recording: restart without apps is 400');
+    r = await call('/api/recording', { method: 'POST', body: { action: 'restart', apps: ['Chrome'] } });
+    ok(r.status === 409 && r.j.error === 'not recording', 'recording: restart when idle is 409');
+    r = await call('/api/recording', { method: 'POST', body: 'not json' });
+    ok(r.status === 400, 'recording: a body that isn’t JSON is 400');
+
+    r = await call('/api/capture', { method: 'POST', body: 'x' });
+    ok(r.status === 200 && calls.at(-1)[0] === 'capture' && calls.at(-1)[1] === false && calls.at(-1)[2] === 'function' && calls.at(-1)[3] === 'function' && calls.at(-1)[4] === 'x',
+      'capture is handed to the recorder with state, snapshot and noteFrame');
+
+    r = await call('/api/recording', { method: 'POST', body: { action: 'start', name: '  Case <b>review</b>  ', typing: true, screenshots: false } });
+    ok(r.status === 200 && r.j.ok === true && calls.some((c) => c[0] === 'started'), 'recording: start');
+    r = await call('/api/status');
+    const sid = r.j.session?.id;
+    ok(r.j.recording === true && !!sid && r.j.active.typing === false, 'status while recording has the session; typing stays off when the flavour can’t record it');
+    const t0 = Date.now();
+    await db.put('events', { id: newEventId(), time: new Date(t0).toISOString(), app: 'Shared screen', action: 'app_switch', window: 'Inbox - Outlook' });
+    await db.put('events', { id: newEventId(), time: new Date(t0 + 5).toISOString(), app: 'Shared screen', kind: 'screen', window: 'Inbox - Outlook', text: 'Quarterly report CASE-48213' });
+    await new Promise((res) => setTimeout(res, 25));                // the feed ends at "now": let both events be in the past
+
+    r = await call('/api/feed?limit=10');
+    ok(r.status === 200 && Array.isArray(r.j) && r.j.length === 2 && r.j[0].kind === 'screen', 'feed: newest first');
+    r = await call('/api/feed?q=case-48213');
+    ok(r.j.length === 1 && r.j[0].text.includes('CASE-48213'), 'feed: case-insensitive search over text/window/url');
+    r = await call('/api/feed?q=nothing-matches-this');
+    ok(r.j.length === 0, 'feed: search with no match is empty');
+    r = await call('/api/actions?minutes=5');
+    ok(r.status === 200 && r.j.count >= 1 && r.j.scope === 'all apps' && Array.isArray(r.j.actions), `actions: ${r.j?.count} action(s), scope all apps`);
+    r = await call('/api/actions?minutes=5&download=1');
+    ok(/attachment; filename="activity-/.test(r.headers.get('content-disposition') ?? ''), 'actions download has an attachment name');
+
+    r = await call(`/api/sessions/${sid}`, { method: 'DELETE' });
+    ok(r.status === 409 && /still recording/.test(r.j.error), 'a recording session can’t be deleted');
+    r = await call(`/api/sessions/${sid}?fresh=1`);
+    ok(r.status === 200 && r.j.id === sid && r.j.ended_at === null && r.j.actions.length >= 1, 'fresh=1 snapshots the live session');
+
+    r = await call('/api/recording', { method: 'POST', body: { action: 'stop' } });
+    ok(r.status === 200 && calls.some((c) => c[0] === 'stopped'), 'recording: stop');
+    r = await call('/api/sessions');
+    const meta = r.j.sessions.find((s) => s.id === sid);
+    ok(r.status === 200 && r.j.current === null && r.j.folder === 'the container’s data volume', 'sessions list: no current session, folder label from the recorder');
+    ok(meta && meta.ended_at && meta.count >= 1 && meta.file.endsWith('.json') && Array.isArray(meta.apps) && !('actions' in meta) && !('captures' in meta), 'session meta: ended, counted, file name, no bulky fields');
+    ok(meta.name === 'Case <b>review</b>', `session names: whitespace collapsed and trimmed, markup left for the UI to escape (${JSON.stringify(meta?.name)})`);
+
+    r = await call(`/api/sessions/${sid}`, { method: 'POST', body: { name: 'Renamed' } });
+    ok(r.status === 200 && r.j.name === 'Renamed', 'rename a session');
+    r = await call(`/api/sessions/${sid}.json`);
+    ok(r.status === 200 && /attachment/.test(r.headers.get('content-disposition')) && r.j.name === 'Renamed' && !('captures' in r.j), 'session .json download without screenshots');
+    r = await call(`/api/sessions/${sid}.txt`);
+    ok(r.status === 200 && /text\/plain/.test(r.headers.get('content-type')), 'session .txt download');
+    r = await call('/api/sessions/no-such-session');
+    ok(r.status === 404, 'unknown session is 404');
+    r = await call('/api/sessions/..%2f..%2fetc');
+    ok(r.status === 404, 'session ids outside [\\w-] are not routed');
+
+    r = await call('/api/sessions/import', { method: 'POST', body: '{nope' });
+    ok(r.status === 400 && r.j.error === 'not a JSON file', 'import: not JSON is 400');
+    r = await call('/api/sessions/import', { method: 'POST', body: { hello: 'world' } });
+    ok(r.status === 400, 'import: not a session is 400');
+    const fixture = fs.readFileSync(path.join(ROOT, 'test/fixtures/parity-session-v2.json'), 'utf8');
+    r = await call('/api/sessions/import', { method: 'POST', body: fixture });
+    ok(r.status === 200 && r.j.imported === true && r.j.id && r.j.count > 0, 'import: a v2 session file');
+    const imported = r.j.id;
+    r = await call('/api/sessions/import', { method: 'POST', body: fixture });
+    ok(r.status === 200 && r.j.id !== imported && r.j.id.startsWith(imported), 'import twice: second copy gets a free id');
+
+    r = await call(`/api/sessions/${sid}`, { method: 'DELETE' });
+    ok(r.status === 200 && r.j.ok === true, 'delete a finished session');
+    r = await call(`/api/sessions/${sid}`, { method: 'DELETE' });
+    ok(r.status === 404, 'delete again is 404');
+
+    r = await call('/api/settings');
+    ok(r.status === 200 && r.j.storage === 'server' && r.j.canPick === false && r.j.usage === 123, 'settings: server storage, no folder picker');
+    r = await call('/api/settings', { method: 'POST', body: {} });
+    ok(r.status === 400, 'settings: choosing a folder is 400');
+    r = await call('/api/windows');
+    ok(r.status === 200 && Array.isArray(r.j.windows), 'windows list');
+    r = await call('/api/frame/123');
+    ok(r.status === 404, 'unknown screenshot is 404');
+    r = await call('/api/ollama');
+    ok(r.status === 501, 'ollama route is 501 in this flavour');
+    r = await call('/api/nope');
+    ok(r.status === 404 && r.j.error === 'not found', 'unknown API route is 404');
+    r = await call('/api/engagement');
+    ok(r.status === 200 && r.j.session === null && r.j.ai === false, 'engagement with no session and no AI');
+    r = await call('/api/ask', { method: 'POST', body: { question: 'hi' } });
+    ok(r.status === 409, 'Ask AI without a model is 409');
+
+    const bare = createEventApi({ db, state, flavour: 'web', kv: db.kv, log: quiet, recorder: { ...recorder, capture: undefined } });
+    const b = await bare.api(new Request('http://local/api/capture', { method: 'POST', body: 'x' }));
+    ok(b.status === 501, 'capture without a recorder that takes pictures is 501');
+  }
+
+  // ---------------------------------------------------------------- /api/ai never leaks the key (ai-service.mjs)
+  {
+    const fake = await startFakeAi();
+    cleanups.push(() => fake.close());
+    const db = openDb(path.join(TMP, 'ai.db'));
+    cleanups.push(() => db.close());
+    const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+    const recorder = { name: 'web-container', started() {}, stopped() {}, restarted() {}, windows: async () => [], storage: async () => ({ kind: 'server', label: 'vol' }) };
+    const SECRET = 'sk-characterization-secret-123';
+    const { api } = createEventApi({ db, state, flavour: 'web', kv: db.kv, recorder, log: { warn() {} },
+      aiDefaults: { baseUrl: fake.url, apiKey: SECRET, model: 'fake-model', visionModel: '', local: true } });
+    const call = async (p, method = 'GET', body) => { const r = await api(new Request(`http://local${p}`, { method, body: body && JSON.stringify(body) })); return { status: r.status, text: await r.text() }; };
+    let r = await call('/api/ai');
+    let j = JSON.parse(r.text);
+    ok(r.status === 200 && !r.text.includes(SECRET) && j.hasKey === true && j.model === 'fake-model' && j.status?.up === true, 'GET /api/ai: settings + status, key masked as hasKey');
+    r = await call('/api/status');
+    ok(!r.text.includes(SECRET) && JSON.parse(r.text).ai?.model === 'fake-model', 'status reports the model, never the key');
+    r = await call('/api/ai', 'POST', { baseUrl: 'javascript:alert(1)', model: 'm' });
+    ok(r.status === 400, 'POST /api/ai rejects a bad address');
+    r = await call('/api/ai', 'POST', { baseUrl: fake.url, model: 'fake-model', test: true });
+    ok(r.status === 200 && JSON.parse(r.text).up === true, 'POST /api/ai test:true checks without saving');
+    r = await call('/api/ai', 'POST', { model: 'other-model', apiKey: null });
+    j = JSON.parse(r.text);
+    ok(r.status === 200 && j.model === 'other-model' && j.hasKey === true && !r.text.includes(SECRET), 'POST /api/ai saves; apiKey:null keeps the key, still masked');
+    ok(!JSON.stringify(await db.kv.get('ai')).includes('undefined') && (await db.kv.get('ai')).apiKey === SECRET, 'the key is kept server-side only');
+  }
+
+  // ---------------------------------------------------------------- the real web/server.mjs over HTTP
+  const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
+  const baseEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', NODE_NO_WARNINGS: '1' });
+  async function startServer(extra, name) {
+    const port = await freePort();
+    const data = path.join(TMP, name);
+    const p = spawn(process.execPath, ['web/server.mjs'], { cwd: ROOT, env: { ...baseEnv(), AL_DATA: data, AL_PORT: String(port), ...extra } });
+    let log = ''; p.stdout.on('data', (d) => { log += d; }); p.stderr.on('data', (d) => { log += d; });
+    const exited = new Promise((res) => p.on('exit', (code) => res(code)));
+    cleanups.push(() => p.kill());
+    for (let i = 0; i < 80; i++) {
+      const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r(undefined), 100))]);
+      if (code !== undefined) return { exitCode: code, log };
+      try { const r = await req(port, '/api/status'); if (r.status === 200 || r.status === 401) return { port, log: () => log, stop: () => p.kill() }; } catch {}
+    }
+    p.kill();
+    throw new Error(`web/server.mjs didn't start:\n${log}`);
+  }
+  function req(port, p, { method = 'GET', host = 'localhost', headers = {}, body } = {}) {
+    return new Promise((resolve, reject) => {
+      const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: `${host}:${port}`, ...headers } }, (res) => {
+        const chunks = []; res.on('data', (c) => chunks.push(c));
+        res.on('end', () => { const text = Buffer.concat(chunks).toString(); let j = null; try { j = JSON.parse(text); } catch {} resolve({ status: res.statusCode, headers: res.headers, text, j }); });
+      });
+      r.on('error', reject);
+      r.end(body);
+    });
+  }
+  {
+    const s = await startServer({}, 'srv-plain');
+    const V = { 'x-sp-viewer': '1', 'content-type': 'application/json' };
+    let r = await req(s.port, '/');
+    ok(r.status === 200 && /text\/html/.test(r.headers['content-type']), 'server: serves the shared viewer');
+    ok(r.headers['x-frame-options'] === 'DENY' && r.headers['x-content-type-options'] === 'nosniff' && r.headers['referrer-policy'] === 'no-referrer'
+      && /frame-ancestors 'none'/.test(r.headers['content-security-policy'] ?? '') && /default-src 'self'/.test(r.headers['content-security-policy'] ?? ''), 'server: security headers on pages');
+    r = await req(s.port, '/api/status');
+    ok(r.status === 200 && r.headers['x-frame-options'] === 'DENY' && r.j?.features && r.j.recording === false, 'server: /api/status with security headers');
+    ok(!('account' in (r.j ?? {})), 'server: no sign-in (localhost) → status has no account, so the viewer shows no badge (parity with the other flavours)');
+    r = await req(s.port, '/api/status', { host: 'evil.example' });
+    ok(r.status === 403, 'server: unknown Host header is 403 (DNS-rebinding guard)');
+    r = await req(s.port, '/api/status', { host: '127.0.0.1' });
+    ok(r.status === 200, 'server: 127.0.0.1 is a local host');
+    r = await req(s.port, '/api/recording', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"action":"start"}' });
+    ok(r.status === 403, 'server: state-changing API calls need the x-sp-viewer header');
+    r = await req(s.port, '/api/recording', { method: 'POST', headers: V, body: 'x'.repeat(70 * 1024) });
+    ok(r.status === 413, 'server: API bodies over 64 KB are 413');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'content-type': 'image/jpeg' }, body: Buffer.from([0xff, 0xd8, 0xff]) });
+    ok(r.status === 409 && r.j?.error === 'not recording', 'server: capture when not recording is 409');
+    r = await req(s.port, '/api/recording', { method: 'POST', headers: V, body: '{"action":"start"}' });
+    ok(r.status === 200, 'server: start recording');
+    const title = encodeURIComponent('Inbox – Outlook');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: '' });
+    ok(r.status === 200 && r.j?.ok === true && r.j.text === undefined, 'server: empty capture is a heartbeat');
+    r = await req(s.port, '/api/status');
+    ok(r.j?.sharing === true && r.j.recording === true, 'server: a heartbeat marks the screen as shared');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.from('not a jpeg') });
+    ok(r.status === 400 && /JPEG/.test(r.j?.error), 'server: a capture that isn’t a JPEG is 400');
+    const big = Buffer.alloc(6 * 1024 * 1024 + 10); big[0] = 0xff; big[1] = 0xd8;
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: big });
+    ok(r.status === 400 && /6 MB/.test(r.j?.error), 'server: a JPEG over 6 MB is 400');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.alloc(7 * 1024 * 1024 + 10) });
+    ok(r.status === 413, 'server: a capture body over 7 MB is 413');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
+    ok(r.status === 200 && r.j?.ok === true && typeof r.j.text === 'number', 'server: a JPEG capture is recorded (text length returned)');
+    r = await req(s.port, '/api/feed?limit=10');
+    ok(Array.isArray(r.j) && r.j.some((e) => e.action === 'app_switch' && e.window === 'Inbox – Outlook' && e.app === 'Shared screen') && r.j.some((e) => e.kind === 'screen'),
+      'server: captures become a window switch + screen events titled from x-al-title');
+    r = await req(s.port, '/api/recording', { method: 'POST', headers: V, body: '{"action":"stop"}' });
+    ok(r.status === 200, 'server: stop recording');
+    r = await req(s.port, '/api/sessions');
+    ok(r.j?.sessions?.length === 1 && r.j.sessions[0].ended_at && r.j.sessions[0].recorder === 'web-container', 'server: the session is saved, recorder web-container');
+    r = await req(s.port, '/nope');
+    ok(r.status === 404 && r.j?.error === 'not found', 'server: unknown page is a JSON 404');
+    r = await req(s.port, '/app.js', { method: 'POST' });
+    ok(r.status === 404, 'server: static files are GET only');
+    s.stop();
+  }
+  {
+    const PASS = 'correct horse battery staple';
+    const s = await startServer({ AL_PASSWORD: PASS, AL_HOSTS: 'activity.example.com' }, 'srv-pass');
+    const basic = (u, p) => ({ authorization: `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}` });
+    let r = await req(s.port, '/api/status', { host: 'activity.example.com' });
+    ok(r.status === 401 && /^Basic realm="Activity Log"/.test(r.headers['www-authenticate'] ?? ''), 'server+AL_PASSWORD: no credentials is 401 with a Basic challenge');
+    r = await req(s.port, '/api/status', { host: 'activity.example.com', headers: basic('anyone', 'wrong') });
+    ok(r.status === 401, 'server+AL_PASSWORD: wrong password is 401');
+    r = await req(s.port, '/api/status', { host: 'activity.example.com', headers: basic('anyone', PASS) });
+    ok(r.status === 200, 'server+AL_PASSWORD: any user name with the password is let in');
+    r = await req(s.port, '/api/status', { host: 'other.example.com', headers: basic('anyone', PASS) });
+    ok(r.status === 403, 'server+AL_HOSTS: hosts not listed are still 403');
+    ok(!s.log().includes(PASS), 'server: the password never appears in its output');
+    s.stop();
+  }
+  {
+    const s = await startServer({ AL_HOSTS: 'activity.example.com' }, 'srv-open');
+    ok(s.exitCode === 1 && /AL_PASSWORD/.test(s.log), 'server: AL_HOSTS without AL_PASSWORD refuses to start');
+    ok(!!throwsConfig({ AL_HOSTS: 'activity.example.com' }), 'config agrees: AL_HOSTS without AL_PASSWORD is invalid');
+  }
+
+  // ====================================================================== (b) web/logger.mjs
+  {
+    const lines = [];
+    const stream = { write: (s) => { lines.push(s); return true; } };
+    const clock = () => new Date('2026-12-10T01:02:03.456Z');
+    const log = createLogger({ region: 'east', stream, clock });
+    log.info('hello', { port: 3050 });
+    ok(lines.length === 1 && lines[0].endsWith('\n') && !lines[0].slice(0, -1).includes('\n'), 'logger: one line per entry (NDJSON)');
+    const e = JSON.parse(lines[0]);
+    ok(JSON.stringify(Object.keys(e)) === JSON.stringify(['ts', 'level', 'service', 'region', 'request_id', 'trace_id', 'msg', 'port']), `logger: field order ${Object.keys(e)}`);
+    ok(e.ts === '2026-12-10T01:02:03.456Z' && e.level === 'info' && e.service === 'activity-log' && e.region === 'east' && e.request_id === null && e.trace_id === null && e.msg === 'hello' && e.port === 3050,
+      'logger: ts, level, service, region, ids, msg, extra');
+
+    const prev = process.env.REGION;
+    process.env.REGION = 'central';
+    createLogger({ stream, clock }).warn('x');
+    delete process.env.REGION;
+    createLogger({ stream, clock }).warn('y');
+    if (prev === undefined) delete process.env.REGION; else process.env.REGION = prev;
+    ok(JSON.parse(lines[1]).region === 'central' && JSON.parse(lines[2]).region === 'local', 'logger: region from REGION, else local');
+
+    lines.length = 0;
+    log.info('login', {
+      user: 'ana', password: 'p@ss', apiKey: 'k1', api_key: 'k2', APIKEY: 'k3', Authorization: 'Bearer abc.def.ghi', cookie: 'sid=1', 'set-cookie': ['a'],
+      refresh_token: 'rt', clientSecret: 'cs', nested: { deeper: [{ sessionSecret: 's', ok: 1 }], passphrase: 'pp' }, empty_password: '',
+    });
+    const red = JSON.parse(lines[0]);
+    const raw = lines[0];
+    ok(['p@ss', 'k1', 'k2', 'k3', 'abc.def.ghi', 'sid=1', '"rt"', '"cs"', '"pp"'].every((s) => !raw.includes(s)), 'logger: secret values never written');
+    ok(red.password === REDACTED && red.apiKey === REDACTED && red.api_key === REDACTED && red.APIKEY === REDACTED && red.Authorization === REDACTED && red.cookie === REDACTED
+      && red['set-cookie'] === REDACTED && red.refresh_token === REDACTED && red.clientSecret === REDACTED && red.nested.passphrase === REDACTED && red.nested.deeper[0].sessionSecret === REDACTED,
+    'logger: keys matching pass|secret|token|authorization|cookie|api_?key are redacted at any depth');
+    ok(red.user === 'ana' && red.nested.deeper[0].ok === 1 && red.empty_password === '', 'logger: other fields untouched; empty secrets stay empty');
+
+    lines.length = 0;
+    log.warn('upstream said Bearer eyJhbGciOi.payload.sig and Basic dXNlcjpwYXNz', { detail: 'retry with bearer sk-abcdef123' });
+    ok(!lines[0].includes('eyJhbGciOi') && !lines[0].includes('dXNlcjpwYXNz') && !lines[0].includes('sk-abcdef123') && lines[0].includes(`Bearer ${REDACTED}`), 'logger: bearer/basic credentials inside text are masked');
+
+    lines.length = 0;
+    log.info('ctx', { level: 'hacked', service: 'other', ts: 'then', msg: 'override' });
+    const c = JSON.parse(lines[0]);
+    ok(c.level === 'info' && c.service === 'activity-log' && c.ts === '2026-12-10T01:02:03.456Z' && c.msg === 'ctx', 'logger: extra fields cannot overwrite core fields');
+
+    lines.length = 0;
+    const quiet = createLogger({ stream, clock, level: 'warn' });
+    quiet.debug('d'); quiet.info('i'); quiet.warn('w'); quiet.error('e');
+    ok(lines.length === 2 && JSON.parse(lines[0]).level === 'warn' && JSON.parse(lines[1]).level === 'error', 'logger: level threshold');
+    ok(createLogger({ stream, level: 'bogus' }).level === 'info' && Object.keys(LEVELS).join() === 'debug,info,warn,error', 'logger: unknown level falls back to info');
+
+    lines.length = 0;
+    const headers = new Headers({ traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', 'x-request-id': 'req-123' });
+    const rlog = log.child(requestContext(headers));
+    rlog.info('in request');
+    rlog.child({ user: 'ana' }).error('deeper');
+    const [r1, r2] = lines.map((l) => JSON.parse(l));
+    ok(r1.request_id === 'req-123' && r1.trace_id === '4bf92f3577b34da6a3ce929d0e0e4736' && r1.region === 'east', 'logger: child binds request_id + trace_id from traceparent');
+    ok(r2.request_id === 'req-123' && r2.trace_id === r1.trace_id && r2.user === 'ana' && r2.level === 'error', 'logger: grandchild keeps ids and adds fields');
+
+    ok(traceIdFrom({ 'x-b3-traceid': '80F198EE56343BA864FE8B2A57D3EFF7' }) === '80f198ee56343ba864fe8b2a57d3eff7', 'trace: B3 header (Envoy/Istio) when no traceparent');
+    ok(traceIdFrom({ traceparent: '00-00000000000000000000000000000000-00f067aa0ba902b7-01' }) === null, 'trace: all-zero trace id ignored');
+    ok(traceIdFrom({ traceparent: 'garbage', 'x-b3-traceid': 'nothex!' }) === null && traceIdFrom(undefined) === null, 'trace: malformed headers give null');
+    const gen = requestContext({ 'x-request-id': 'bad id with spaces\n{"level":"error"}' });
+    ok(/^[\da-f-]{36}$/.test(gen.request_id) && gen.trace_id === null, 'request id: malformed x-request-id replaced with a fresh UUID (no log injection)');
+    ok(requestContext({ 'x-request-id': ['a1', 'a2'] }).request_id === 'a1', 'request id: Node header arrays use the first value');
+
+    lines.length = 0;
+    const err = Object.assign(new Error('db failed for token=abc'), { code: 'E_DB', status: 500 });
+    log.error('request failed', { err });
+    log.error(new Error('thrown directly'));
+    const [ea, eb] = lines.map((l) => JSON.parse(l));
+    ok(ea.err.name === 'Error' && ea.err.message.startsWith('db failed') && ea.err.code === 'E_DB' && ea.err.status === 500 && typeof ea.err.stack === 'string', 'logger: Errors are serialised with name, message, code, stack');
+    ok(eb.msg === 'thrown directly' && eb.err?.message === 'thrown directly', 'logger: an Error as the message');
+
+    lines.length = 0;
+    const cyc = { a: 1 }; cyc.self = cyc;
+    const shared = { x: 1 };
+    log.info('odd', { cyc, n: 10n, f: () => 1, both: [shared, shared], when: new Date(0), buf: Buffer.from('hi'), m: new Map([['token', 't'], ['k', 'v']]) });
+    const o = JSON.parse(lines[0]);
+    ok(o.cyc.self === '[Circular]' && o.n === '10' && !('f' in o) && o.both[1].x === 1 && o.when === '1970-01-01T00:00:00.000Z' && o.buf === '[2 bytes]' && o.m.token === REDACTED && o.m.k === 'v',
+      'logger: cycles, BigInt, functions, repeats, Dates, Buffers and Maps are all JSON-safe');
+    lines.length = 0;
+    log.info(42, 'not an object');
+    ok(JSON.parse(lines[0]).msg === '42' && JSON.parse(lines[0]).extra === 'not an object', 'logger: non-string message and primitive extra');
+
+    const boom = createLogger({ stream: { write() { throw new Error('EPIPE'); } } });
+    let threw = false; try { boom.error('x'); } catch { threw = true; }
+    ok(!threw, 'logger: a broken stream never throws into the caller');
+    ok(['debug', 'info', 'warn', 'error', 'log'].every((k) => typeof log[k] === 'function') && Object.isFrozen(log), 'logger: console-compatible methods, frozen');
+    ok(redact({ authorization: 'x', list: ['Bearer abcdefgh'] }).list[0] === `Bearer ${REDACTED}`, 'redact() is usable on its own');
+  }
+
+  // ====================================================================== (b) web/config.mjs
+  {
+    // backwards compatibility: what web/server.mjs derives today
+    const d = loadConfig({});
+    ok(d.port === 3050 && d.host === '127.0.0.1' && d.keepDays === 30 && d.password === '' && d.region === 'local' && d.production === false
+      && JSON.stringify(d.hosts) === '["localhost","127.0.0.1","[::1]"]' && d.remote === false, 'config: defaults match web/server.mjs');
+    ok(d.dataDir === path.join(ROOT, 'web-data') && d.auth.mode === 'none' && d.ai.defaults === null && d.ai.vision === true && d.shutdownGraceMs === 10_000 && d.logLevel === 'info',
+      'config: data folder, no sign-in, no AI defaults, screen reader on');
+    ok(d.warnings.length === 0 && Object.isFrozen(d) && Object.isFrozen(d.auth) && Object.isFrozen(d.hosts) && Object.isFrozen(d.ai.egress), 'config: no warnings, deeply frozen');
+    ok(loadConfig({ AL_DATA: '/data', AL_PORT: '8080', AL_HOST: '0.0.0.0', AL_KEEP_DAYS: '7' }).dataDir === path.resolve('/data'), 'config: AL_DATA resolved');
+    const c2 = loadConfig({ AL_PORT: '8080', AL_HOST: '0.0.0.0', AL_KEEP_DAYS: '7', AL_SHUTDOWN_GRACE_MS: '25000', LOG_LEVEL: 'DEBUG' });
+    ok(c2.port === 8080 && c2.host === '0.0.0.0' && c2.keepDays === 7 && c2.shutdownGraceMs === 25000 && c2.logLevel === 'debug', 'config: numbers and levels parsed');
+
+    const pw = loadConfig({ AL_PASSWORD: 'hunter2', AL_HOSTS: 'Activity.Example.com, ,10.0.0.5,[fd00::1]' });
+    ok(pw.auth.mode === 'basic' && pw.password === 'hunter2' && pw.remote === true && pw.hosts.includes('activity.example.com') && pw.hosts.includes('10.0.0.5') && pw.hosts.includes('[fd00::1]'),
+      'config: legacy AL_PASSWORD + AL_HOSTS = basic auth, hosts lower-cased');
+    ok(pw.warnings.some((w) => /shorter than 12/.test(w)) && !pw.warnings.join().includes('hunter2'), 'config: short password is a warning locally (never echoed)');
+    ok(loadConfig({ AL_PASSWORD: ' spaced pass ' }).password === ' spaced pass ', 'config: passwords kept exactly as typed');
+    ok(loadConfig({ AL_HOSTS: 'localhost,127.0.0.1' }).auth.mode === 'none', 'config: only local hosts need no password');
+
+    const ai = loadConfig({ AI_BASE_URL: 'http://host.docker.internal:11434/v1', AI_MODEL: 'qwen3.8:27b' });
+    ok(JSON.stringify(ai.ai.defaults) === JSON.stringify({ baseUrl: 'http://host.docker.internal:11434/v1', apiKey: '', model: 'qwen3.8:27b', visionModel: '', local: true }),
+      'config: AI defaults have the shape web/server.mjs passes to createEventApi');
+    ok(loadConfig({ AI_BASE_URL: 'http://litellm:4000/v1', AI_MODEL: 'm', AI_LOCAL: '0', AI_VISION: '0' }).ai.defaults.local === false
+      && loadConfig({ AI_VISION: '0' }).ai.vision === false, 'config: AI_LOCAL=0 and AI_VISION=0');
+    ok(loadConfig({ AI_BASE_URL: 'http://litellm:4000/v1' }).warnings.some((w) => /AI_MODEL/.test(w)), 'config: address without a model is a warning (Settings can finish it)');
+    ok(loadConfig({ AI_MODEL: 'm' }).warnings.some((w) => /ignored without AI_BASE_URL/.test(w)), 'config: AI_MODEL alone is ignored with a warning');
+
+    // invalid values: all reported at once
+    const bad = throwsConfig({ AL_PORT: 'abc', AL_KEEP_DAYS: '0', REGION: 'north', OIDC_MODE: 'saml', AI_BASE_URL: 'ftp://x', AI_LOCAL: 'maybe', AL_HOST: 'bad host!', AL_SHUTDOWN_GRACE_MS: '-1', LOG_LEVEL: 'loud' });
+    ok(bad && !bad.wrong && bad.problems.length === 9, `config: every invalid value reported together (${bad?.problems.length}): ${bad?.problems.join(' | ')}`);
+    ok(throwsConfig({ AL_PORT: '70000' }) && throwsConfig({ AL_PORT: '0' }) && throwsConfig({ AL_PORT: '30.5' }) && throwsConfig({ AL_KEEP_DAYS: '99999' }), 'config: out-of-range numbers rejected');
+    ok(throwsConfig({ AL_HOSTS: 'bad_host!', AL_PASSWORD: 'x'.repeat(12) }) && throwsConfig({ AL_HOSTS: 'fd00::1', AL_PASSWORD: 'x'.repeat(12) }), 'config: bad AL_HOSTS entries (IPv6 must be bracketed)');
+    ok(throwsConfig({ AI_BASE_URL: 'https://user:pw@litellm.example.com/v1', AI_MODEL: 'm' })?.message.includes('user name or password') === true, 'config: credentials inside AI_BASE_URL rejected');
+    ok(throwsConfig({ AI_BASE_URL: 'http://169.254.169.254/latest', AI_MODEL: 'm', AI_ALLOW_EXTERNAL: '1' }), 'config: link-local AI endpoint (cloud metadata) always rejected');
+    ok(throwsConfig({ AI_BASE_URL: 'https://x.example/v1', AI_MODEL: 'm'.repeat(201) }), 'config: model names capped at 200 like Settings');
+
+    // regions
+    for (const r of ['east', 'central', 'west']) {
+      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy' });
+      ok(c.region === r && c.production === true && c.ai.egress.enforce === true, `config: REGION=${r} is production`);
+    }
+    ok(loadConfig({ REGION: 'LOCAL' }).region === 'local', 'config: region names are case-insensitive');
+    ok(throwsConfig({ REGION: 'east' })?.message.includes('production region') === true, 'config: production regions need sign-in');
+    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass' }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
+
+    // OIDC
+    const SECRET = 'S'.repeat(48);
+    const oidcEnv = { OIDC_MODE: 'oidc', OIDC_ISSUER_URL: 'https://sso.corp.example.com', OIDC_CLIENT_ID: 'activity-log', OIDC_CLIENT_SECRET: 'ping-client-secret',
+      OIDC_REDIRECT_URI: 'https://activity.corp.example.com/auth/callback', AL_HOSTS: 'activity.corp.example.com', AL_SESSION_SECRET: SECRET,
+      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
+    const o = loadConfig(oidcEnv);
+    ok(o.auth.mode === 'oidc' && o.auth.issuerUrl === 'https://sso.corp.example.com' && o.auth.clientId === 'activity-log' && o.auth.audience === 'activity-log'
+      && JSON.stringify(o.auth.scopes) === '["openid","profile","email"]' && JSON.stringify(o.auth.requiredGroups) === '["SOC-Analysts","SOC-Leads"]'
+      && o.auth.redirectUri === 'https://activity.corp.example.com/auth/callback' && o.auth.sessionSecret === SECRET, 'config: full OIDC (PingIdentity) settings');
+    ok(o.ai.egress.enforce && o.ai.defaults.baseUrl.includes('svc.cluster.local'), 'config: in-cluster LiteLLM passes the production egress policy');
+    ok(loadConfig({ ...oidcEnv, OIDC_MODE: '', OIDC_AUDIENCE: 'api://activity', OIDC_SCOPES: 'openid groups' }).auth.mode === 'oidc', 'config: OIDC_ISSUER_URL alone selects oidc mode');
+    ok(JSON.stringify(loadConfig({ ...oidcEnv, OIDC_SCOPES: 'openid,groups openid' }).auth.scopes) === '["openid","groups"]', 'config: scopes split on spaces/commas, de-duplicated');
+    const missing = throwsConfig({ OIDC_MODE: 'oidc' });
+    ok(missing && ['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI', 'AL_SESSION_SECRET'].every((k) => missing.message.includes(k)), 'config: oidc mode lists every missing setting');
+    ok(throwsConfig({ ...oidcEnv, AL_SESSION_SECRET: 'too-short' }), 'config: session secret must be 32+ characters');
+    ok(throwsConfig({ ...oidcEnv, OIDC_ISSUER_URL: 'http://sso.corp.example.com' }), 'config: issuer must be https');
+    ok(loadConfig({ ...oidcEnv, OIDC_ISSUER_URL: 'http://localhost:9031', REGION: 'local' }).auth.issuerUrl === 'http://localhost:9031', 'config: http issuer allowed on localhost (testing)');
+    ok(throwsConfig({ ...oidcEnv, OIDC_ISSUER_URL: 'https://sso.corp.example.com/?x=1' }) && throwsConfig({ ...oidcEnv, OIDC_REDIRECT_URI: 'https://activity.corp.example.com/cb#frag' }), 'config: no query on the issuer, no fragment on the redirect');
+    ok(throwsConfig({ ...oidcEnv, OIDC_SCOPES: 'profile email' })?.message.includes('openid') === true, 'config: scopes must include openid');
+    ok(throwsConfig({ ...oidcEnv, AL_HOSTS: 'other.example.com' })?.message.includes('OIDC_REDIRECT_URI') === true, 'config: redirect host must be an allowed host (else the callback is 403)');
+    ok(throwsConfig({ ...oidcEnv, OIDC_CLIENT_ID: 'has space' }), 'config: client id must be printable without spaces');
+    const leak = throwsConfig({ ...oidcEnv, AL_SESSION_SECRET: 'leaky-secret-value', OIDC_CLIENT_SECRET: 'bad\u0001client-secret-xyz', AL_PASSWORD: 'pw-should-not-appear', AI_API_KEY: 'k'.repeat(501) });
+    ok(leak && !/leaky-secret-value|client-secret-xyz|pw-should-not-appear|kkkkk/.test(leak.message), 'config: errors never echo secret values');
+    ok(loadConfig({ ...oidcEnv, AL_PASSWORD: 'x'.repeat(20) }).warnings.some((w) => /AL_PASSWORD is ignored/.test(w)), 'config: AL_PASSWORD with oidc is a warning');
+
+    const safe = JSON.stringify(safeConfig(loadConfig({ ...oidcEnv, AI_API_KEY: 'sk-litellm-virtual', AL_PASSWORD: 'p'.repeat(20) })));
+    ok(![SECRET, 'ping-client-secret', 'sk-litellm-virtual', 'p'.repeat(20)].some((s) => safe.includes(s)) && safe.includes('"clientId":"activity-log"'), 'config: safeConfig masks every secret, keeps the rest');
+
+    // proxy mode
+    const px = loadConfig({ OIDC_MODE: 'proxy', OIDC_USER_HEADER: 'X-Auth-Request-Email', OIDC_GROUPS_HEADER: 'X-Auth-Request-Groups', AL_HOSTS: 'activity.corp.example.com' });
+    ok(px.auth.mode === 'proxy' && px.auth.userHeader === 'x-auth-request-email' && px.auth.groupsHeader === 'x-auth-request-groups' && px.remote, 'config: proxy mode with custom headers (lower-cased)');
+    ok(px.warnings.some((w) => /strips it/.test(w)), 'config: proxy mode warns about trusting the header');
+    ok(loadConfig({ OIDC_MODE: 'proxy' }).auth.userHeader === DEFAULTS.userHeader, 'config: proxy header defaults');
+    ok(throwsConfig({ OIDC_MODE: 'proxy', OIDC_USER_HEADER: 'Authorization' }) && throwsConfig({ OIDC_MODE: 'proxy', OIDC_USER_HEADER: 'bad header' }), 'config: proxy headers must be safe header names');
+    ok(throwsConfig({ OIDC_MODE: 'basic' })?.message.includes('AL_PASSWORD') === true, 'config: basic mode needs AL_PASSWORD');
+    ok(throwsConfig({ OIDC_MODE: 'none', AL_HOSTS: 'activity.example.com', AL_PASSWORD: 'x'.repeat(16) }), 'config: explicit none with remote hosts is invalid');
+
+    // AI egress policy
+    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
+    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
+    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
+    ok(throwsConfig({ AI_BASE_URL: 'http://10.1.2.3:4000/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: 'litellm.corp.example.com' }), 'egress: an allow-list is strict, even locally and for private IPs');
+    ok(loadConfig({ AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' }).warnings.some((w) => /AI_ALLOWED_HOSTS/.test(w)), 'egress: locally, a public endpoint is only a warning (backwards compatible)');
+    ok(throwsConfig({ AI_ALLOWED_HOSTS: 'not a host' }), 'egress: bad allow-list entries rejected');
+    ok(aiHostAllowed('https://litellm.corp.example.com/v1', { allowedHosts: ['*.example.com'] }) && !aiHostAllowed('https://example.com/v1', { allowedHosts: ['*.example.com'] })
+      && !aiHostAllowed('https://evil-example.com/v1', { allowedHosts: ['*.example.com'] }) && !aiHostAllowed('not a url'), 'egress: wildcard matches subdomains only');
+    ok(['localhost', '127.0.0.1', '[::1]', 'litellm', 'litellm.ai.svc', 'litellm.ai.svc.cluster.local', 'host.docker.internal', '10.0.0.1', '172.20.1.1', '192.168.1.1', '100.64.0.1', '[fd12::1]'].every(isInternalHost)
+      && !['api.openai.com', '8.8.8.8', '172.32.0.1', '169.254.169.254', '[fe80::1]', ''].some(isInternalHost), 'egress: internal vs public host detection');
+  }
+} catch (e) {
+  failed++;
+  console.log(`FAIL  crashed: ${e.stack}`);
+} finally {
+  for (const c of cleanups.reverse()) { try { c(); } catch {} }
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {}
+}
+console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
+process.exitCode = failed ? 1 : 0;

@@ -1,0 +1,28 @@
+# Non-secret settings, validated at start-up by web/config.mjs (the pod refuses to start on a bad value).
+# Each overlay adds REGION, AL_HOSTS, OIDC_ISSUER_URL, OIDC_CLIENT_ID, OIDC_REDIRECT_URI, AI_BASE_URL, AI_ALLOWED_HOSTS.
+# Secrets (OIDC_CLIENT_SECRET, AL_SESSION_SECRET, AI_API_KEY) come from externalsecret.yaml, never from here.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: activity-log-config
+  namespace: activity-log
+  labels:
+    app.kubernetes.io/name: activity-log
+data:
+  AL_PORT: "8080"
+  AL_HOST: "0.0.0.0"
+  AL_DATA: /data
+  AL_KEEP_DAYS: "30"
+  AL_SHUTDOWN_GRACE_MS: "15000"
+  LOG_LEVEL: info
+  # sign-in: PingIdentity (PingFederate) on-prem, Authorization Code + PKCE for browsers, JWT bearer for API clients
+  OIDC_MODE: oidc
+  OIDC_SCOPES: openid profile email
+  OIDC_AUDIENCE: activity-log-api
+  OIDC_REQUIRED_GROUPS: activity-log-users
+  # AI: LiteLLM in each region (vLLM behind it). Model names are LiteLLM aliases owned by the AI platform team.
+  AI_MODEL: activity-log-chat
+  AI_VISION_MODEL: activity-log-vision
+  AI_LOCAL: "0"
+  AI_VISION: "1"
+  AI_ALLOW_EXTERNAL: "0"

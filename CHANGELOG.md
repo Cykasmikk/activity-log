@@ -1,0 +1,164 @@
+# Changelog
+
+All notable changes to Activity Log are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Production hardening of the web container for on-prem enterprise deployment (PingIdentity,
+OpenShift / VKS, Istio, three regions), plus accessibility and visual polish of the shared UI.
+All four flavours (Windows app, installable app, browser extension, web container) still share
+one UI, one feature list, one API and one session format, and the cross-flavour parity run passes.
+No runtime npm dependencies were added.
+
+### Added
+
+- **Structured logging** (`web/logger.mjs`): one JSON line per event with `ts`, `level`, `service`,
+  `region`, `request_id`, `trace_id` and `msg`. Child loggers carry per-request context, and
+  secret-looking keys plus inline Bearer/Basic credentials are redacted. The web server no longer
+  uses `console.*`.
+- **Validated configuration** (`web/config.mjs`, `loadConfig`): every environment variable is checked
+  once at start-up, and all problems are reported together without echoing secrets. New settings:
+  - server: `AL_HOST`, `AL_SHUTDOWN_GRACE_MS`, `REGION` (`east`/`central`/`west`/`local`), `LOG_LEVEL`;
+  - sign-in: `OIDC_MODE`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`,
+    `OIDC_AUDIENCE`, `OIDC_SCOPES`, `OIDC_REQUIRED_GROUPS`, `OIDC_USER_HEADER`, `OIDC_GROUPS_HEADER`,
+    `AL_SESSION_SECRET`;
+  - AI egress: `AI_ALLOW_EXTERNAL`, `AI_ALLOWED_HOSTS`.
+
+  Without them the server behaves exactly as before.
+- **Sign-in modes** (`web/auth.mjs`): `none`, `basic` (`AL_PASSWORD`), `proxy` (trusted headers behind
+  Istio/PingAccess, with required groups) and `oidc` for PingIdentity / PingFederate:
+  - discovery, plus a cached JWKS that refreshes when it sees an unknown `kid`;
+  - RS256/384/512 and ES256/384/512 verification with `node:crypto`;
+  - strict `iss`/`aud`/`exp`/`nbf`/`iat`/nonce/`azp` checks and required groups;
+  - Bearer JWTs for API clients;
+  - the browser Authorization Code + PKCE (S256) flow at `/auth/login`, `/auth/callback`,
+    `/auth/logout` and `/auth/me`, with HMAC-SHA256-signed HttpOnly SameSite=Lax cookies
+    (`Secure` and `__Host-` on https).
+- **Probes**: `GET /healthz` (liveness) and `GET /readyz` (SQLite, OIDC readiness, not draining). Both
+  skip the host and sign-in checks so kubelet and the mesh can call them.
+- **Graceful shutdown** on SIGTERM/SIGINT: readiness turns 503, connections drain within
+  `AL_SHUTDOWN_GRACE_MS`, the active recording is saved and SQLite is closed cleanly.
+- **Request tracing**: `X-Request-Id` is echoed on every response. Istio trace headers
+  (`x-request-id`, `traceparent`, `b3`, `x-b3-*`) are forwarded to the AI endpoint.
+- **AI client resilience** (`ai-client.mjs`): at most two retries on 429/502/503/504, with exponential
+  backoff, jitter and `Retry-After`. There are no retries on other 4xx. Two new options:
+  `traceHeaders` forwarding, and a `validateUrl` guard that fails closed.
+- **AI egress policy**: production regions only send activity to allow-listed or cluster-internal AI
+  endpoints. The policy is checked at start-up, when an address is saved or tested in Settings
+  (HTTP 400, `code: "ai_egress"`), and before every call. Link-local and cloud-metadata addresses
+  are always refused.
+- **Signed-in user in the UI**: browsers that signed in through OIDC or the proxy see their initials,
+  name and **Sign out** in the top bar. The server adds `account` to `/api/status` only for them,
+  so other flavours and unauthenticated installs are unchanged.
+- **Expired sign-in prompt**: when the server answers 401 "not signed in", the page shows
+  *Your sign-in has expired* with **Sign in again**, which returns to the same view.
+- **Kubernetes manifests** (`deploy/k8s`):
+  - the base is a ServiceAccount without a token, ConfigMap, ExternalSecret, a single-replica
+    StatefulSet on a ReadWriteOnce volume, Service, PodDisruptionBudget and default-deny
+    NetworkPolicies;
+  - Istio v1 resources: PeerAuthentication STRICT, AuthorizationPolicy, VirtualService, and a
+    DestinationRule with `ISTIO_MUTUAL`;
+  - `east`, `central` and `west` overlays, each with an optional OpenShift Route;
+  - a `vks` component for VKS/VCF.
+- **GitOps**: Argo CD AppProject + ApplicationSet, and Flux GitRepository + per-region Kustomizations.
+- **GitLab CI** (`.gitlab-ci.yml`) with lint, test, security, build and deploy stages:
+  - npm from Artifactory and every tool image from Harbor;
+  - unit and parity tests;
+  - SAST, secret detection and Trivy;
+  - rootless Kaniko build, CVE gate and SBOM, then an immutable short-SHA push to Harbor;
+  - a GitOps image bump that pins `tag@digest`.
+- **Templates**: `.env.example` (every setting, documented, no secrets) and `.npmrc.example` (Artifactory).
+- **Documentation**:
+  - `AGENTS.md`: rules for on-prem AI coding agents;
+  - `docs/jira-onboarding.md`: onboarding epic and eight stories;
+  - `docs/architecture.md`: Mermaid diagrams;
+  - this changelog.
+- **Tests**:
+  - `test/unit/web-enterprise.mjs`: web container characterization, logger and config;
+  - `test/unit/auth-and-ai.mjs`: a mock PingIdentity with real RSA/EC keys, the full PKCE flow,
+    the proxy and basic modes, the hardened server, AI retry and egress;
+  - `test/unit/deploy-manifests.mjs`: Dockerfile, rendered overlays, Istio/GitOps/CI policy.
+
+  All three are registered in `test/run.mjs`.
+- **Accessibility in the shared UI** (all flavours):
+  - a "Skip to activity" link and visible focus rings on every control;
+  - the capture and Ask drawers are now modal dialogs that keyboard focus can't reach while
+    closed, and Tab stays inside the open dialog or drawer;
+  - expandable quotes and screenshot thumbnails work with Enter and Space;
+  - a polite live region announces notifications, finished Ask AI answers, Engagement updates and
+    recording start/stop;
+  - `aria-busy` marks lists while they load.
+- **Loading and error states**: Timeline, Actions, Sessions, Engagement and AI summary show loading
+  placeholders, and load errors offer **Try again**.
+- **Responsive layout** from 320 px phones to 4K. The view switcher scrolls on narrow screens, the
+  event-type filters wrap, and wide screens get a wider, centred content column. Touch screens get
+  larger targets, and high-contrast (forced colours) mode keeps borders visible.
+
+### Changed
+
+- `web/server.mjs` is rebuilt on the new config, logger and auth modules. It can be imported
+  (`startServer`) without side effects and still runs with `node web/server.mjs`.
+- `web/Dockerfile` targets OpenShift restricted-v2, VKS/VCF and Harbor:
+  - `FROM ${HARBOR_REGISTRY}/${NODE_IMAGE}`, with Node 22.23.5-bookworm-slim;
+  - optional Artifactory apt mirrors and a corporate CA hook;
+  - `/app` and `/data` group 0 with `g=u`, and the code read-only;
+  - `USER 1001:0`;
+  - `HEALTHCHECK` on `/healthz`.
+
+  `AL_PORT` stays `3050`, so `web/compose.yaml` works unchanged.
+- `web/compose.yaml` passes the Harbor/apt build arguments and defaults to Docker Hub on a developer machine.
+- `ai-service.mjs` passes `traceHeaders`/`validateUrl` through to the AI client, and rejects AI
+  addresses outside the deployment's policy.
+- Shared UI visual refresh (polish, not a redesign):
+  - cooler steel-grey neutrals, hairline borders and a faint top-edge sheen;
+  - consistent focus, hover and pressed states;
+  - shared motion timings, all disabled under `prefers-reduced-motion`;
+  - text selection, the text cursor and scrollbars follow the theme.
+- `AGENTS.md` rule 7 now allows approved UI slices that keep four-flavour parity.
+
+### Fixed
+
+- WCAG AA contrast in both light and dark themes:
+  - secondary text was 3.9:1 (dark) and 3.5:1 (light), now at least 4.7:1;
+  - the primary button was 3.2:1, now 4.8:1;
+  - the light-theme success colour was 3.2:1, now 5.0:1;
+  - the "Recording" badge was white on red, about 3.9:1.
+- The recording status no longer re-announces itself to screen readers on every 4-second refresh.
+- Closing a drawer opened with a keyboard shortcut returns focus to the page, not `<body>`.
+- Banner buttons used an undefined `btn-small` class and rendered full size.
+- JSON/TXT download buttons in Sessions were underlined like links.
+- At 320 px the view switcher overflowed the screen and timestamps overlapped their icons.
+- The web image's `.dockerignore` allow-list now includes the new web modules. Without them the
+  image build would have failed at `COPY`.
+- `HEALTHCHECK` used `/api/status`, which returns 401 once sign-in is on. It now uses `/healthz`.
+- Oversized OIDC session cookies keep one required group instead of dropping all groups.
+
+### Security
+
+- No stack traces or internal error messages reach clients. HTTP 500 answers are only
+  `{"error":"internal server error","requestId":"…"}`, and the details go to the log.
+- Production regions refuse to start without sign-in, with a basic-mode password shorter than 12
+  characters, or with an AI endpoint outside the egress policy.
+- Stricter configuration checks:
+  - `AL_SESSION_SECRET` must be at least 32 characters;
+  - the OIDC redirect host must be in `AL_HOSTS`;
+  - URLs must not contain credentials;
+  - booleans are strict.
+- OIDC hardening:
+  - `alg=none` and HS* tokens are rejected, and the key type must match the algorithm;
+  - the JWKS refetch has a cooldown;
+  - the PKCE state, nonce and verifier are sealed in a short-lived signed cookie;
+  - authorization codes can't be replayed;
+  - return URLs are limited to same-site paths.
+- The proxy mode warns that it must sit behind a proxy that strips its headers. The manifests
+  provide that through STRICT mTLS and an AuthorizationPolicy that only admits the ingress gateway.
+- Kubernetes pods run non-root:
+  - read-only root filesystem, every capability dropped, seccomp RuntimeDefault;
+  - no service-account token and no privilege escalation;
+  - secrets only from External Secrets.
+- Zero public egress in code, CI and manifests: images come from Harbor, packages from
+  Artifactory, and AI from regional LiteLLM.
+- The signed-in badge receives only the display name and sign-out/sign-in paths, never the
+  subject id or groups. API clients using Bearer tokens get no `account` field.

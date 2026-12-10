@@ -1,0 +1,299 @@
+# Activity Log — GitLab CI (on-prem runners). Every image comes from Harbor and every package from Artifactory:
+# no Docker Hub, registry.gitlab.com, npmjs.org, PyPI or public AI egress.
+#
+#   lint      syntax, zero runtime npm dependencies, kustomize render of east/central/west (Istio v1 only)
+#   test      build + parity guards, unit suites, deploy-manifest checks, cross-flavour parity (Playwright)
+#   security  GitLab SAST + secret detection (analyzers mirrored in Harbor), Trivy filesystem scan
+#   build     Kaniko image build → Trivy CVE gate on the tarball → immutable push to Harbor (tag = short SHA)
+#   deploy    GitOps: pin the image tag@digest in deploy/k8s/overlays/<region>; Argo CD / Flux roll it out
+#             (east automatically, then central and west by hand)
+#
+# Project CI/CD variables (Settings › CI/CD › Variables; see docs/jira-onboarding.md, story AL-7):
+#   HARBOR_REGISTRY        e.g. harbor.corp.internal
+#   HARBOR_ROBOT_USER      Harbor robot account (push to project activity-log). Untick "Expand variable reference": robot names contain "$".
+#   HARBOR_ROBOT_TOKEN     its secret (masked, protected)
+#   ARTIFACTORY_NPM_URL    e.g. https://artifactory.corp.internal/artifactory/api/npm/npm-remote/
+#   ARTIFACTORY_NPM_TOKEN  Artifactory identity token, read-only (masked)
+#   ARTIFACTORY_APT_URL, ARTIFACTORY_APT_SECURITY_URL   Debian remotes for the image build (optional)
+#   CORP_CA_BUNDLE         File variable: the internal CA bundle (PEM)
+#   GITOPS_PUSH_TOKEN      project access token (write_repository) allowed to push the overlay bump (masked, protected)
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages: [lint, test, security, build, deploy]
+
+variables:
+  HARBOR_REGISTRY: harbor.corp.internal
+  HARBOR_PROJECT: activity-log
+  IMAGE_NAME: ${HARBOR_REGISTRY}/${HARBOR_PROJECT}/activity-log-web
+  BASE_IMAGE_NAME: harbor.corp.internal/activity-log/activity-log-web     # the name used in deploy/k8s/base
+  # tool images, all mirrored in Harbor (pin to versions the platform team has approved)
+  NODE_IMAGE: ${HARBOR_REGISTRY}/library/node:22.23.5-bookworm-slim
+  K8S_TOOLS_IMAGE: ${HARBOR_REGISTRY}/alpine/k8s:1.33.2                  # needs sh, git, kustomize
+  PLAYWRIGHT_IMAGE: ${HARBOR_REGISTRY}/playwright/playwright:v1.55.1-noble # matches devDependency playwright-core 1.55.1
+  KANIKO_IMAGE: ${HARBOR_REGISTRY}/kaniko-project/executor:v1.24.0-debug
+  CRANE_IMAGE: ${HARBOR_REGISTRY}/go-containerregistry/crane:v0.20.6-debug
+  TRIVY_IMAGE: ${HARBOR_REGISTRY}/aquasec/trivy:0.67.2
+  # Trivy databases from Harbor (OCI mirrors), never from ghcr.io
+  TRIVY_DB_REPOSITORY: ${HARBOR_REGISTRY}/aquasecurity/trivy-db:2
+  TRIVY_JAVA_DB_REPOSITORY: ${HARBOR_REGISTRY}/aquasecurity/trivy-java-db:1
+  TRIVY_CHECKS_BUNDLE_REPOSITORY: ${HARBOR_REGISTRY}/aquasecurity/trivy-checks:1
+  TRIVY_NO_PROGRESS: "true"
+  TRIVY_CACHE_DIR: .trivycache/
+  # GitLab security analyzers from the Harbor mirror, never registry.gitlab.com
+  SECURE_ANALYZERS_PREFIX: ${HARBOR_REGISTRY}/gitlab-security
+  SAST_EXCLUDED_PATHS: "node_modules, dist, vendor, test/.out"
+  npm_config_cache: ${CI_PROJECT_DIR}/.npm
+  GIT_DEPTH: "20"
+
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+default:
+  interruptible: true
+  # tags: [on-prem]                # runner tag(s) for the platform's GitLab runners
+
+# Artifactory npm: the token stays in the environment; .npmrc only references it (npm expands ${...}).
+.npm-artifactory:
+  cache:
+    key:
+      files: [package-lock.json]
+    paths: [.npm/]
+  before_script:
+    - |
+      set -eu
+      if [ -z "${ARTIFACTORY_NPM_URL:-}" ]; then echo "ARTIFACTORY_NPM_URL is not set (project CI/CD variable)"; exit 1; fi
+      reg="${ARTIFACTORY_NPM_URL%/}/"
+      nerf="${reg#*:}"
+      {
+        echo "registry=${reg}"
+        echo "${nerf}:_authToken=\${ARTIFACTORY_NPM_TOKEN}"
+        echo "always-auth=true"
+        echo "strict-ssl=true"
+        echo "ignore-scripts=true"
+        echo "fund=false"
+        echo "audit=false"
+        echo "update-notifier=false"
+      } > .npmrc
+      if [ -n "${CORP_CA_BUNDLE:-}" ]; then echo "cafile=${CORP_CA_BUNDLE}" >> .npmrc; export NODE_EXTRA_CA_CERTS="${CORP_CA_BUNDLE}"; fi
+    - npm ci --prefer-offline --no-audit
+
+# ------------------------------------------------------------------------------------------------ lint
+lint:syntax:
+  stage: lint
+  image: ${NODE_IMAGE}
+  script:
+    - find . -name '*.mjs' -not -path './node_modules/*' -not -path './dist/*' -not -path './test/.out/*' -print0 | xargs -0 -n1 node --check
+    - find extension viewer -name '*.js' -print0 | xargs -0 -n1 node --check
+
+lint:zero-runtime-deps:
+  stage: lint
+  image: ${NODE_IMAGE}
+  script:
+    - |
+      node -e '
+        const p = require("./package.json");
+        const bad = ["dependencies", "optionalDependencies", "peerDependencies", "bundleDependencies"].filter((k) => p[k] && Object.keys(p[k]).length);
+        if (bad.length) { console.error("Runtime npm dependencies are not allowed (AGENTS.md): " + bad.join(", ")); process.exit(1); }
+        console.log("zero runtime dependencies; devDependencies:", Object.keys(p.devDependencies || {}).join(", "));'
+
+lint:manifests:
+  stage: lint
+  image: ${K8S_TOOLS_IMAGE}
+  script:
+    - mkdir -p rendered
+    - |
+      set -eu
+      for r in east central west; do
+        kustomize build "deploy/k8s/overlays/$r" > "rendered/$r.yaml"
+        if grep -nE 'apiVersion: (networking|security)\.istio\.io/v1(alpha|beta)' "rendered/$r.yaml"; then echo "$r: deprecated Istio API"; exit 1; fi
+        echo "$r: $(grep -c '^kind:' "rendered/$r.yaml") objects"
+      done
+  artifacts:
+    paths: [rendered/]
+    expire_in: 1 week
+
+# ------------------------------------------------------------------------------------------------ test
+test:unit:
+  stage: test
+  image: ${NODE_IMAGE}
+  needs: [lint:manifests]
+  variables:
+    RENDERED_DIR: rendered                 # deploy-manifests.mjs reads these when kustomize isn't installed
+  script:
+    - node build/build.mjs
+    - node test/unit/engage.mjs
+    - node test/unit/web-enterprise.mjs
+    - node test/unit/auth-and-ai.mjs
+    - node test/unit/deploy-manifests.mjs
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 week
+
+test:parity:
+  stage: test
+  image: ${PLAYWRIGHT_IMAGE}
+  extends: .npm-artifactory
+  needs: []
+  script:
+    - node test/run.mjs --only parity
+  artifacts:
+    when: on_failure
+    paths: [test/.out/]
+    expire_in: 1 week
+
+# ------------------------------------------------------------------------------------------------ security
+sast:
+  stage: security
+
+secret_detection:
+  stage: security
+
+security:trivy-fs:
+  stage: security
+  image:
+    name: ${TRIVY_IMAGE}
+    entrypoint: [""]
+  needs: []
+  script:
+    # dependencies (package-lock.json), committed secrets, Dockerfile + Kubernetes misconfigurations
+    - trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret,misconfig --skip-dirs node_modules --skip-dirs dist --skip-dirs vendor .
+  cache:
+    key: trivy
+    paths: [.trivycache/]
+
+# ------------------------------------------------------------------------------------------------ build
+build:image:
+  stage: build
+  image:
+    name: ${KANIKO_IMAGE}
+    entrypoint: [""]
+  needs: [test:unit, security:trivy-fs]
+  # Kaniko needs no Docker daemon and no privileged pod, but runs as UID 0 inside its own container:
+  # on OpenShift give the build runner's service account its own SCC (docs/jira-onboarding.md, story AL-7).
+  script:
+    - mkdir -p /kaniko/.docker
+    - printf '{"auths":{"%s":{"auth":"%s"}}}' "${HARBOR_REGISTRY}" "$(printf '%s:%s' "${HARBOR_ROBOT_USER}" "${HARBOR_ROBOT_TOKEN}" | base64 | tr -d '\n')" > /kaniko/.docker/config.json
+    - if [ -n "${CORP_CA_BUNDLE:-}" ]; then cat "${CORP_CA_BUNDLE}" >> /kaniko/ssl/certs/ca-certificates.crt; fi
+    - >-
+      /kaniko/executor
+      --context "${CI_PROJECT_DIR}"
+      --dockerfile "${CI_PROJECT_DIR}/web/Dockerfile"
+      --build-arg "HARBOR_REGISTRY=${HARBOR_REGISTRY}"
+      --build-arg "APT_MIRROR=${ARTIFACTORY_APT_URL:-}"
+      --build-arg "APT_SECURITY_MIRROR=${ARTIFACTORY_APT_SECURITY_URL:-}"
+      --build-arg "VERSION=${CI_COMMIT_TAG:-${CI_COMMIT_SHORT_SHA}}"
+      --build-arg "REVISION=${CI_COMMIT_SHA}"
+      --build-arg "CREATED=${CI_PIPELINE_CREATED_AT}"
+      --destination "${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}"
+      --no-push
+      --tar-path image.tar
+      --reproducible
+      --snapshot-mode=redo
+  artifacts:
+    paths: [image.tar]
+    expire_in: 2 hours
+
+scan:image:
+  stage: build
+  image:
+    name: ${TRIVY_IMAGE}
+    entrypoint: [""]
+  needs: [build:image]
+  script:
+    # CVE gate: no fixable HIGH/CRITICAL in the image; the SBOM is kept with the pipeline
+    - trivy image --input image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln
+    - trivy image --input image.tar --format cyclonedx --output sbom.cdx.json
+  cache:
+    key: trivy
+    paths: [.trivycache/]
+  artifacts:
+    paths: [sbom.cdx.json]
+    expire_in: 90 days
+
+push:image:
+  stage: build
+  image:
+    name: ${CRANE_IMAGE}
+    entrypoint: [""]
+  needs: [build:image, scan:image]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+  script:
+    - |
+      set -eu
+      if [ -n "${CORP_CA_BUNDLE:-}" ]; then export SSL_CERT_FILE="${CORP_CA_BUNDLE}"; fi
+      printf '%s' "${HARBOR_ROBOT_TOKEN}" | crane auth login "${HARBOR_REGISTRY}" -u "${HARBOR_ROBOT_USER}" --password-stdin
+      ref="${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}"
+      if remote=$(crane digest "$ref" 2>/dev/null); then
+        # immutable tags: a re-run may only find the very same image
+        if [ "$remote" != "$(crane digest --tarball image.tar)" ]; then echo "$ref already exists with a different digest (tags are immutable)"; exit 1; fi
+        echo "$ref already pushed ($remote)"
+      else
+        crane push image.tar "$ref"
+      fi
+      echo "IMAGE_DIGEST=$(crane digest "$ref")" > image.env
+      cat image.env
+  artifacts:
+    reports:
+      dotenv: image.env
+
+# ------------------------------------------------------------------------------------------------ deploy (GitOps)
+.gitops-bump:
+  stage: deploy
+  image: ${K8S_TOOLS_IMAGE}
+  interruptible: false
+  resource_group: gitops-${CI_DEFAULT_BRANCH}
+  script:
+    - |
+      set -eu
+      test -n "${IMAGE_DIGEST:-}" || { echo "no IMAGE_DIGEST from push:image"; exit 1; }
+      git config user.name "activity-log-ci"
+      git config user.email "activity-log-ci@noreply.corp.internal"
+      git remote set-url origin "https://oauth2:${GITOPS_PUSH_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
+      git fetch --quiet origin "${CI_DEFAULT_BRANCH}"
+      git checkout -B "${CI_DEFAULT_BRANCH}" "origin/${CI_DEFAULT_BRANCH}"
+      (cd "deploy/k8s/overlays/${REGION}" && kustomize edit set image "${BASE_IMAGE_NAME}=${IMAGE_NAME}:${CI_COMMIT_SHORT_SHA}@${IMAGE_DIGEST}")
+      kustomize build "deploy/k8s/overlays/${REGION}" > /dev/null
+      git add "deploy/k8s/overlays/${REGION}/kustomization.yaml"
+      if git diff --cached --quiet; then echo "${REGION} already runs ${CI_COMMIT_SHORT_SHA}"; exit 0; fi
+      git commit -m "deploy(${REGION}): activity-log-web ${CI_COMMIT_SHORT_SHA} [skip ci]"
+      for i in 1 2 3; do
+        if git push origin "HEAD:${CI_DEFAULT_BRANCH}"; then exit 0; fi
+        git pull --rebase origin "${CI_DEFAULT_BRANCH}"
+      done
+      exit 1
+
+deploy:east:
+  extends: .gitops-bump
+  needs: [push:image]
+  variables: { REGION: east }
+  environment: { name: production/east, url: "https://activity-east.corp.internal" }
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+deploy:central:
+  extends: .gitops-bump
+  needs: [push:image, deploy:east]
+  variables: { REGION: central }
+  environment: { name: production/central, url: "https://activity-central.corp.internal" }
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+
+deploy:west:
+  extends: .gitops-bump
+  needs: [push:image, deploy:central]
+  variables: { REGION: west }
+  environment: { name: production/west, url: "https://activity-west.corp.internal" }
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual

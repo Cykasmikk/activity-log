@@ -52,6 +52,17 @@ async function server(dir, env, port) {
   p.kill(); throw new Error(`server in ${dir} didn't start:\n${log}`);
 }
 
+// Start the web container's server (the same code the image runs) on a fresh data folder.
+async function webServer(data, port) {
+  const p = spawn(process.execPath, ['web/server.mjs'], { cwd: ROOT, env: { ...process.env, AL_DATA: data, AL_PORT: String(port), NODE_NO_WARNINGS: '1' } });
+  let log = ''; p.stdout.on('data', (d) => { log += d; }); p.stderr.on('data', (d) => { log += d; });
+  for (let i = 0; i < 60; i++) {
+    try { const r = await fetch(`http://127.0.0.1:${port}/api/status`); if (r.ok) return { stop: () => p.kill(), url: `http://localhost:${port}/` }; } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  p.kill(); throw new Error(`web server didn't start:\n${log}`);
+}
+
 // ---------------------------------------------------------------- 1. build (includes the parity guards)
 {
   const { code, out } = await run(process.execPath, ['build/build.mjs']);
@@ -64,41 +75,51 @@ const DIST_WIN = path.join(ROOT, 'dist', 'ActivityLog-windows', 'app'), DIST_EXT
 // ---------------------------------------------------------------- 2. each flavour's own tests
 if (only !== 'parity') {
   await suite('unit: Claude desktop reader', 'test/unit/claude-watch.mjs', [tmp('claude')]);
+  await suite('unit: engagement, people and AI summary', 'test/unit/engage.mjs', []);
+  await suite('unit: web container characterization, logger and config', 'test/unit/web-enterprise.mjs', []);
+  await suite('unit: sign-in (OIDC/proxy/basic), hardened web server, AI retry + egress', 'test/unit/auth-and-ai.mjs', []);
+  await suite('unit: deployment (Dockerfile, Kustomize overlays, Istio, GitOps, CI)', 'test/unit/deploy-manifests.mjs', []);
   const UI = ['shoot', 'actions-test', 'picker', 'sessions-test', 'fallback', 'settings-test', 'sessopen', 'help-test', 'menushot'];
   for (const t of UI) {                                     // UI suites use the demo data, one fresh server each
     const port = await freePort(3141);
     const sess = tmp(`${t}-sessions`), alt = tmp(`${t}-alt`);
-    const s = await server(ROOT, { DEMO: '1', SP_SESSIONS_DIR: sess, SP_SETTINGS_FILE: path.join(tmp(`${t}-cfg`), 'settings.json'), SP_APP_DATA: tmp(`${t}-data`) }, port);
+    const s = await server(ROOT, { DEMO: '1', SP_DEMO_AI: '1', SP_SESSIONS_DIR: sess, SP_SETTINGS_FILE: path.join(tmp(`${t}-cfg`), 'settings.json'), SP_APP_DATA: tmp(`${t}-data`) }, port);
     try { await suite(`ui (Windows app, demo data): ${t}`, `test/ui/${t}.mjs`, [s.url, path.join(OUT, 'shots'), sess, alt], { cwd: path.join(ROOT, 'test', 'ui') }); }
     finally { s.stop(); }
   }
   {
     const port = await freePort(3147);
     const data = tmp('win-data');
-    const s = await server(DIST_WIN, { SP_APP_DATA: data, SP_FLAVOUR: 'windows', SP_FEATURE_ASK: '0' }, port);
+    const s = await server(DIST_WIN, { SP_APP_DATA: data, SP_FLAVOUR: 'windows' }, port);
     try { await suite('flavour: Windows install + installable app (PWA)', 'test/flavours/windows-pwa.mjs', [s.url, path.join(OUT, 'shots'), data]); }
     finally { s.stop(); }
   }
   await suite('flavour: browser extension', 'test/flavours/extension.mjs', [DIST_EXT, path.join(OUT, 'shots')]);
+  {
+    const port = await freePort(3157), s = await webServer(tmp('web-data'), port);
+    try { await suite('flavour: web container (screen share)', 'test/flavours/web.mjs', [s.url, path.join(OUT, 'shots')]); }
+    finally { s.stop(); }
+  }
 }
 
 // ---------------------------------------------------------------- 3. cross-flavour parity
-// dev copy (source tree) · packaged Windows app (= PWA = no-admin install) · extension
+// dev copy (source tree) · packaged Windows app (= PWA = no-admin install) · extension · web container
 {
   const targets = [];
-  const devPort = await freePort(3241), winPort = await freePort(devPort + 1);
-  const dev = await server(ROOT, { DEMO: '1', SP_SESSIONS_DIR: tmp('p-dev-s'), SP_SETTINGS_FILE: path.join(tmp('p-dev-c'), 's.json'), SP_APP_DATA: tmp('p-dev-d'), SP_FLAVOUR: 'windows', SP_FEATURE_ASK: '0' }, devPort);
-  const win = await server(DIST_WIN, { SP_APP_DATA: tmp('p-win-d'), SP_FLAVOUR: 'windows', SP_FEATURE_ASK: '0' }, winPort);
+  const devPort = await freePort(3241), winPort = await freePort(devPort + 1), webPort = await freePort(winPort + 1);
+  const dev = await server(ROOT, { DEMO: '1', SP_SESSIONS_DIR: tmp('p-dev-s'), SP_SETTINGS_FILE: path.join(tmp('p-dev-c'), 's.json'), SP_APP_DATA: tmp('p-dev-d'), SP_FLAVOUR: 'windows' }, devPort);
+  const win = await server(DIST_WIN, { SP_APP_DATA: tmp('p-win-d'), SP_FLAVOUR: 'windows' }, winPort);
+  const web = await webServer(tmp('p-web-d'), webPort);
   try {
-    for (const t of [{ name: 'source', url: dev.url }, { name: 'windows', url: win.url }, { name: 'extension', extension: DIST_EXT }]) {
+    for (const t of [{ name: 'source', url: dev.url }, { name: 'windows', url: win.url }, { name: 'extension', extension: DIST_EXT }, { name: 'web', url: web.url }]) {
       const dir = path.join(OUT, 'parity', t.name);
       const { code, out } = await run(process.execPath, ['test/parity.mjs', JSON.stringify(t), dir]);
       fs.writeFileSync(path.join(OUT, `parity-${t.name}.log`), out);
       if (code) results.push({ name: `parity: drive ${t.name}`, ok: false, detail: [out.trim().split('\n').slice(-12).join('\n')] });
       else targets.push({ ...t, dir });
     }
-  } finally { dev.stop(); win.stop(); }
-  if (targets.length === 3) { await compare(targets); await closeDiff(); }
+  } finally { dev.stop(); win.stop(); web.stop(); }
+  if (targets.length === 4) { await compare(targets); await closeDiff(); }
 }
 
 report();
@@ -110,13 +131,13 @@ async function compare(targets) {
   const { TEXT } = await import(new URL('../features.mjs', import.meta.url));
   const allowedText = new Set(Object.values(TEXT).flatMap((m) => Object.values(m)));
   const load = (t, f) => JSON.parse(fs.readFileSync(path.join(t.dir, f), 'utf8'));
-  const [src, win, ext] = targets;
+  const [src, win, ext, web] = targets;
   const check = (name, ok, detail = []) => { results.push({ name, ok, detail }); console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}`); };
   for (const t of targets) { const e = load(t, 'errors.json'); check(`parity: no page errors (${t.name})`, !e.length, e); }
 
   // screens that must be identical in every flavour: same elements, text, styles and positions
-  for (const screen of ['sessions-row', 'actions', 'timeline', 'sidebar', 'storage-help']) {
-    for (const other of [win, ext]) {
+  for (const screen of ['sessions-row', 'actions', 'timeline', 'sidebar', 'engagement', 'summary', 'storage-help']) {
+    for (const other of [win, ext, web]) {
       const a = load(src, `${screen}.json`), b = load(other, `${screen}.json`);
       // capability-dependent elements may differ, but only as features.mjs declares
       const fa = load(src, 'features.json'), fb = load(other, 'features.json');
@@ -136,14 +157,21 @@ async function compare(targets) {
   }
   // capability list: same items in the same order everywhere; source and Windows identical
   const capsOf = (t) => load(t, 'settings-capabilities.json').nodes.filter((n) => n.tag === 'span' && n.text).map((n) => n.text);
-  check('parity: capability list has the same items in every flavour', JSON.stringify(capsOf(src)) === JSON.stringify(capsOf(ext)),
-    [`source: ${capsOf(src).join(' | ')}`, `extension: ${capsOf(ext).join(' | ')}`]);
-  const [fs1, fw, fe] = targets.map((t) => load(t, 'features.json'));
+  for (const t of [ext, web]) check(`parity: capability list has the same items (source vs ${t.name})`, JSON.stringify(capsOf(src)) === JSON.stringify(capsOf(t)),
+    [`source: ${capsOf(src).join(' | ')}`, `${t.name}: ${capsOf(t).join(' | ')}`]);
+  const [fs1, fw, fe, fweb] = targets.map((t) => load(t, 'features.json'));
   check('parity: source copy and Windows install have identical features', JSON.stringify(fs1) === JSON.stringify(fw));
-  check('parity: extension features come from features.mjs', fe.list?.length === fs1.list?.length && Object.keys(fe.caps).join() === Object.keys(fs1.caps).join());
-  // start menu: same structure and styles; text may differ only where features.mjs TEXT says so
-  const diffs = diffNodes(load(src, 'start-menu.json').nodes, load(ext, 'start-menu.json').nodes, { allowedText, ignoreBoxes: true });
-  check('parity: start menu differs only by features.mjs wording', !diffs.length, diffs);
+  for (const [t, f] of [[ext, fe], [web, fweb]]) check(`parity: ${t.name} features come from features.mjs`, f.list?.length === fs1.list?.length && Object.keys(f.caps).join() === Object.keys(fs1.caps).join());
+  // start menu: same structure and styles; text may differ only where features.mjs TEXT says so,
+  // and items may be missing only where a capability says so
+  for (const t of [ext, web]) {
+    const a = load(src, 'start-menu.json'), b = load(t, 'start-menu.json');
+    const diffs = JSON.stringify(a.needs) === JSON.stringify(b.needs) ? diffNodes(a.nodes, b.nodes, { allowedText, ignoreBoxes: true }) : [];
+    const ft = load(t, 'features.json');
+    const unexplained = (a.needs ?? []).filter((k) => !(b.needs ?? []).includes(k) && ft.caps[k] === true);
+    check(`parity: start menu differs from source only as features.mjs says (${t.name})`, !diffs.length && !unexplained.length,
+      [...diffs, ...unexplained.map((k) => `"${k}" item hidden but the capability is declared`)]);
+  }
 }
 
 // Compare two node lists; report the first differences in readable form.

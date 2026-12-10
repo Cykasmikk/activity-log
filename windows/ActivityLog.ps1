@@ -19,7 +19,6 @@ foreach ($d in @((Join-Path $Root 'node'), (Join-Path $Root 'ffmpeg\bin'))) { if
 if (Test-Path (Join-Path $Root 'ffmpeg\bin\ffmpeg.exe')) { $env:SP_FFMPEG_DIR = Join-Path $Root 'ffmpeg\bin' }
 $env:SP_APP_DATA = $cfg.dataDir
 $env:SP_FLAVOUR = 'windows'
-$env:SP_FEATURE_ASK = '0'                              # no AI model in the installed app yet
 $env:SP_VIEWER_PORT = "$port"
 New-Item -ItemType Directory -Force -Path $cfg.dataDir, (Join-Path $cfg.dataDir 'logs') | Out-Null
 

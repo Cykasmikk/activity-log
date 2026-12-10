@@ -1,0 +1,85 @@
+# Istio (v1 APIs only; no v1beta1/v1alpha3). Assumes the platform's ingress gateway runs in namespace
+# istio-ingress with service account istio-ingressgateway, and a Gateway "istio-ingress/activity-log-gateway"
+# terminates TLS for the regional host names (docs/jira-onboarding.md, story AL-5).
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: activity-log
+  namespace: activity-log
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  mtls:
+    mode: STRICT
+---
+# Only the ingress gateway (by mTLS identity) may call the app; probes need no identity.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: activity-log
+  namespace: activity-log
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/istio-ingress/sa/istio-ingressgateway"]   # adjust if the trust domain isn't cluster.local
+      to:
+        - operation:
+            ports: ["8080"]
+    - to:
+        - operation:
+            methods: ["GET", "HEAD"]
+            paths: ["/healthz", "/readyz"]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: activity-log
+  namespace: activity-log
+spec:
+  hosts:
+    - activity.REGION.corp.internal              # replaced by each overlay
+  gateways:
+    - istio-ingress/activity-log-gateway
+  http:
+    - name: activity-log
+      route:
+        - destination:
+            host: activity-log.activity-log.svc.cluster.local
+            port:
+              number: 80
+      timeout: 600s                              # Ask AI streams its answer; screenshots upload up to 7 MB
+      retries:
+        attempts: 2
+        retryOn: connect-failure,refused-stream  # only when the request never reached the app (safe for POST)
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: activity-log
+  namespace: activity-log
+spec:
+  host: activity-log.activity-log.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:                              # circuit breaker: bound what one pod is asked to hold
+      tcp:
+        maxConnections: 200
+        connectTimeout: 5s
+      http:
+        http1MaxPendingRequests: 100
+        http2MaxRequests: 200
+        maxRequestsPerConnection: 0
+        idleTimeout: 60s                         # below the app's 65 s keep-alive, so Envoy closes first
+    outlierDetection:
+      # one pod: only eject on gateway errors (pod unreachable), where ejecting changes nothing for users
+      consecutiveGatewayErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 100

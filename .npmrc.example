@@ -1,0 +1,14 @@
+# Artifactory npm (copy to .npmrc, which git ignores). The token is read from the environment, never stored here:
+#   export ARTIFACTORY_NPM_TOKEN=...   (Artifactory › Edit Profile › Generate Identity Token; read-only)
+# Activity Log has zero runtime dependencies; this only fetches the test driver (devDependency playwright-core).
+# GitLab CI writes the same settings from $ARTIFACTORY_NPM_URL (.gitlab-ci.yml, .npm-artifactory).
+registry=https://artifactory.corp.internal/artifactory/api/npm/npm-remote/
+//artifactory.corp.internal/artifactory/api/npm/npm-remote/:_authToken=${ARTIFACTORY_NPM_TOKEN}
+always-auth=true
+strict-ssl=true
+# internal CA (PEM) if Artifactory's certificate is signed by it:
+# cafile=/etc/pki/ca-trust/source/anchors/corp-ca.pem
+ignore-scripts=true
+fund=false
+audit=false
+update-notifier=false

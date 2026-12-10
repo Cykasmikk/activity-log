@@ -1,0 +1,135 @@
+# One pod: SQLite is a single-writer database on a ReadWriteOnce volume, so replicas stays 1.
+# OpenShift restricted-v2: no runAsUser/fsGroup here, OpenShift assigns them from the namespace range
+# (the image works with any UID in group 0). VKS/VCF (PSA "restricted"): add the components/vks component.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: activity-log
+  namespace: activity-log
+  labels:
+    app.kubernetes.io/name: activity-log
+    app.kubernetes.io/component: web
+spec:
+  replicas: 1
+  serviceName: activity-log-headless
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: activity-log
+        app.kubernetes.io/component: web
+        app: activity-log                      # Istio telemetry labels
+        version: v1
+        sidecar.istio.io/inject: "true"
+      annotations:
+        # sidecar up before the app starts, and kept up while the app drains on shutdown
+        proxy.istio.io/config: |
+          holdApplicationUntilProxyStarts: true
+          terminationDrainDuration: 25s
+    spec:
+      serviceAccountName: activity-log
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: harbor-pull-secret
+      terminationGracePeriodSeconds: 30        # preStop 5 s + app drain (AL_SHUTDOWN_GRACE_MS 15 s) + margin
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: activity-log
+          image: harbor.corp.internal/activity-log/activity-log-web:0000000   # overlays pin tag@digest (CI bumps it)
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http-web
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: activity-log-config
+            - secretRef:
+                name: activity-log-secrets
+          env:
+            - name: NODE_EXTRA_CA_CERTS          # internal CA for PingIdentity and LiteLLM (see the corp-ca volume)
+              value: /etc/ssl/certs/corp-ca.crt
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          startupProbe:
+            httpGet: { path: /healthz, port: http-web }
+            periodSeconds: 2
+            failureThreshold: 30
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: http-web }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet: { path: /readyz, port: http-web }   # 503 until OIDC discovery/JWKS load, and while draining
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]          # let Istio and the endpoints controller stop routing here first
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi                     # OCR (tesseract) on 6 MB screenshots
+              ephemeral-storage: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: corp-ca
+              mountPath: /etc/ssl/certs/corp-ca.crt
+              subPath: corp-ca.crt
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        # Internal CA bundle: ConfigMap "corp-ca-bundle", key ca-bundle.crt. On OpenShift label it
+        # config.openshift.io/inject-trusted-cabundle=true; on VKS publish it with trust-manager.
+        # Create it before the first deploy (see docs/jira-onboarding.md, story AL-4).
+        - name: corp-ca
+          projected:
+            defaultMode: 0444
+            sources:
+              - configMap:
+                  name: corp-ca-bundle
+                  optional: true
+                  items:
+                    - key: ca-bundle.crt
+                      path: corp-ca.crt
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: activity-log
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 20Gi

@@ -1,0 +1,16 @@
+# The app is a single pod (SQLite, ReadWriteOnce), so no budget can keep it up during a node drain.
+# maxUnavailable: 1 makes that explicit without blocking OpenShift/VKS node upgrades (minAvailable: 1 would
+# stall every drain). Evictions are safe: SIGTERM drains requests, saves the recording and closes SQLite.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: activity-log
+  namespace: activity-log
+  labels:
+    app.kubernetes.io/name: activity-log
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log

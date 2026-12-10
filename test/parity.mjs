@@ -14,7 +14,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const target = JSON.parse(process.argv[2]);
 const OUT = path.resolve(process.argv[3]);
 fs.mkdirSync(OUT, { recursive: true });
-const FIXTURE = path.join(HERE, 'fixtures/parity-session.json');
+const FIXTURE = path.join(HERE, 'fixtures/parity-session-v2.json');   // with people, engagements and a summary
 
 // Same browser binary, window size, colour scheme, time zone and locale for every flavour.
 const opts = { executablePath: fullChromium(), headless: true, viewport: { width: 1360, height: 900 }, colorScheme: 'dark',
@@ -54,7 +54,7 @@ async function snap(name, root, { exclude = [] } = {}) {
     const base = r0.getBoundingClientRect();
     const out = [];
     // Elements that need a capability (data-needs) are declared differences: listed, not compared.
-    const needs = [...r0.querySelectorAll('[data-needs]')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.dataset.needs);
+    const needs = [...(r0.matches('[data-needs]') ? [r0] : []), ...r0.querySelectorAll('[data-needs]')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => el.dataset.needs);
     const skip = (el) => exclude.some((sel) => el.matches(sel)) || el.hasAttribute('data-needs');
     const walk = (el, depth) => {
       if (skip(el)) return;
@@ -96,6 +96,14 @@ await page.waitForFunction(() => !S.loading && S.sessionMeta && !/Loading/.test(
 await snap('timeline', '#main');
 // 3. the sidebar for that session
 await snap('sidebar', '.side');
+// 3b. the session's Engagement and AI summary (saved in the file: no model needed to show them)
+await page.click('#viewSeg [data-view="engagement"]');
+await page.waitForSelector('#engBody .person', { timeout: 15000 });
+await snap('engagement', '#engageView');
+await page.click('#viewSeg [data-view="summary"]');
+await page.waitForSelector('#sumBody .sum-text', { timeout: 15000 });
+await snap('summary', '#summaryView');
+await page.click('#viewSeg [data-view="timeline"]');
 // 4. dialogs: storage guide (same everywhere) and the settings capability list
 await page.evaluate(() => openStorageHelp());
 await page.waitForSelector('#helpScrim:not([hidden])');

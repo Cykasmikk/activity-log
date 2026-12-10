@@ -10,6 +10,7 @@
 <meta name="theme-color" content="#0a0b0d">
 </head>
 <body>
+<a class="skip" href="#main">Skip to activity</a>
 <!-- Icon set (24px grid, 1.75 stroke). Referenced via <use href="#i-…">. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -66,14 +67,19 @@
     </div>
 
     <button class="btn" data-needs="install_app" id="installBtn" hidden title="Install Activity Log as an app: its own window, Start menu and taskbar icon"><svg class="ic"><use href="#i-download"/></svg>Install app</button>
+    <div class="account" id="account" hidden>
+      <span class="account-avatar" id="accountInitials" aria-hidden="true"></span>
+      <span class="account-name" id="accountName"></span>
+      <form class="account-out" id="signOutForm" method="post" hidden><button class="link" type="submit" id="signOutBtn">Sign out</button></form>
+    </div>
     <button class="icon-btn settings-btn" id="settingsBtn" title="Settings" aria-label="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
-    <button class="btn" data-needs="ask" id="askBtn" title="Ask the local AI about your activity (A)"><svg class="ic"><use href="#i-sparkle"/></svg>Ask AI</button>
+    <button class="btn" data-needs="ask" id="askBtn" title="Ask the AI about your activity (A)"><svg class="ic"><use href="#i-sparkle"/></svg>Ask AI</button>
 
     <span class="vr" aria-hidden="true"></span>
 
     <div class="rec" id="rec">
       <span class="rec-dot" aria-hidden="true"></span>
-      <span class="rec-text" id="recText" role="status" aria-live="polite">Checking…</span>
+      <span class="rec-text" id="recText">Checking…</span>
       <div class="rec-ctl">
         <button class="btn btn-sm" id="editBtn" hidden title="Add or remove windows while recording"><svg class="ic"><use href="#i-window"/></svg><span id="editLabel">Windows</span><span class="edit-count" id="editCount"></span></button>
         <button class="btn btn-sm btn-stop" id="stopBtn" hidden title="Stop recording (nothing new will be captured)"><svg class="ic ic-fill" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>Stop</button>
@@ -86,11 +92,11 @@
             <span class="m-icon"><svg class="ic"><use href="#i-monitor"/></svg></span>
             <span><b>Everything</b><small>All applications, plus microphone and speaker audio</small></span>
           </button>
-          <button role="menuitem" data-mode="pick">
+          <button role="menuitem" data-mode="pick" data-needs="pick_scope">
             <span class="m-icon"><svg class="ic"><use href="#i-window"/></svg></span>
             <span><b>Choose windows…</b><small>Pick from the apps open right now</small></span>
           </button>
-          <label class="menu-opt">
+          <label class="menu-opt" data-needs="typing">
             <input type="checkbox" id="typingOpt">
             <span><b>Also record what I type</b><small>Saved as plain text on this PC — including anything typed into password boxes. The action log hides password fields, but the recorder's database keeps them.</small></span>
           </label>
@@ -127,7 +133,7 @@
     <div class="side-foot"><kbd>/</kbd> Search <span data-needs="ask"><kbd>A</kbd> Ask</span> <kbd>Esc</kbd> Close</div>
   </aside>
 
-  <main class="main" id="main">
+  <main class="main" id="main" tabindex="-1">
     <div class="pagehead">
       <div>
         <div class="title-row">
@@ -136,6 +142,8 @@
             <button class="seg-btn" data-view="timeline" aria-pressed="true">Timeline</button>
             <button class="seg-btn" data-view="actions" aria-pressed="false">Actions</button>
             <button class="seg-btn" data-view="sessions" aria-pressed="false">Sessions</button>
+            <button class="seg-btn" data-view="engagement" aria-pressed="false">Engagement</button>
+            <button class="seg-btn" data-view="summary" aria-pressed="false">AI summary</button>
           </div>
         </div>
         <p class="pagesub" id="rangeTitle">Last hour</p>
@@ -146,7 +154,7 @@
         <div class="kpi"><dt id="statCapturesLabel">Screen captures</dt><dd id="statCaptures">–</dd></div>
       </dl>
     </div>
-    <div class="banner" id="banner" hidden></div>
+    <div class="banner" id="banner" role="status" hidden></div>
     <button class="new-pill" id="newPill" hidden><svg class="ic"><use href="#i-arrow-up"/></svg><span id="newCount">0</span> new events</button>
     <section id="sessionsView" class="sessions-view" hidden aria-label="Saved sessions">
       <div class="actions-bar">
@@ -159,7 +167,24 @@
         </div>
       </div>
       <p class="sessions-folder" id="sessionsFolder"></p>
+      <label class="set-check sess-opt" data-needs="profile_pictures"><input type="checkbox" id="noAvatars"> Leave out profile pictures when downloading JSON</label>
       <ol class="session-list" id="sessionList"></ol>
+    </section>
+    <section id="engageView" class="actions-view eng-view" hidden aria-label="Engagement">
+      <div class="actions-bar">
+        <span class="label" id="engCount"></span>
+        <span class="actions-note" id="engNote">People you messaged, posted to, followed or looked up, grouped by person. Found by the AI: check before relying on it.</span>
+        <div class="actions-tools"><button class="btn btn-sm" id="engBuild" type="button" hidden><svg class="ic"><use href="#i-sparkle"/></svg>Build summary and engagements</button></div>
+      </div>
+      <div class="eng-body" id="engBody"></div>
+    </section>
+    <section id="summaryView" class="actions-view sum-view" hidden aria-label="AI summary">
+      <div class="actions-bar">
+        <span class="label" id="sumTitle">AI summary</span>
+        <span class="actions-note">A short account of the session, written by the AI after recording stops. Check it against the Actions.</span>
+        <div class="actions-tools"><button class="btn btn-sm" id="sumBuild" type="button" hidden><svg class="ic"><use href="#i-sparkle"/></svg>Regenerate</button></div>
+      </div>
+      <div class="sum-body" id="sumBody"></div>
     </section>
     <section id="actionsView" class="actions-view" hidden aria-label="User actions">
       <div class="session-banner" id="sessionBanner" hidden>
@@ -184,7 +209,7 @@
 </div>
 
 <!-- Capture detail -->
-<aside class="drawer" id="detail" aria-hidden="true" aria-label="Capture detail">
+<aside class="drawer" id="detail" role="dialog" aria-modal="true" aria-labelledby="dApp" aria-hidden="true" inert>
   <div class="drawer-head">
     <div><div class="d-app" id="dApp"></div><div class="d-time" id="dTime"></div></div>
     <button class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
@@ -205,15 +230,15 @@
 </aside>
 
 <!-- Ask -->
-<aside class="drawer ask" id="ask" aria-hidden="true" aria-label="Ask about your activity">
+<aside class="drawer ask" id="ask" role="dialog" aria-modal="true" aria-labelledby="askTitle" aria-hidden="true" inert>
   <div class="drawer-head">
-    <div><div class="d-app"><svg class="ic ic-accent"><use href="#i-sparkle"/></svg>Ask about your activity</div><div class="d-time" id="askModel">Answers come from your local model; nothing leaves this PC.</div></div>
+    <div><div class="d-app" id="askTitle"><svg class="ic ic-accent" aria-hidden="true"><use href="#i-sparkle"/></svg>Ask about your activity</div><div class="d-time" id="askModel">Answers come from the AI model connected in Settings.</div></div>
     <button class="icon-btn" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
   </div>
   <div class="model-bar" id="modelBar" data-state="off">
     <span class="model-dot" aria-hidden="true"></span>
-    <span class="model-text" id="modelText">Local AI model is off</span>
-    <button class="btn btn-sm" id="modelBtn" type="button">Start</button>
+    <span class="model-text" id="modelText">No AI model connected</span>
+    <button class="btn btn-sm" id="modelBtn" type="button">Settings</button>
   </div>
   <div class="drawer-body">
     <div class="suggest" id="suggest">
@@ -224,10 +249,10 @@
       <button>Summarise any conversations I had in the last 30 minutes</button>
       <button>How long did I spend in each app this morning?</button>
     </div>
-    <div class="thread" id="thread"></div>
+    <div class="thread" id="thread" aria-label="Conversation"></div>
   </div>
   <form class="ask-form" id="askForm">
-    <textarea id="askInput" rows="2" placeholder="e.g. what was that error I saw in the terminal earlier?"></textarea>
+    <textarea id="askInput" rows="2" aria-label="Your question" placeholder="e.g. what was that error I saw in the terminal earlier?"></textarea>
     <button class="btn btn-primary" id="askSend">Ask</button>
   </form>
 </aside>
@@ -284,9 +309,31 @@
       <p class="set-help" id="setDefault"></p>
       <label class="set-check"><input type="checkbox" id="setMove" checked> Move my existing sessions to the new folder</label>
       </div>
+      <div class="set-ai" id="setAi">
+        <p class="set-label">AI model</p>
+        <p class="set-help">Engagement, AI summary and Ask AI use an OpenAI-compatible model: LiteLLM (or vLLM) for teams, or Ollama on this computer for testing (<code>http://localhost:11434/v1</code>). What those features need from your activity is sent to this model.</p>
+        <div class="set-grid">
+          <label for="aiUrl">Address</label><input id="aiUrl" type="url" aria-describedby="aiMsg" spellcheck="false" autocomplete="off" placeholder="https://litellm.example.com/v1">
+          <label for="aiKey">Key</label><input id="aiKey" type="password" autocomplete="off" placeholder="none">
+          <label for="aiModel">Model</label><input id="aiModel" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. qwen3.8:27b">
+          <label for="aiVision">Model that sees pictures</label><input id="aiVision" type="text" spellcheck="false" autocomplete="off" placeholder="same as above">
+        </div>
+        <label class="set-check"><input type="checkbox" id="aiLocal"> This model runs on this computer</label>
+        <div class="set-row set-ai-tools">
+          <button class="btn btn-sm" id="aiTest" type="button">Test</button>
+          <button class="btn btn-sm" id="aiSave" type="button">Save model</button>
+          <button class="btn btn-sm" id="aiClear" type="button">Disconnect</button>
+          <span class="set-ai-msg" id="aiMsg" role="status"></span>
+        </div>
+      </div>
+      <div class="set-plat" id="setPlat" hidden>
+        <p class="set-label">Sites and apps</p>
+        <p class="set-help">The AI decides which ones are places where people talk to or publish to other people (these feed Engagement). Switch any it got wrong; your choice is kept.</p>
+        <ul class="plat-list" id="platList"></ul>
+      </div>
       <p class="set-label set-caps-title">What this version can do</p>
       <ul class="set-caps" id="setCaps"></ul>
-      <p class="set-warn" id="setWarn" hidden></p>
+      <p class="set-warn" id="setWarn" role="alert" hidden></p>
     </div>
     <div class="picker-foot">
       <button class="btn" id="setReset" type="button">Use default</button>
@@ -319,7 +366,13 @@
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
-<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="toast" id="toast" aria-hidden="true" hidden></div>
+<div class="auth-alert" id="authAlert" role="alert" hidden>
+  <svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg>
+  <p><span id="authAlertText">Your sign-in has expired.</span><small>Nothing recorded so far is lost.</small></p>
+  <button class="btn btn-sm btn-primary" id="authSignIn" type="button">Sign in again</button>
+</div>
+<div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
 <script src="/app.js"></script>
 </body>
 </html>

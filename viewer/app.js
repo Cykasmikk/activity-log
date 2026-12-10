@@ -49,8 +49,32 @@ function ago(t) {
   return `${fmtDur(s * 1000)} ago`;
 }
 const truncate = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
-const api = async (path, opts) => {
+const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Every request goes through net(): a server that signs people in (the web container) answers 401
+// "not signed in" once a sign-in has expired. That shows one clear prompt instead of a broken page.
+// Servers without sign-in never send it, so nothing changes for them.
+async function net(path, opts) {
   const r = await fetch(path, opts);
+  if (r.status === 401) r.clone().json().then((j) => { if (j?.error === 'not signed in') signedOut(); }).catch(() => {});
+  return r;
+}
+function signedOut() {
+  if (S.signedOut) return;
+  S.signedOut = true;
+  $('#authAlert').hidden = false;
+  if (SHARE.stream) stopShare();
+}
+function signedIn() {
+  if (!S.signedOut) return;
+  S.signedOut = false; $('#authAlert').hidden = true;
+}
+$('#authSignIn').addEventListener('click', () => {
+  const to = S.account?.signIn;
+  if (to) location.assign(`${to}?return=${encodeURIComponent(location.pathname + location.search)}`);
+  else location.reload();
+});
+const api = async (path, opts) => {
+  const r = await net(path, opts);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
   return j;
@@ -58,17 +82,22 @@ const api = async (path, opts) => {
 // Feed pages: the server says how far back its answer really reaches (X-Feed-More-Before) when
 // older data exists. In focus mode the list itself can be short even though there is more.
 const feedApi = async (path) => {
-  const r = await fetch(path);
+  const r = await net(path);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
   const more = r.headers.get('X-Feed-More-Before');
   S.cursor = more ? new Date(more) : null;
   return j;
 };
-const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify(body) });
+const post = (path, body) => net(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify(body) });
 
+// Screen readers hear status changes through one polite live region (the toast itself is visual only).
+function announce(msg) {
+  const a = $('#announcer'); if (!a || !msg) return;
+  a.textContent = ''; clearTimeout(announce.t); announce.t = setTimeout(() => (a.textContent = msg), 60);
+}
 function toast(msg, ms_ = 2600) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  const t = $('#toast'); t.textContent = msg; t.hidden = false; announce(msg);
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms_);
 }
 
@@ -169,7 +198,7 @@ async function loadInitial() {
     S.canLoadMore = S.mode === 'live' || !!S.cursor;
     setBanner(null);
   } catch (e) { setBanner(e.message, true); }
-  S.loading = false; render();
+  S.loading = false; $('#timeline').setAttribute('aria-busy', 'false'); render();
   if (S.view === 'actions') loadActions();
 }
 
@@ -204,52 +233,55 @@ async function poll() {
 // ------------------------------------------------------------------ status / recording control
 async function refreshStatus() {
   let st;
-  try { st = await api('/api/status'); } catch { st = { reachable: false, recording: false, viewerDown: true }; }
+  try { st = await api('/api/status'); signedIn(); } catch { st = { reachable: false, recording: false, viewerDown: true, signedOut: S.signedOut }; }
+  if (S.status && !st.viewerDown && !!S.status.recording !== !!st.recording && !recAction) announce(st.recording ? 'Recording started' : 'Recording stopped');
   S.status = st;
+  if (!st.viewerDown) S.account = st.account ?? null;
+  renderAccount();
   applyFlavour(st.features);
   renderRecControl();
   $('#askBtn').title = 'Ask the local AI about your activity (A)';
-  $('#askModel').textContent = 'Answers come from your local model; nothing leaves this PC.';
+  $('#askModel').textContent = !st.ai || st.ai.local ? 'Answers come from a model on this computer; nothing leaves it.'
+    : `Answers come from ${st.ai.model} at ${st.ai.where}: your question and the activity it looks up are sent there.`;
   renderModelBar();
   if (!S.events.size && !S.loading) render();      // refresh empty-state wording
 }
 
+// ---- signed-in person ---------------------------------------------------------
+// Only a server that signs people in sends status.account ({ name, signOut, signIn }); every other
+// copy leaves it out, so the badge never shows there.
+function renderAccount() {
+  const a = S.account, box = $('#account');
+  box.hidden = !a?.name;
+  if (!a?.name) return;
+  $('#accountName').textContent = a.name;
+  $('#accountName').title = `Signed in as ${a.name}`;
+  $('#accountInitials').textContent = initials(a.name);
+  const f = $('#signOutForm');
+  f.hidden = !a.signOut;
+  if (a.signOut) f.setAttribute('action', a.signOut);
+  $('#signOutBtn').setAttribute('aria-label', `Sign out ${a.name}`);
+}
+
 // ---- local AI model (Ollama) ----------------------------------------------
 let asking = false;
-let modelAction = null;                     // 'start' | 'stop' while in flight (this tab)
 function renderModelBar() {
   const st = S.status ?? {}, bar = $('#modelBar'), btn = $('#modelBtn'), txt = $('#modelText');
-  const busy = modelAction ?? (st.ollama_busy === 'starting' ? 'start' : st.ollama_busy === 'stopping' ? 'stop' : null);
-  const can = st.can_control !== false && !st.viewerDown;
-  if (busy) {
-    bar.dataset.state = 'busy';
-    txt.replaceChildren(busy === 'start' ? 'Starting the local AI model…' : 'Stopping the local AI model…');
-    btn.hidden = true;
-  } else if (st.ollama) {
-    bar.dataset.state = 'on';
-    txt.replaceChildren('Local AI model is running', h('small', {}, 'Uses up to ~22 GB of GPU memory while answering. Stop it before gaming.'));
-    btn.hidden = !can; btn.textContent = 'Stop';
-  } else {
-    bar.dataset.state = 'off';
-    txt.replaceChildren('Local AI model is off', h('small', {}, 'Starting it uses up to ~22 GB of GPU memory. It runs only on this PC.'));
-    btn.hidden = !can; btn.textContent = 'Start';
+  if (st.ai) {                       // a model the backend reaches over the network (LiteLLM, vLLM, Ollama /v1)
+    const ai = st.ai, where = ai.local ? 'on this computer' : `at ${ai.where}`;
+    bar.dataset.state = ai.up ? 'on' : 'off'; btn.hidden = true;
+    txt.replaceChildren(ai.up ? `AI model: ${ai.model}` : 'AI model isn’t answering',
+      h('small', {}, ai.up ? (ai.hasModel === false ? `Connected ${where}, but it doesn’t list “${ai.model}”.` : `Connected ${where}.`) : `Tried ${ai.where}: ${ai.error ?? 'no answer'}.`));
+    $('#askSend').disabled = asking || !ai.up;
+    $('#askInput').placeholder = ai.up ? 'e.g. what was I working on this morning?' : 'The AI model isn’t answering';
+    return;
   }
-  $('#askSend').disabled = asking || !st.ollama || !!busy;
-  $('#askInput').placeholder = st.ollama ? 'e.g. who did I message this morning?' : 'Start the local AI model to ask questions';
+  bar.dataset.state = 'off'; btn.hidden = false; btn.textContent = 'Settings';
+  txt.replaceChildren('No AI model connected', h('small', {}, 'Connect one in Settings › AI model.'));
+  $('#askSend').disabled = true;
+  $('#askInput').placeholder = 'Connect an AI model in Settings to ask questions';
 }
-async function setModel(action) {
-  modelAction = action; renderModelBar();
-  try {
-    const r = await post('/api/ollama', { action });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
-    toast(action === 'start' ? 'Local AI model is ready' : 'Local AI model stopped; GPU memory freed');
-  } catch (e) {
-    toast(`Couldn’t ${action} the AI model: ${e.message}`, 6000);
-  }
-  modelAction = null;
-  await refreshStatus();
-}
-$('#modelBtn').addEventListener('click', () => setModel(S.status?.ollama ? 'stop' : 'start'));
+$('#modelBtn').addEventListener('click', () => { closeAll(); openSettings(); });
 
 // ---- recording control ----------------------------------------------------
 let recAction = null;                       // 'start' | 'stop' while in flight (this tab)
@@ -267,7 +299,8 @@ function renderRecControl() {
   const only = st.active?.only || [];
   rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : 'off');
 
-  if (st.viewerDown) text.textContent = 'Viewer server stopped — run node sp-viewer.mjs';
+  if (st.signedOut) text.textContent = 'Signed out';
+  else if (st.viewerDown) text.textContent = 'Viewer server stopped — run node sp-viewer.mjs';
   else if (busy === 'start') text.textContent = 'Starting recorder…';
   else if (busy === 'stop') text.textContent = 'Stopping…';
   else if (busy === 'restart') text.textContent = 'Switching windows…';
@@ -278,6 +311,8 @@ function renderRecControl() {
     text.title = (only.length ? `Only windows matching: ${only.join(', ')}${st.active.audio_off ? ' · audio off' : ''}` : 'All apps, plus mic & speaker audio')
       + (st.active?.typing ? ' · typed text is recorded' : '');
   } else { text.textContent = 'Not recording'; text.title = ''; }
+  if (st.recording && sharesScreen() && !SHARE.stream && !busy)
+    text.textContent += st.sharing ? ' · shared from another window' : ' · waiting for the screen share';
 
   const controllable = (st.demo || st.can_control) && !st.viewerDown;
   stop.hidden = !controllable || !st.recording || !!busy;
@@ -310,6 +345,7 @@ async function setRecording(action, mode, apps) {
     S.pendingName = null;
     const screenshots = $('#shotsOpt').checked;
     if (action === 'start') localStorage.setItem('sp.shots', screenshots ? '1' : '');
+    if (action === 'start' && sharesScreen()) await startShare();      // throws if the share dialog is cancelled
     const r = await post('/api/recording', { action, mode, ...(action === 'restart' ? {} : { typing }), ...(action === 'start' ? { screenshots } : {}),
       ...(apps ? { apps } : {}), ...(name ? { name } : {}) });
     if (action === 'start') $('#sessionName').value = '';
@@ -320,13 +356,79 @@ async function setRecording(action, mode, apps) {
       if (!ok) throw new Error('the recorder didn’t report in within a minute — check %USERPROFILE%\\.screenpipe\\recorder.log.err');
       const only = S.status.active?.only || [];
       toast(action === 'restart' ? `Now recording ${onlyLabel(only)}` : only.length ? `Recording ${onlyLabel(only)} only — other apps and audio are ignored` : 'Recording everything');
-    } else { toast('Recording stopped — session saved (see Sessions)'); if (S.view === 'sessions') loadSessions(); }
+    } else { stopShare(); toast('Recording stopped — session saved (see Sessions)'); if (S.view === 'sessions') loadSessions(); }
   } catch (e) {
+    if (action === 'start') stopShare();
     toast(`Couldn’t ${action} recording: ${e.message}`, 6000);
   }
   recAction = null;
   await refreshStatus();
   if (S.mode === 'live') render();
+}
+
+// ---- screen-share recorder (backends whose features.capture is 'screen-share') ---------------
+// The page records what you share: every 2 s it looks at a small copy of the picture and, when it
+// has changed (or the shared window's title has), sends a full frame to /api/capture. The server
+// reads its text and keeps the picture only if "Keep screenshots" is on. A heartbeat every 15 s
+// tells the server the share is still live; without it the server ends the session.
+const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false };
+const sharesScreen = () => S.status?.features?.capture === 'screen-share';
+async function startShare() {
+  if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser can’t share its screen');
+  let stream;
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2 }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
+  catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'choose a screen, window or tab to share' : e.message); }
+  stopShare();
+  const track = stream.getVideoTracks()[0];
+  const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
+  await video.play().catch(() => {});
+  Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0 });
+  track.addEventListener('ended', () => { if (SHARE.stream === stream && S.status?.recording) setRecording('stop'); });
+  SHARE.timer = setInterval(shareTick, 2000);
+  setTimeout(shareTick, 600);
+}
+function stopShare() {
+  clearInterval(SHARE.timer); SHARE.timer = null;
+  SHARE.stream?.getTracks().forEach((t) => t.stop());
+  SHARE.stream = null; SHARE.video = null;
+}
+function shareLabel(track) {
+  const kind = track.getSettings?.().displaySurface;
+  const raw = (track.label || '').trim();
+  // Chrome labels a whole screen "screen:0:0"; a window or tab by its title
+  const title = /^(screen|window|web-contents-media-stream):/i.test(raw) || /^[\w+/=-]{16,}$/.test(raw) || !raw ? '' : raw;   // ids aren't titles
+  return { surface: kind || 'monitor', title: kind === 'monitor' ? 'Entire screen' : title || (kind === 'browser' ? 'Browser tab' : 'Shared window') };
+}
+async function shareTick() {
+  const v = SHARE.video, track = SHARE.stream?.getVideoTracks()[0];
+  if (!v || !track || SHARE.sending || !v.videoWidth) return;
+  const { surface, title } = shareLabel(track);
+  // a 96x54 grey copy is enough to tell whether anything visible changed: a few words typed
+  // change a handful of its cells clearly, video noise changes many cells a little
+  const W = 96, H = 54, small = new OffscreenCanvas(W, H), sx = small.getContext('2d', { willReadFrequently: true });
+  sx.drawImage(v, 0, 0, W, H);
+  const px = sx.getImageData(0, 0, W, H).data, grey = new Uint8Array(W * H);
+  for (let i = 0; i < grey.length; i++) grey[i] = (px[i * 4] * 3 + px[i * 4 + 1] * 6 + px[i * 4 + 2]) / 10;
+  let cells = 0;
+  if (SHARE.last) for (let i = 0; i < grey.length; i++) if (Math.abs(grey[i] - SHARE.last[i]) > 24) cells++;
+  const now = Date.now();
+  const changed = !SHARE.last || title !== SHARE.label || cells >= 4 || now - SHARE.sentAt > 5 * 60_000;
+  if (!changed && now - SHARE.beatAt < 15_000) return;
+  SHARE.sending = true;
+  try {
+    let body = null;
+    if (changed) {
+      const scale = Math.min(1, 1600 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
+    }
+    const r = await net('/api/capture', { method: 'POST', body, headers: { 'X-SP-Viewer': '1', 'Content-Type': body ? 'image/jpeg' : 'text/plain',
+      'X-AL-Title': encodeURIComponent(title), 'X-AL-Surface': surface } });
+    if (r.status === 409) { stopShare(); refreshStatus(); return; }          // the session ended on the server
+    SHARE.beatAt = now;
+    if (changed && r.ok) { SHARE.last = grey; SHARE.label = title; SHARE.sentAt = now; }
+  } catch { /* offline for a moment: the next tick retries */ }
+  finally { SHARE.sending = false; }
 }
 
 // ---- window picker ("choose what to record", like Teams' share-a-window) ----
@@ -440,13 +542,20 @@ $('#pickerCancel').addEventListener('click', closePicker);
 $('#pickerScrim').addEventListener('click', (e) => { if (e.target === e.currentTarget) closePicker(); });
 $('#pickerScrim').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.stopPropagation(); closePicker(); }
-  if (e.key === 'Tab') {                                 // keep focus inside the dialog
-    const f = [...$('#pickerScrim').querySelectorAll('button:not([disabled]), input')].filter((x) => x.offsetParent);
-    const i = f.indexOf(document.activeElement);
-    if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); }
-    else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); }
-  }
 });
+// Keep Tab inside whichever dialog is on top (storage help, settings, window picker, or a drawer).
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return;
+  const top = ['#helpScrim', '#settingsScrim', '#pickerScrim'].map((q) => $(q)).find((x) => !x.hidden) ?? document.querySelector('.drawer.open');
+  if (!top) return;
+  const f = [...top.querySelectorAll(FOCUSABLE)].filter((x) => x.getClientRects().length && !x.closest('[hidden], [inert]'));
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (i < 0) { (e.shiftKey ? f[f.length - 1] : f[0]).focus(); e.preventDefault(); }
+  else if (e.shiftKey && i === 0) { f[f.length - 1].focus(); e.preventDefault(); }
+  else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); }
+}, true);
 $('#pickerStart').addEventListener('click', () => {
   const apps = [...PK.sel.values()];
   closePicker();
@@ -576,8 +685,11 @@ function snippet(text, needle, n = 260) {
 function rowEl(r, needle) {
   const ev = r.ev;
   const time = h('span', { class: 't', title: new Date(r.t).toLocaleString() }, fmtTimeS(r.t));
+  const toggle = (el) => el.setAttribute('aria-expanded', String(el.classList.toggle('open')));
   const quote = (txt, opts = {}) => h('span', { class: 'q', title: 'Click to expand',
-    onclick: (e) => { e.stopPropagation(); e.currentTarget.classList.toggle('open'); }, ...opts }, hl(txt, needle));
+    ...(opts.onclick === null ? {} : { role: 'button', tabindex: '0', 'aria-expanded': 'false',
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggle(e.currentTarget); } } }),
+    onclick: (e) => { e.stopPropagation(); toggle(e.currentTarget); }, ...opts }, hl(txt, needle));
   let ic, body, cls = r.type;
   switch (r.type) {
     case 'nav':
@@ -651,7 +763,8 @@ function sessionEl(s, rows, needle, isNow) {
     if (uniq.length) {
       body.append(h('div', { class: 'strip' }, uniq.slice(-24).reverse().map((f) =>
         h('img', { src: frameSrc(f), loading: 'lazy', alt: `Capture at ${fmtTimeS(f.time)}`, title: `${fmtTimeS(f.time)} · ${winName(f.window, f.app) || name}`,
-          onclick: () => openDetail(f.id) }))));
+          role: 'button', tabindex: '0', onclick: () => openDetail(f.id),
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(f.id); } } }))));
     }
   }
   const shown = rows.slice().reverse();                 // newest first
@@ -666,8 +779,9 @@ function sessionEl(s, rows, needle, isNow) {
   return wrap;
 }
 
+const skeletons = (n, tag = 'div') => Array.from({ length: n }, () => h(tag, { class: 'skeleton', 'aria-hidden': 'true' }));
 function renderSkeleton() {
-  $('#timeline').replaceChildren(...Array.from({ length: 5 }, () => h('div', { class: 'skeleton' })));
+  $('#timeline').replaceChildren(...skeletons(5)); $('#timeline').setAttribute('aria-busy', 'true');
   $('#moreBtn').hidden = true;
 }
 
@@ -828,7 +942,8 @@ function actionJson() {
 function renderActions() {
   const box = $('#actionList'), pre = $('#actionJson');
   const needle = S.filter.trim().toLowerCase();
-  if (!S.actions) { box.replaceChildren(...Array.from({ length: 4 }, () => h('li', { class: 'skeleton' }))); return; }
+  box.setAttribute('aria-busy', String(!S.actions));
+  if (!S.actions) { box.replaceChildren(...skeletons(4, 'li')); return; }
   const list = visibleActions();
   $('#actionCount').textContent = S.actions.error ? '' : `${list.length} action${list.length === 1 ? '' : 's'}`;
   if (S.jsonView) { pre.textContent = actionJson(); }
@@ -840,10 +955,11 @@ function renderActions() {
     const day = fmtDay(x.time);
     if (day !== lastDay) { rows.push(h('li', { class: 'day' }, day)); lastDay = day; }
     const verb = x.action === 'switched_away' ? 'Switched' : (x.summary.match(/^(Sent to \S+?:|\S+ replied:|\S+( to)?)/) || [''])[0];
-    rows.push(h('li', { class: `ev act-row ${ACTION_CLS[x.action] ?? 'act'}` },
+    rows.push(h('li', { class: `ev act-row ${ACTION_CLS[x.action] ?? 'act'}`, 'data-time': x.time },
       h('span', { class: 't', title: new Date(x.time).toLocaleString() }, fmtTimeS(x.time)),
       h('span', { class: 'i' }, icon(ACTION_ICON[x.action] ?? 'cursor')),
       h('span', { class: 's' }, h('span', { class: 'v' }, verb), hl(x.summary.slice(verb.length), needle),
+        x.seen ? h('span', { class: 'act-seen', title: 'Read off the shared screen by the AI model, not recorded keystrokes or clicks. Check the screenshot if it matters.' }, 'seen on screen') : '',
         x.url && x.action === 'navigated' ? h('span', { class: 'x' }, hl(x.url, needle)) : '',
         (x.action === 'ai_reply' || x.action === 'sent_message') && x.text && x.text.length > 240
           ? h('details', { class: 'act-more' }, h('summary', {}, 'Show full message'), h('div', { class: 'act-full' }, hl(x.text, needle))) : ''),
@@ -857,10 +973,15 @@ function setView(v) {
   document.querySelectorAll('#viewSeg [data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
   $('#main').classList.toggle('view-actions', v === 'actions');
   $('#main').classList.toggle('view-sessions', v === 'sessions');
+  $('#main').classList.toggle('view-engagement', v === 'engagement');
+  $('#main').classList.toggle('view-summary', v === 'summary');
   $('#actionsView').hidden = v !== 'actions';
   $('#sessionsView').hidden = v !== 'sessions';
+  $('#engageView').hidden = v !== 'engagement';
+  $('#summaryView').hidden = v !== 'summary';
   if (v === 'actions') { renderActions(); loadActions(); }
   if (v === 'sessions') loadSessions();
+  if (v === 'engagement' || v === 'summary') { renderEngagement(); renderSummary(); loadEngagement(); }
   if (S.mode === 'session') setBanner();
 }
 
@@ -871,12 +992,15 @@ const SS = { list: [], sel: new Set(), current: null, folder: '' };
 const fmtSpan = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const sessLabel = (s) => s.name || `Session ${new Date(s.started_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`;
 async function loadSessions() {
+  if (!SS.loaded) { SS.loaded = true; $('#sessionList').setAttribute('aria-busy', 'true'); $('#sessionList').replaceChildren(...skeletons(3, 'li')); }
   try {
     const j = await api('/api/sessions');
     SS.list = j.sessions || []; SS.current = j.current; SS.folder = j.folder;
     for (const id of [...SS.sel]) if (!SS.list.some((s) => s.id === id)) SS.sel.delete(id);
     renderSessions();
-  } catch (e) { $('#sessionList').replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load sessions'), h('p', {}, e.message))); }
+  } catch (e) { $('#sessionList').replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load sessions'), h('p', {}, e.message),
+    h('button', { class: 'btn', type: 'button', onclick: loadSessions }, 'Try again'))); }
+  $('#sessionList').setAttribute('aria-busy', 'false');
 }
 function renderSessions() {
   const box = $('#sessionList');
@@ -919,7 +1043,9 @@ function renderSessions() {
 async function saveFile(e) {
   e.preventDefault();
   try {
-    const r = await fetch(e.currentTarget.href);
+    let href = e.currentTarget.getAttribute('href');
+    if (/\.json$/.test(href) && $('#noAvatars')?.checked) href += '?avatars=0';     // "Leave out profile pictures"
+    const r = await net(href);
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
     const cd = r.headers.get('Content-Disposition') ?? '';
     const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? cd.match(/filename="([^"]+)"/)?.[1] ?? 'activity-log.json');
@@ -957,7 +1083,7 @@ function renameSession(s, nm) {
 }
 async function deleteSession(s) {
   if (!confirm(`Delete “${sessLabel(s)}”? Its .json and .txt files are removed. The recording itself stays in screenpipe.`)) return;
-  const r = await fetch(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
+  const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
   toast(r.ok ? 'Session deleted' : `Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
   SS.sel.delete(s.id); loadSessions();
 }
@@ -966,7 +1092,7 @@ function openSessions(ids) {
   S.openSessions = ids; S.sessionMeta = null;
   S.mode = 'session'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = '';
   $('#liveBtn').setAttribute('aria-pressed', 'false');
-  if (S.view === 'sessions') setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); }
+  if (S.view === 'sessions') setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
   loadSessionTimeline();
 }
 async function openLastSession() {
@@ -1068,7 +1194,7 @@ function renderSessionBanner() {
     : list.length === 1 ? `Viewing session “${sessLabel(list[0])}” · ${fmtDay(list[0].started_at)}${list[0].imported ? ' · imported' : ''}`
     : `Viewing ${list.length} sessions together, in time order`;
 }
-function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }
+function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
 $('#sessionBack').addEventListener('click', closeSessions);
 $('#openSelBtn').addEventListener('click', () => openSessions([...SS.sel].sort()));
 $('#openAllBtn').addEventListener('click', () => openSessions(SS.list.map((s) => s.id).sort()));
@@ -1078,7 +1204,7 @@ $('#importFile').addEventListener('change', async (e) => {
   let ok = 0; const errs = [];
   for (const f of files) {
     try {
-      const r = await fetch('/api/sessions/import', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: await f.text() });
+      const r = await net('/api/sessions/import', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: await f.text() });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       ok++;
@@ -1094,14 +1220,15 @@ function setBanner(msg, warn) {
   b.className = 'banner' + (warn ? ' warn' : '');
   if (warn) {
     b.replaceChildren(h('span', {}, icon('alert'), msg === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to show yet.' : msg),
-      h('button', { class: 'btn btn-small', onclick: loadInitial }, 'Retry'));
+      h('button', { class: 'btn btn-sm', onclick: loadInitial }, 'Retry'));
+    announce(b.textContent.replace(/Retry$/, ''));
   } else if (S.mode === 'day') {
-    b.replaceChildren(h('span', {}, `Showing ${fmtDay(dayBounds(S.day)[0])}`), h('button', { class: 'btn btn-small', onclick: goLive }, 'Back to live'));
+    b.replaceChildren(h('span', {}, `Showing ${fmtDay(dayBounds(S.day)[0])}`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Back to live'));
   } else if (S.mode === 'session') {
     if (S.view === 'actions') { b.hidden = true; return; }        // the Actions view has its own session banner
-    b.replaceChildren(h('span', {}, icon('inbox'), sessionBannerText()), h('button', { class: 'btn btn-small', onclick: closeSessions }, 'Back to live'));
+    b.replaceChildren(h('span', {}, icon('inbox'), sessionBannerText()), h('button', { class: 'btn btn-sm', onclick: closeSessions }, 'Back to live'));
   } else if (S.mode === 'search') {
-    b.replaceChildren(h('span', {}, `Results for “${S.query}” across the last 7 days`), h('button', { class: 'btn btn-small', onclick: goLive }, 'Clear search'));
+    b.replaceChildren(h('span', {}, `Results for “${S.query}” across the last 7 days`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Clear search'));
   }
   b.hidden = false;
 }
@@ -1132,14 +1259,14 @@ let lastFocus = null;
 function openDrawer(sel) {
   lastFocus = document.activeElement;
   document.querySelectorAll('.drawer.open').forEach((d) => d.id !== sel.slice(1) && closeDrawer(d));
-  const d = $(sel); d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); $('#scrim').hidden = false;
+  const d = $(sel); d.inert = false; d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); $('#scrim').hidden = false;
   (d.querySelector('textarea') || d.querySelector('[data-close]')).focus();
 }
-function closeDrawer(d) { d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); }
+function closeDrawer(d) { d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); d.inert = true; }
 function closeAll() {
   document.querySelectorAll('.drawer.open').forEach(closeDrawer);
   $('#scrim').hidden = true;
-  lastFocus?.focus?.();
+  (lastFocus && lastFocus !== document.body && lastFocus.isConnected ? lastFocus : $('#main')).focus?.({ preventScroll: true });
 }
 
 // ------------------------------------------------------------------ ask (local LLM)
@@ -1150,6 +1277,8 @@ function friendlyStep(s) {
   const win = a.minutes_ago ? ` (last ${a.minutes_ago >= 120 ? Math.round(a.minutes_ago / 60) + ' h' : a.minutes_ago + ' min'})` : '';
   if (m[1] === 'my_actions') return `Reading what you did${a.kind && a.kind !== 'all' ? ` (${a.kind})` : ''}${win}`;
   if (m[1] === 'activity_summary') return `Getting an activity overview${win}${a.app_name ? ' for ' + appName(a.app_name) : ''}`;
+  if (m[1] === 'my_engagements') return a.person ? `Looking up your engagements with ${a.person}${win}` : `Looking up who you engaged with${win}`;
+  if (m[1] === 'search_screen_text') return a.query ? `Searching the screen for “${a.query}”${win}` : `Looking at what was on screen${win}`;
   if (m[1] === 'search_screen_history') {
     const what = a.query ? `searching for “${a.query}”` : 'looking at recent activity';
     const kind = a.content_type && a.content_type !== 'all' ? ` in ${a.content_type}` : '';
@@ -1231,7 +1360,7 @@ async function ask(question) {
   const steps = h('ul', { class: 'steps' });
   const body = h('div', {}, h('span', { class: 'typing' }, h('i'), h('i'), h('i')));
   const meta = h('div', { class: 'meta' });
-  const a = h('div', { class: 'msg-a' }, steps, body, meta);
+  const a = h('div', { class: 'msg-a', 'aria-busy': 'true' }, steps, body, meta);
   thread.append(h('div', { class: 'msg-q' }, question), a);
   a.scrollIntoView({ block: 'end' });
   const t0 = Date.now();
@@ -1253,7 +1382,7 @@ async function ask(question) {
         if (m.step) steps.append(h('li', {}, friendlyStep(m.step)));
         if (m.result && steps.lastChild) steps.lastChild.append(h('span', { style: 'color:var(--text-3)' }, ` →${m.result.replace(/\(of (\d+)\)/, 'of $1')}`));
         if (m.answer) { body.replaceChildren(md(m.answer)); gotAnswer = true; }
-        if (m.error) { body.replaceChildren(h('span', { class: 'err' }, m.error)); if (m.code === 'ollama_off') refreshStatus(); }
+        if (m.error) { body.replaceChildren(h('span', { class: 'err' }, m.error)); if (m.code === 'ai_off') refreshStatus(); }
         if (m.meta) meta.textContent = m.meta;
         a.scrollIntoView({ block: 'end' });
       }
@@ -1264,6 +1393,8 @@ async function ask(question) {
     body.replaceChildren(h('span', { class: 'err' }, `Couldn’t get an answer: ${e.message}`));
   }
   clearTimeout(slow);
+  a.setAttribute('aria-busy', 'false');
+  announce(body.querySelector('.err') ? body.textContent : `Answer: ${truncate(body.textContent.replace(/\s+/g, ' ').trim(), 600)}`);
   asking = false; renderModelBar();
 }
 
@@ -1290,7 +1421,7 @@ $('#liveBtn').addEventListener('click', goLive);
 $('#dayPick').max = new Date().toLocaleDateString('en-CA');
 $('#dayPick').addEventListener('change', (e) => goDay(e.target.value));
 $('#moreBtn').addEventListener('click', loadEarlier);
-$('#newPill').addEventListener('click', () => { window.scrollTo({ top: 0, behavior: 'smooth' }); render(); });
+$('#newPill').addEventListener('click', () => { window.scrollTo({ top: 0, behavior: motionOK() ? 'smooth' : 'auto' }); render(); $('#main').focus({ preventScroll: true }); });
 window.addEventListener('scroll', () => { if (S.pending && window.scrollY < 80) render(); }, { passive: true });
 $('#viewSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
 $('#jsonBtn').addEventListener('click', () => {
@@ -1343,9 +1474,10 @@ async function openSettings() {
   ST.lastFocus = document.activeElement;
   $('#settingsScrim').hidden = false;
   $('#setWarn').hidden = true;
+  loadAiSettings();
   try {
     ST.cur = await api('/api/settings');
-    const browser = ST.cur.storage === 'browser';
+    const browser = ST.cur.storage !== 'folder';            // kept by the app itself: nothing to choose
     $('#setBrowser').hidden = !browser; $('#setFolder').hidden = browser;
     $('#setSave').hidden = $('#setReset').hidden = browser; $('#setCancel').textContent = browser ? 'Close' : 'Cancel';
     if (browser) { $('#setUsage').textContent = ST.cur.usage != null ? `Using ${fmtBytes(ST.cur.usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity.` : ''; return; }
@@ -1462,9 +1594,221 @@ function renderCapabilities() {
   box.replaceChildren(...f.list.map(({ key, label }) => {
     const v = f.caps[key];
     return h('li', { class: v === true ? 'yes' : v ? 'part' : 'no' },
-      h('span', { class: 'cap-mark', 'aria-label': v === true ? 'Yes' : v ? 'Partly' : 'No' }, icon(v === true ? 'check' : v ? 'alert' : 'x')),
+      h('span', { class: 'cap-mark', role: 'img', 'aria-label': v === true ? 'Yes' : v ? 'Partly' : 'No' }, icon(v === true ? 'check' : v ? 'alert' : 'x')),
       h('span', {}, label, f.why?.[key] ? h('small', {}, f.why[key]) : ''));
   }));
+}
+
+// ------------------------------------------------------------------ Engagement + AI summary
+// Both read /api/engagement for one session: the one open (first, if several), else the one
+// recording, else the newest. Everything in them is found by the AI, so it's marked as such.
+const EG = { data: null, id: null, req: 0, pick: null };
+const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
+  connect: 'Connection request', profile_view: 'Viewed profile' };
+async function engSessionId() {
+  if (S.openSessions?.length) return S.openSessions[0];
+  if (S.status?.session?.id) return S.status.session.id;
+  try { return (await api('/api/sessions')).sessions?.[0]?.id ?? null; } catch { return null; }
+}
+async function loadEngagement() {
+  const req = ++EG.req;
+  try {
+    const id = await engSessionId();
+    const d = await api(`/api/engagement${id ? `?session=${encodeURIComponent(id)}` : ''}`);
+    if (req !== EG.req) return;
+    EG.id = id; EG.data = d;
+  } catch (e) { if (req === EG.req) EG.data = { error: e.message }; }
+  renderEngagement(); renderSummary();
+}
+const initials = (n) => (n.match(/\p{L}[\p{L}'’-]*/gu) ?? ['?']).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+function avatarEl(name, a, opts = {}) {
+  return h(opts.sm ? 'span' : 'button', { class: 'avatar' + (opts.sm ? ' sm' : '') + (opts.on ? ' on' : ''), type: opts.sm ? undefined : 'button',
+    style: a ? '' : `background:${appColor(name)}`, title: opts.title ?? (a ? 'Profile picture found by the AI: click to change' : name), onclick: opts.onclick,
+    'aria-label': opts.label ?? `${name}: profile picture` },
+    a ? h('img', { src: `data:image/jpeg;base64,${a.jpeg_base64}`, alt: '' }) : initials(name));
+}
+const platName = (d, key) => d.platforms?.find((p) => p.key === key)?.name ?? key.replace(/^(app|title):/, '');
+function engNotice(title, text, btn) {
+  return h('div', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('sparkle')), h('h3', {}, title), h('p', {}, text), btn ?? '');
+}
+const retryEngBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => { EG.data = null; renderEngagement(); renderSummary(); loadEngagement(); } }, 'Try again');
+const settingsBtn = () => h('button', { class: 'btn', type: 'button', onclick: () => openSettings() }, 'Open Settings');
+const buildBtn = (what = 'all', label = 'Build summary and engagements') => h('button', { class: 'btn btn-primary', type: 'button', onclick: () => buildEngagement(what) }, icon('sparkle'), label);
+async function buildEngagement(what = 'all') {
+  if (!EG.id) return;
+  const r = await post(`/api/sessions/${encodeURIComponent(EG.id)}/build`, { what });
+  if (!r.ok) { toast((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`, 5000); return; }
+  toast(what === 'summary' ? 'Writing the summary…' : 'Building the summary and engagements…');
+  loadEngagement();
+}
+async function engEdit(body) {
+  const r = await post(`/api/sessions/${encodeURIComponent(EG.id)}/engagement`, body);
+  if (!r.ok) toast((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`, 5000);
+  await loadEngagement();
+}
+function jumpTo(time) {
+  if (EG.id && !(S.openSessions?.length === 1 && S.openSessions[0] === EG.id) && EG.id !== S.status?.session?.id) openSessions([EG.id]);
+  setView('actions');
+  setTimeout(() => {
+    const t = Date.parse(time);
+    let best = null, bd = Infinity;
+    for (const li of document.querySelectorAll('#actionList [data-time]')) { const d = Math.abs(Date.parse(li.dataset.time) - t); if (d < bd) { bd = d; best = li; } }
+    if (best) { best.scrollIntoView({ block: 'center' }); best.classList.add('flash'); setTimeout(() => best.classList.remove('flash'), 1600); }
+  }, 600);
+}
+function engRow(d, e, showPlatform = true) {
+  return h('li', {},
+    h('button', { class: 't', type: 'button', title: 'Show in Actions', onclick: () => jumpTo(e.time) }, fmtTime(Date.parse(e.time))),
+    h('span', { class: 'k' }, KIND_LABEL[e.kind] ?? e.kind),
+    h('span', { class: 'x' }, e.text ? `“${e.text}”` : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : ''),
+    h('span', { class: 'p' }, showPlatform ? platName(d, e.platform) : ''));
+}
+function personCard(d, p) {
+  const evs = d.engagements.filter((e) => e.person === p.id);
+  const main = p.identities.find((i) => i.avatar)?.avatar ?? null;
+  const open = EG.pick === p.id;
+  const others = d.people.filter((x) => x.id !== p.id);
+  const cands = p.identities.flatMap((i, ii) => (i.avatar_candidates ?? []).map((c, ci) => ({ c, ii, ci, on: i.avatar?.jpeg_base64 === c.jpeg_base64 })));
+  return h('article', { class: 'person' },
+    h('div', { class: 'person-head' },
+      avatarEl(p.name, main, { onclick: () => { EG.pick = open ? null : p.id; renderEngagement(); } }),
+      h('div', { style: 'min-width:0' },
+        h('div', { class: 'person-name' }, p.name),
+        h('div', { class: 'person-sub' }, `${evs.length} engagement${evs.length === 1 ? '' : 's'} · ${[...new Set(p.identities.map((i) => platName(d, i.platform)))].join(', ')}`,
+          p.merged_by === 'name' ? ' · joined by matching name' : p.merged_by === 'analyst' ? ' · joined by you' : '')),
+      h('div', { class: 'person-tools' },
+        others.length ? h('select', { 'aria-label': `Join ${p.name} with another person`, onchange: (e) => e.target.value && engEdit({ op: 'merge', keep: p.id, other: e.target.value }) },
+          h('option', { value: '' }, 'Same person as…'), ...others.map((o) => h('option', { value: o.id }, o.name))) : '')),
+    h('div', { class: 'chips' }, ...p.identities.map((i, ii) => h('span', { class: 'chip' },
+      avatarEl(i.display_name, i.avatar, { sm: true }),
+      i.profile_url ? h('a', { href: i.profile_url, target: '_blank', rel: 'noopener noreferrer' }, platName(d, i.platform)) : platName(d, i.platform),
+      i.handle ? ` ${i.handle}` : '', i.display_name !== p.name ? ` (${i.display_name})` : '',
+      p.identities.length > 1 ? h('button', { class: 'chip-x', type: 'button', title: 'Not the same person: split this out', 'aria-label': `Split ${i.display_name} on ${platName(d, i.platform)} out`,
+        onclick: () => engEdit({ op: 'split', person: p.id, identity: ii }) }, '×') : ''))),
+    open ? h('div', { class: 'avatar-pick' },
+      cands.length ? 'Pick the right picture:' : 'No profile pictures found yet. They are cut from screenshots of the conversation or profile.',
+      ...cands.map(({ c, ii, on }) => avatarEl(p.name, c, { on, title: on ? 'In use' : 'Use this picture', label: 'Use this picture',
+        onclick: () => engEdit({ op: 'avatar', person: p.id, identity: ii, candidate: (p.identities[ii].avatar_candidates ?? []).indexOf(c) }) })),
+      main ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => engEdit({ op: 'avatar', person: p.id, identity: p.identities.findIndex((i) => i.avatar), candidate: null }) }, 'Remove picture') : '') : '',
+    evs.length ? h('ol', { class: 'eng-list' }, ...evs.map((e) => engRow(d, e))) : '');
+}
+function renderEngagement() {
+  if (S.view !== 'engagement') return;
+  const d = EG.data, body = $('#engBody');
+  $('#engBuild').hidden = true; $('#engCount').textContent = '';
+  body.setAttribute('aria-busy', String(!d));
+  if (!d) { body.replaceChildren(...skeletons(3)); return; }
+  if (d.error) { body.replaceChildren(engNotice('Couldn’t load engagements', d.error, retryEngBtn())); return; }
+  if (!d.ai && !d.engagements?.length) { body.replaceChildren(engNotice('Connect an AI model', T('no_ai', 'The AI finds who you talked to and what you posted. Connect a model in Settings › AI model.'), settingsBtn())); return; }
+  if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Start recording. Messages, posts and profiles you look at show up here, grouped by person.')); return; }
+  const people = d.people ?? [], posts = (d.engagements ?? []).filter((e) => !e.person);
+  $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
+  if (EG.said !== $('#engCount').textContent) { if (EG.said != null) announce(`Engagement updated: ${$('#engCount').textContent}`); EG.said = $('#engCount').textContent; }
+  const built = d.version > 0 || d.summary;
+  if (d.ai && !d.recording && !d.building) { $('#engBuild').hidden = false; $('#engBuild').lastChild.textContent = built ? 'Look again' : 'Build summary and engagements'; }
+  if (!people.length && !posts.length) {
+    body.replaceChildren(d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, buildBtn())
+      : d.building ? engNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
+      : d.recording ? engNotice('Nothing yet', 'Engagements appear here every couple of minutes while you record.')
+      : built ? engNotice('No engagements in this session', 'The AI found no messages, posts, follows or profile views.')
+      : engNotice('Not built yet', 'This session was recorded or imported before engagements existed, or the AI hasn’t looked at it yet.', d.ai ? buildBtn() : settingsBtn()));
+    return;
+  }
+  const sugg = [];
+  for (const p of people) for (const m of p.suggested_matches ?? []) {
+    const q = people.find((x) => x.id === m.person);
+    if (q) sugg.push(h('div', { class: 'suggestion' }, avatarEl(p.name, p.identities.find((i) => i.avatar)?.avatar, { sm: true }), avatarEl(q.name, q.identities.find((i) => i.avatar)?.avatar, { sm: true }),
+      h('div', { style: 'min-width:0;flex:1' }, h('div', {}, h('b', {}, p.name), ' may be the same person as ', h('b', {}, q.name)), m.reason ? h('div', { class: 'why' }, `${m.reason}${m.confidence != null ? ` · ${Math.round(m.confidence * 100)}% sure` : ''}`) : ''),
+      h('div', { class: 'person-tools' },
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => engEdit({ op: 'merge', keep: q.id, other: p.id }) }, 'Same person'),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => engEdit({ op: 'dismiss', person: p.id, other: q.id }) }, 'Not the same'))));
+  }
+  const byPlat = new Map();
+  for (const e of posts) { if (!byPlat.has(e.platform)) byPlat.set(e.platform, []); byPlat.get(e.platform).push(e); }
+  body.replaceChildren(
+    d.building ? h('p', { class: 'sum-meta' }, d.building.error ? `The AI couldn’t finish: ${d.building.error}` : 'The AI is looking at the rest of the session…') : '',
+    sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
+    people.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'People'),
+      h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p)))) : '',
+    byPlat.size ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Your posts and comments'),
+      ...[...byPlat].map(([pl, list]) => h('article', { class: 'person' }, h('div', { class: 'person-name' }, platName(d, pl)), h('ol', { class: 'eng-list' }, ...list.map((e) => engRow(d, e, false)))))) : '');
+}
+const lastEng = (d, p) => d.engagements.filter((e) => e.person === p.id).at(-1)?.time ?? '';
+function renderSummary() {
+  if (S.view !== 'summary') return;
+  const d = EG.data, body = $('#sumBody');
+  $('#sumBuild').hidden = true;
+  body.setAttribute('aria-busy', String(!d));
+  if (!d) { body.replaceChildren(...skeletons(2)); return; }
+  if (d.error) { body.replaceChildren(engNotice('Couldn’t load the summary', d.error, retryEngBtn())); return; }
+  if (!d.ai && !d.summary) { body.replaceChildren(engNotice('Connect an AI model', T('no_ai', 'The AI writes a short account of each session when recording stops. Connect a model in Settings › AI model.'), settingsBtn())); return; }
+  if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Record a session. Its summary appears here when you stop.')); return; }
+  if (d.recording) { body.replaceChildren(engNotice('Still recording', 'The summary is written when recording stops.')); return; }
+  if (d.building && !d.building.error) { body.replaceChildren(engNotice('Writing the summary…', 'The AI is reading the session. This takes a minute or two.')); return; }
+  const sm = d.summary;
+  if (!sm) { body.replaceChildren(d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, buildBtn()) : engNotice('No summary yet', 'This session has no summary yet.', d.ai ? buildBtn() : settingsBtn())); return; }
+  $('#sumBuild').hidden = !d.ai;
+  body.replaceChildren(
+    h('p', { class: 'sum-text' }, sm.text),
+    sm.bullets?.length ? h('ol', { class: 'sum-bullets' }, ...sm.bullets.map((b) => h('li', {}, h('span', { class: 't' }, b.time ? fmtTime(Date.parse(b.time)) : ''), h('span', {}, b.text)))) : '',
+    sm.engagements ? h('p', { class: 'sum-eng' }, h('b', {}, 'Engagement: '), sm.engagements) : '',
+    h('p', { class: 'sum-meta' }, `Written by ${sm.model || 'the AI'}${sm.generated_at ? `, ${fmtDay(sm.generated_at)} ${fmtTime(Date.parse(sm.generated_at))}` : ''}. AI-written: check it against the Actions.`));
+}
+$('#engBuild').addEventListener('click', () => buildEngagement('all'));
+$('#sumBuild').addEventListener('click', () => buildEngagement('summary'));
+
+// Settings › AI model and the sites/apps list.
+async function loadAiSettings() {
+  $('#aiMsg').textContent = ''; $('#aiMsg').className = 'set-ai-msg';
+  try {
+    const c = await api('/api/ai');
+    $('#aiUrl').value = c.baseUrl ?? ''; $('#aiModel').value = c.model ?? ''; $('#aiVision').value = c.visionModel ?? '';
+    $('#aiKey').value = ''; $('#aiKey').placeholder = c.hasKey ? 'saved (leave empty to keep)' : 'none';
+    $('#aiLocal').checked = c.local !== false;
+    $('#aiClear').hidden = !c.baseUrl;
+    aiMsg(c.status);
+  } catch (e) { $('#aiMsg').textContent = `Couldn’t load: ${e.message}`; }
+  loadPlatforms();
+}
+function aiMsg(st, tested = false) {
+  const m = $('#aiMsg');
+  if (!st) { m.textContent = 'Not connected.'; m.className = 'set-ai-msg'; return; }
+  const ok = st.up && st.hasModel !== false;
+  m.className = 'set-ai-msg ' + (ok ? 'ok' : 'bad');
+  m.textContent = !st.up ? `Not answering: ${st.error ?? 'no reply'}` : st.hasModel === false ? 'Answers, but doesn’t list that model.'
+    : `${tested ? 'Works' : 'Connected'}${st.hasVision === false ? ' (the picture model isn’t listed: profile pictures are off)' : ''}.`;
+}
+const aiBody = () => ({ baseUrl: $('#aiUrl').value.trim(), model: $('#aiModel').value.trim(), visionModel: $('#aiVision').value.trim(),
+  local: $('#aiLocal').checked, ...($('#aiKey').value ? { apiKey: $('#aiKey').value } : {}) });
+async function aiPost(body, tested) {
+  $('#aiMsg').className = 'set-ai-msg'; $('#aiMsg').textContent = tested ? 'Trying…' : 'Saving…';
+  try {
+    const r = await post('/api/ai', body), j = await r.json().catch(() => ({}));
+    if (j.code === 'ai_egress') {          // this deployment only allows its own AI endpoints
+      $('#aiUrl').setAttribute('aria-invalid', 'true'); $('#aiUrl').focus();
+      throw new Error(`${j.error} Use the AI address your administrator gave you for this region.`);
+    }
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    if (tested) return aiMsg(j, true);
+    $('#aiKey').value = ''; aiMsg(j.status); $('#aiClear').hidden = !j.baseUrl;
+    $('#aiKey').placeholder = j.hasKey ? 'saved (leave empty to keep)' : 'none';
+    toast(j.baseUrl ? 'AI model saved' : 'AI model disconnected'); refreshStatus();
+  } catch (e) { $('#aiMsg').className = 'set-ai-msg bad'; $('#aiMsg').textContent = e.message; announce(e.message); }
+}
+$('#aiUrl').addEventListener('input', () => $('#aiUrl').removeAttribute('aria-invalid'));
+$('#aiTest').addEventListener('click', () => aiPost({ ...aiBody(), test: true }, true));
+$('#aiSave').addEventListener('click', () => aiPost(aiBody()));
+$('#aiClear').addEventListener('click', () => { $('#aiUrl').value = $('#aiModel').value = $('#aiVision').value = ''; aiPost({ baseUrl: '', model: '', visionModel: '', apiKey: '' }); });
+async function loadPlatforms() {
+  try {
+    const { platforms } = await api('/api/platforms');
+    $('#setPlat').hidden = !platforms.length;
+    $('#platList').replaceChildren(...platforms.map((p) => h('li', {},
+      h('span', { class: 'nm', title: p.key }, p.name),
+      h('span', { class: 'src' }, p.source === 'analyst' ? 'set by you' : 'AI'),
+      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', checked: p.social || undefined, 'aria-label': `${p.name} is social`,
+        onchange: async (e) => { const r = await post('/api/platforms', { key: p.key, social: e.target.checked }); if (!r.ok) toast('Couldn’t save'); loadPlatforms(); } }), ' Social'))));
+  } catch { $('#setPlat').hidden = true; }
 }
 
 // ------------------------------------------------------------------ installable app (PWA)
@@ -1478,11 +1822,12 @@ if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
 
 // ------------------------------------------------------------------ boot
 { const q = new URLSearchParams(location.search).get('view'); if (q) localStorage.setItem('sp.view', q); }
-S.view = ['actions', 'sessions'].includes(localStorage.getItem('sp.view')) ? localStorage.getItem('sp.view') : 'timeline';
+S.view = ['actions', 'sessions', 'engagement', 'summary'].includes(localStorage.getItem('sp.view')) ? localStorage.getItem('sp.view') : 'timeline';
 setView(S.view);
 refreshStatus().then(loadInitial);
 setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSessions && !document.hidden) loadActions(); }, 5000);
 setInterval(() => { if (S.view === 'sessions' && !document.hidden) loadSessions(); }, 10_000);
+setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !document.hidden && (EG.data?.building || EG.data?.recording)) loadEngagement(); }, 5000);
 setInterval(poll, 3000);
 setInterval(refreshStatus, 4000);
 setInterval(() => { if (S.mode === 'live' && !S.pending) document.querySelectorAll('.s-title .badge-live').length && render(); }, 30_000);

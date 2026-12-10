@@ -1,0 +1,131 @@
+// "Ask AI about your activity", the same agent in every flavour. The model (ai-client.mjs) calls
+// tools; a flavour supplies where their answers come from:
+//   source = { actions({minutes_ago, kind}), screenText({query, minutes_ago, limit}), engagements({minutes_ago, person}) }
+// dbSource(db) is that source for backends that keep events themselves (extension, web container);
+// the Windows app builds one from screenpipe (sp-viewer.mjs).
+import { toActions, cleanScreenText } from './actions.mjs';
+
+const MAX_STEPS = 6;          // tool rounds before the model must answer
+const MAX_TEXT = 500;         // characters kept per screen-text hit
+export const fmtTime = (t) => new Date(t).toLocaleString('en-AU', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+export const since = (minutes, dflt = 120) => new Date(Date.now() - Math.min(Math.max(Number(minutes) || dflt, 1), 31 * 24 * 60) * 60_000).toISOString();
+
+// One-line actions for the model, newest 200.
+export function actionLines(acts, kind = 'all') {
+  let a = acts;
+  if (kind && kind !== 'all') a = a.filter((x) => x.action === kind);
+  const lines = a.slice(-200).map((x) => `${fmtTime(x.time)} ${x.app ?? ''}: ${x.summary}${x.seen ? ' (seen on screen)' : ''}`);
+  return { count: a.length, shown: lines.length, actions: lines };
+}
+// Engagements (from engage.mjs) for the model.
+export function engagementLines({ people = [], engagements = [] }, person = '') {
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const want = String(person ?? '').trim().toLowerCase();
+  const list = engagements.filter((e) => !want || (byId.get(e.person)?.name ?? '').toLowerCase().includes(want) || (e.thread ?? '').toLowerCase().includes(want));
+  return {
+    people: people.filter((p) => !want || p.name.toLowerCase().includes(want)).map((p) => `${p.name} (${[...new Set(p.identities.map((i) => i.platform))].join(', ')})`),
+    engagements: list.slice(-150).map((e) => `${fmtTime(e.time)} ${e.platform}: ${e.kind.replace(/_/g, ' ')}${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${e.text ? `: “${e.text.slice(0, 200)}”` : ''}${e.thread ? ` [${e.thread}]` : ''}`),
+  };
+}
+
+// Screen-text search results for the model: cleaned, de-duplicated, newest first.
+export function screenHits(list, limit = 15) {
+  const seen = new Set(), hits = [];
+  for (const e of list) {
+    if (e.kind !== 'screen' || !e.text) continue;
+    const text = cleanScreenText(e.text, e.app).replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+    if (!text || seen.has(text)) continue;          // the same screen is often captured twice
+    seen.add(text);
+    hits.push({ time: fmtTime(e.time), app: e.app, window: e.window, url: e.url, text });
+    if (hits.length >= Math.min(Math.max(Number(limit) || 15, 1), 30)) break;
+  }
+  return { hits };
+}
+
+export function dbSource(db, { engagementsNow = async () => ({ people: [], engagements: [] }) } = {}) {
+  return {
+    async actions({ minutes_ago = 120, kind = 'all' }) {
+      const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { newestFirst: false, limit: 50_000 });
+      return actionLines(toActions(list), kind);
+    },
+    async screenText({ query = '', minutes_ago = 120, limit = 15 }) {
+      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+      const filter = (e) => e.kind === 'screen' && e.text && (!words.length || words.every((w) => `${e.text} ${e.window ?? ''}`.toLowerCase().includes(w)));
+      const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { limit: 200, filter });
+      return screenHits(list, limit);
+    },
+    async engagements({ minutes_ago = 24 * 60, person = '' }) {
+      const all = await engagementsNow(since(minutes_ago, 24 * 60));
+      return engagementLines(all, person);
+    },
+  };
+}
+
+const TOOL_DEFS = [
+  { type: 'function', function: { name: 'my_actions',
+    description: 'The user\'s own actions in time order: apps, windows and sites they switched to, pages they viewed, what they typed, ' +
+      'clicks, copy/paste, and AI chat messages. Each line has a local time, app and a one-line summary. Best source for ' +
+      '"what did I do / work on", "what did I search for", "which sites".',
+    parameters: { type: 'object', properties: {
+      minutes_ago: { type: 'integer', description: 'Cover the last N minutes (default 120).' },
+      kind: { type: 'string', enum: ['all', 'typed', 'navigated', 'viewed', 'clicked', 'switched_app'], description: 'Optional filter. Default all.' } } } } },
+  { type: 'function', function: { name: 'search_screen_text',
+    description: 'Search the text that was visible on the user\'s screen, newest first. Every word of the query must appear. ' +
+      'Use an empty query to list what was on screen recently.',
+    parameters: { type: 'object', properties: {
+      query: { type: 'string', description: 'Words to look for. Empty = everything in the time window.' },
+      minutes_ago: { type: 'integer', description: 'Only look at the last N minutes (default 120).' },
+      limit: { type: 'integer', description: 'Max hits, 1-30 (default 15).' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'my_engagements',
+    description: 'People the user engaged with on social media, messaging, work chat, email and forums, and what they did: ' +
+      'messages sent, posts and comments, reactions, follows, profiles viewed. Best source for "who did I talk to / message", ' +
+      '"what did I post", "did I contact X".',
+    parameters: { type: 'object', properties: {
+      minutes_ago: { type: 'integer', description: 'Cover the last N minutes (default 1440 = a day).' },
+      person: { type: 'string', description: 'Optional: only this person (part of their name) or conversation.' } } } } },
+];
+
+export function createAskAgent({ ai, source }) {
+  const tools = { my_actions: source.actions, search_screen_text: source.screenText, my_engagements: source.engagements };
+
+  async function ask(question, out) {
+    const t0 = Date.now();
+    const messages = [
+      { role: 'system', content: 'You answer questions about what the user did on their computer, using the tools. Prefer my_actions for ' +
+        'things the user did, my_engagements for people they talked to or posted to, and search_screen_text for what was on screen. ' +
+        'Current local time: ' + new Date().toString() + '. Always call a tool before answering; never invent activity. Cite local ' +
+        'times and apps for every claim. If nothing relevant is found, say so. Be brief.' },
+      { role: 'user', content: question },
+    ];
+    let usage = 0;
+    try {
+      for (let step = 0; step <= MAX_STEPS; step++) {
+        const j = await ai.chat(messages, { tools: step < MAX_STEPS ? TOOL_DEFS : null });
+        usage += j.usage?.completion_tokens ?? 0;
+        const msg = j.choices?.[0]?.message;
+        if (!msg) throw Object.assign(new Error('The AI model sent an empty reply.'), { code: 'ai_error' });
+        const calls = msg.tool_calls ?? [];
+        messages.push({ role: 'assistant', content: msg.content ?? '', ...(calls.length ? { tool_calls: calls } : {}) });
+        if (!calls.length) {
+          const answer = String(msg.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+          out({ answer: answer || 'The model gave no answer.' });
+          out({ meta: `${ai.model} · ${step} tool round${step === 1 ? '' : 's'} · ${((Date.now() - t0) / 1000).toFixed(1)}s${usage ? ` · ${usage} tokens` : ''}` });
+          return;
+        }
+        for (const c of calls) {
+          let args = {};
+          try { args = typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : (c.function.arguments ?? {}); } catch {}
+          out({ step: `${c.function.name}(${JSON.stringify(args)})` });
+          const impl = tools[c.function.name];
+          const result = impl ? await impl(args).catch((e) => ({ error: `tool failed: ${e.message}` })) : { error: 'unknown tool' };
+          out({ result: result.error ?? (result.hits ? `${result.hits.length} hits` : result.engagements ? `${result.engagements.length} engagements` : `${result.count} actions`) });
+          messages.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: JSON.stringify(result) });
+        }
+        if (step === MAX_STEPS - 1) messages.push({ role: 'user', content: 'No more searches are available. Answer the original question now using only the tool results above.' });
+      }
+    } catch (e) {
+      out({ error: e.message, code: e.code ?? 'ai_error' });
+    }
+  }
+  return { ask };
+}

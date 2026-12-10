@@ -1,0 +1,121 @@
+// One client for every AI call Activity Log makes (Ask AI, engagements, summaries, reading the
+// screen, finding profile pictures), in every flavour. Speaks the OpenAI chat-completions protocol:
+// LiteLLM in production (vLLM behind it), vLLM directly, or Ollama's /v1 for testing.
+// Plain fetch, so it runs in Node, in the extension's service worker and in a page.
+//
+//   const ai = createAiClient({ baseUrl, apiKey, model, visionModel })
+//   await ai.chat(messages, { tools, json, vision, timeoutMs })   → OpenAI response object
+//   await ai.json(system, content, { vision })                    → parsed JSON object
+//   await ai.check()                                              → { up, hasModel, error }
+
+export const AI_DEFAULTS = { baseUrl: '', apiKey: '', model: '', visionModel: '', local: true };
+
+// What the UI may see of the settings: never the key itself.
+export const publicAi = (c) => ({ baseUrl: c.baseUrl ?? '', model: c.model ?? '', visionModel: c.visionModel ?? '', local: c.local !== false, hasKey: !!c.apiKey });
+
+// Settings sent by the UI: validated; an absent apiKey keeps the stored one.
+export function mergeAiSettings(cur, b) {
+  const s = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+  const out = { ...AI_DEFAULTS, ...cur };
+  if ('baseUrl' in b) {
+    const u = s(b.baseUrl, 300).replace(/\/+$/, '');
+    if (u && !/^https?:\/\/[^\s]+$/i.test(u)) throw Object.assign(new Error('The address must start with http:// or https://'), { status: 400 });
+    out.baseUrl = u;
+  }
+  if ('model' in b) out.model = s(b.model, 200);
+  if ('visionModel' in b) out.visionModel = s(b.visionModel, 200);
+  if ('apiKey' in b && b.apiKey !== null) out.apiKey = s(b.apiKey, 500);
+  if ('local' in b) out.local = b.local !== false;
+  if (out.baseUrl && !out.model) throw Object.assign(new Error('Enter the model name too.'), { status: 400 });
+  return out;
+}
+
+export const aiConfigured = (c) => !!(c?.baseUrl && c?.model);
+
+// Trace headers a service mesh (Istio/Envoy, OpenTelemetry) needs propagated; nothing else may be passed this way.
+const TRACE_HEADER = /^(x-request-id|traceparent|tracestate|baggage|b3|x-b3-(traceid|spanid|parentspanid|sampled|flags)|x-ot-span-context)$/i;
+export const RETRY_STATUS = Object.freeze([429, 502, 503, 504]);
+export function traceOnly(h) {
+  const out = {};
+  for (const [k, v] of Object.entries(h ?? {})) if (TRACE_HEADER.test(k) && typeof v === 'string' && v.length <= 512 && !/[\r\n\0]/.test(v)) out[k.toLowerCase()] = v;
+  return out;
+}
+
+// Options beyond the saved settings (all optional; the extension and Windows app pass none):
+//   traceHeaders  object, or function returning one: trace headers sent with every call (allow-listed names only)
+//   validateUrl   (url) => boolean: refuse to call an address the deployment's egress policy doesn't allow
+//   retries       extra tries on 429/502/503/504 (default 2, at most 2); never on any other answer
+//   retryBaseMs   first back-off (default 500 ms, doubled each try, plus jitter); Retry-After honoured up to 10 s
+export function createAiClient({ baseUrl, apiKey = '', model, visionModel = '', traceHeaders = null, validateUrl = null, retries = 2, retryBaseMs = 500 }) {
+  const root = baseUrl.replace(/\/+$/, '');
+  const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
+  const where = (() => { try { return new URL(root).host; } catch { return root; } })();
+  const vModel = visionModel || model;
+  const maxRetries = Math.max(0, Math.min(2, Math.floor(Number(retries)) || 0));
+  const allowed = () => { try { return !validateUrl || validateUrl(root) === true; } catch { return false; } };
+  const blocked = () => Object.assign(new Error(`The AI model at ${where} is outside this deployment’s allowed AI endpoints.`), { code: 'ai_blocked' });
+  const withTrace = (extra) => ({ ...traceOnly(typeof traceHeaders === 'function' ? traceHeaders() : traceHeaders), ...traceOnly(extra), ...headers });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  function backoff(attempt, retryAfter) {
+    const s = retryAfter == null || retryAfter === '' ? NaN : Number(retryAfter);
+    if (Number.isFinite(s) && s >= 0) return Math.min(s * 1000, 10_000);
+    const base = retryBaseMs * 2 ** attempt;
+    return Math.min(base + Math.random() * base, 10_000);
+  }
+
+  // Structured jobs (reading the screen, finding engagements) don't need the model to "think" first:
+  // ask for no reasoning, and stop asking if the endpoint doesn't accept the parameter.
+  let noThink = true;
+  async function chat(messages, { tools = null, json = false, vision = false, timeoutMs = 180_000, temperature = 0.2, fast = false, traceHeaders: callTrace = null } = {}) {
+    if (!allowed()) throw blocked();
+    let r;
+    try {
+      const signal = AbortSignal.timeout(timeoutMs);               // one deadline across retries
+      const hdrs = withTrace(callTrace);
+      const post = (quick) => fetch(`${root}/chat/completions`, { method: 'POST', headers: hdrs, signal,
+        body: JSON.stringify({ model: vision ? vModel : model, messages, temperature, stream: false, ...(quick ? { reasoning_effort: 'none' } : {}),
+          ...(tools ? { tools, tool_choice: 'auto' } : {}), ...(json ? { response_format: { type: 'json_object' } } : {}) }) });
+      const send = async (quick) => {                              // transient overload (429/502/503/504): back off and retry
+        for (let attempt = 0; ; attempt++) {
+          const res = await post(quick);
+          if (!RETRY_STATUS.includes(res.status) || attempt >= maxRetries) return res;
+          await res.body?.cancel().catch(() => {});
+          await wait(backoff(attempt, res.headers.get('retry-after')));
+        }
+      };
+      r = await send(fast && noThink);
+      if (fast && noThink && r.status === 400 && /reasoning/i.test(await r.clone().text())) { noThink = false; r = await send(false); }
+    } catch (e) {
+      throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The AI model took too long to answer.' : `Can’t reach the AI model at ${where}.`), { code: 'ai_off' });
+    }
+    if (!r.ok) {
+      const body = (await r.text()).slice(0, 300);
+      throw Object.assign(new Error(r.status === 401 || r.status === 403 ? 'The AI model refused the API key.'
+        : r.status === 404 && /model/i.test(body) ? `The AI model “${vision ? vModel : model}” isn’t available there.` : `The AI model answered ${r.status}: ${body}`),
+      { code: r.status === 401 || r.status === 403 ? 'ai_auth' : 'ai_error' });
+    }
+    return r.json();
+  }
+
+  // Ask for a JSON object; tolerant of models that wrap it in text or <think> blocks.
+  async function json(system, content, { vision = false, timeoutMs = 180_000, traceHeaders: callTrace = null } = {}) {
+    const j = await chat([{ role: 'system', content: system }, { role: 'user', content }], { json: true, vision, timeoutMs, temperature: 0, fast: true, traceHeaders: callTrace });
+    const raw = String(j.choices?.[0]?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '');
+    const m = raw.match(/\{[\s\S]*\}/);
+    if (!m) throw Object.assign(new Error('The AI model’s reply wasn’t JSON.'), { code: 'ai_error' });
+    try { return JSON.parse(m[0]); } catch { throw Object.assign(new Error('The AI model’s reply wasn’t valid JSON.'), { code: 'ai_error' }); }
+  }
+
+  // Is the endpoint answering? (GET /models: LiteLLM, vLLM and Ollama all have it)
+  async function check() {
+    if (!allowed()) return { up: false, error: 'not an allowed AI endpoint' };
+    try {
+      const r = await fetch(`${root}/models`, { headers: withTrace(), signal: AbortSignal.timeout(2500) });
+      if (!r.ok) return { up: false, error: r.status === 401 || r.status === 403 ? 'API key refused' : `HTTP ${r.status}` };
+      const ids = ((await r.json()).data ?? []).map((m) => m.id);
+      return { up: true, hasModel: !ids.length || ids.includes(model), hasVision: !visionModel || !ids.length || ids.includes(visionModel) };
+    } catch { return { up: false, error: 'not answering' }; }
+  }
+
+  return { chat, json, check, model, visionModel: vModel, where };
+}

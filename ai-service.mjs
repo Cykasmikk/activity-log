@@ -1,0 +1,215 @@
+// Everything AI, the same in every flavour: settings, Ask AI, Engagement, AI summary.
+// A flavour plugs in where its data lives; this answers the routes and runs the passes:
+//   GET/POST /api/ai                        model settings (the key is never sent back)
+//   GET/POST /api/platforms                 sites/apps classified as social or not (analyst can override)
+//   GET      /api/engagement?session=<id>   people, engagements, summary of a session (default: the one recording)
+//   POST     /api/sessions/<id>/engagement  analyst edits: merge, split, dismiss, avatar
+//   POST     /api/sessions/<id>/build       build engagements + summary now ({what: 'all'|'summary'})
+//   POST     /api/ask                       Ask AI (streams NDJSON)
+//
+// host = {
+//   flavour, featureOpts?: () => ({ screenReader }),
+//   kv: { get(name), set(name, value) }                 per-install storage (settings, platform list)
+//   aiDefaults?: {…}                                    e.g. from environment variables
+//   aiClientOptions?: { traceHeaders, validateUrl }     extra client options (web container: tracing + egress policy)
+//   sessions: { get(id), update(id, fn), currentId() }   update: the host's locked read-modify-write
+//   actionsOf(s) → actions                              fresh actions (for the recording session) or s.actions
+//   screens?(start, end), frames?({platform, thread, names, time}), crop?(buf, box)
+//   askSource(ai) → ask-agent source
+// }
+import { createAiClient, publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from './ai-client.mjs';
+import { createAskAgent } from './ask-agent.mjs';
+import { createEngager, stateOf, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, engagementLine } from './engage.mjs';
+import { featuresFor } from './features.mjs';
+
+const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+const json = (code, body) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR } });
+export const LIVE_EVERY_MS = 2 * 60_000;
+
+export function createAiService(host) {
+  const log = host.log ?? console;
+  let cfg = null, client = null, seen = { at: 0, v: null };
+  async function config() {
+    if (!cfg) cfg = { ...AI_DEFAULTS, ...(host.aiDefaults ?? {}), ...((await host.kv.get('ai')) ?? {}) };
+    return cfg;
+  }
+  async function ai() {
+    const c = await config();
+    if (!aiConfigured(c)) return null;
+    client ??= createAiClient({ ...c, ...(host.aiClientOptions ?? {}) });
+    return client;
+  }
+  async function aiStatus() {
+    const c = await config(), a = await ai();
+    if (!a) return null;
+    if (Date.now() - seen.at > 10_000) seen = { at: Date.now(), v: await a.check() };
+    return { ...seen.v, model: a.model, visionModel: a.visionModel, where: a.where, local: c.local !== false };
+  }
+  // The capability list depends on whether a model is connected.
+  async function features() {
+    const c = await config();
+    return featuresFor(host.flavour, { ai: aiConfigured(c), visionAi: aiConfigured(c), ...(host.featureOpts?.() ?? {}) });
+  }
+
+  // ---------------------------------------------------------------- platforms (per install)
+  let plat = null;
+  const platforms = {
+    get: (k) => plat?.[k],
+    set: async (k, v) => { plat[k] = v; await host.kv.set('platforms', plat); },
+    all: () => Object.values(plat ?? {}),
+  };
+  const loadPlatforms = async () => { plat ??= (await host.kv.get('platforms')) ?? {}; };
+
+  const engager = async () => {
+    await loadPlatforms();
+    return createEngager({ ai: await ai(), platforms, screens: host.screens, frames: host.frames, crop: host.crop, log });
+  };
+
+  // ---------------------------------------------------------------- passes over a session
+  // One at a time per session: passes and the analyst's edits never overwrite each other.
+  const chains = new Map();
+  const queue = (id, fn) => { const p = (chains.get(id) ?? Promise.resolve()).then(fn, fn); chains.set(id, p.catch(() => {})); return p; };
+  const building = new Map();          // session id -> { what, started, error? }
+
+  async function withState(id, fn) {
+    const s = await host.sessions.get(id);
+    if (!s) throw Object.assign(new Error('no such session'), { status: 404 });
+    const st = stateOf(s);
+    const r = await fn(st, s);
+    await host.sessions.update(id, (fresh) => {             // the host may have saved new actions meanwhile
+      Object.assign(fresh, { people: st.people, engagements: st.engagements, platforms: st.platforms, summary: st.summary, engage: st.engage,
+        engagement_version: (fresh.engagement_version ?? 0) + 1 });
+      linkActions(fresh);
+    });
+    return r;
+  }
+
+  // Live: every couple of minutes while recording, new actions on social sites only.
+  async function live() {
+    const id = await host.sessions.currentId();
+    if (!id || !(await ai())) return;
+    if (building.has(id)) return;
+    await queue(id, () => withState(id, async (st, s) => {
+      const e = await engager();
+      await e.pass(st, await host.actionsOf(s), { source: 'ai_live' });
+    })).catch((e) => log.warn(`engagements (live): ${e.message}`));
+  }
+  // After recording stops (or on demand): the rest of the session, matches, then the summary.
+  // rescan: read the whole session again (analyst asked to "Look again"); found items are de-duplicated.
+  function build(id, what = 'all', { rescan = false } = {}) {
+    if (building.has(id)) return false;
+    building.set(id, { what, started: new Date().toISOString() });
+    queue(id, async () => {
+      try {
+        await withState(id, async (st, s) => {
+          const e = await engager();
+          const acts = await host.actionsOf(s);
+          if (rescan) st.engage.cursor = null;
+          if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true });
+          await e.summarise(st, acts);
+        });
+        building.delete(id);
+      } catch (err) {
+        log.warn(`engagements (build): ${err.message}`);
+        building.set(id, { what, error: err.message });
+      }
+    });
+    return true;
+  }
+  async function stopped(id) { if (id && (await ai())) build(id, 'all'); }
+
+  // ---------------------------------------------------------------- routes
+  async function api(request) {
+    const url = new URL(request.url), p = url.pathname, method = request.method;
+    if (p === '/api/ai') {
+      if (method === 'GET') return json(200, { ...publicAi(await config()), status: await aiStatus() });
+      const b = await request.json().catch(() => ({}));
+      let next;
+      try { next = mergeAiSettings(await config(), b); } catch (e) { return json(e.status ?? 400, { error: e.message }); }
+      const okUrl = host.aiClientOptions?.validateUrl;
+      if (okUrl && next.baseUrl && okUrl(next.baseUrl) !== true) return json(400, { error: 'That address isn’t one of this deployment’s allowed AI endpoints.', code: 'ai_egress' });
+      if (b.test) {                                   // try it without saving
+        if (!aiConfigured(next)) return json(400, { error: 'Enter the address and model first.' });
+        return json(200, await createAiClient({ ...next, ...(host.aiClientOptions ?? {}) }).check());
+      }
+      cfg = next; client = null; seen = { at: 0, v: null };
+      await host.kv.set('ai', cfg);
+      return json(200, { ...publicAi(cfg), status: await aiStatus() });
+    }
+    if (p === '/api/platforms') {
+      await loadPlatforms();
+      if (method === 'POST') {
+        const b = await request.json().catch(() => ({}));
+        const cur = platforms.get(String(b.key ?? ''));
+        if (!cur) return json(404, { error: 'no such site or app' });
+        await platforms.set(cur.key, { ...cur, social: b.social === true, kind: b.social === true ? (cur.kind === 'other' ? 'social' : cur.kind) : 'other', source: 'analyst' });
+      }
+      return json(200, { platforms: platforms.all().sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    if (p === '/api/engagement') {
+      const id = url.searchParams.get('session') || await host.sessions.currentId();
+      if (!id) return json(200, { session: null, ...stateOf({}), building: null, ai: !!(await ai()) });
+      const s = await host.sessions.get(id);
+      if (!s) return json(404, { error: 'no such session' });
+      const st = stateOf(s);
+      return json(200, { session: id, recording: id === await host.sessions.currentId(), ended: !!s.ended_at, ...st,
+        line: engagementLine(st), building: building.get(id) ?? null, ai: !!(await ai()), version: s.engagement_version ?? 0 });
+    }
+    const m = p.match(/^\/api\/sessions\/([\w-]+)\/(engagement|build)$/);
+    if (m && method === 'POST') {
+      const id = m[1], b = await request.json().catch(() => ({}));
+      if (m[2] === 'build') {
+        if (!(await ai())) return json(409, { error: 'Connect an AI model in Settings first.' });
+        if (id === await host.sessions.currentId()) return json(409, { error: 'The summary is written when recording stops.' });
+        return json(202, { started: build(id, b.what === 'summary' ? 'summary' : 'all', { rescan: b.what !== 'summary' }) });
+      }
+      try {
+        await queue(id, () => withState(id, async (st) => {
+          if (b.op === 'merge') mergePeople(st, b.keep, b.other);
+          else if (b.op === 'split') splitPerson(st, b.person, Number(b.identity));
+          else if (b.op === 'dismiss') dismissSuggestion(st, b.person, b.other);
+          else if (b.op === 'avatar') chooseAvatar(st, b.person, Number(b.identity), b.candidate == null ? null : Number(b.candidate));
+          else throw Object.assign(new Error('op must be merge|split|dismiss|avatar'), { status: 400 });
+        }));
+      } catch (e) { return json(e.status ?? 500, { error: e.message }); }
+      return json(200, { ok: true });
+    }
+    if (p === '/api/ask' && method === 'POST') {
+      const a = await ai();
+      if (!a) return json(409, { error: 'Connect an AI model in Settings first.' });
+      const b = await request.json().catch(() => ({}));
+      const q = String(b.question ?? '').trim().slice(0, 500);
+      if (!q) return json(400, { error: 'empty question' });
+      const agent = createAskAgent({ ai: a, source: host.askSource(a) });
+      const enc = new TextEncoder();
+      const body = new ReadableStream({ async start(c) {
+        await agent.ask(q, (o) => c.enqueue(enc.encode(JSON.stringify(o) + '\n')));
+        seen.at = 0; c.close();
+      } });
+      return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', ...HDR } });
+    }
+    return null;                                     // not ours
+  }
+
+  // Engagements of the current recording since `start`, for Ask AI.
+  async function engagementsSince(start) {
+    const id = await host.sessions.currentId();
+    const s = id && await host.sessions.get(id);
+    const st = stateOf(s ?? {});
+    return { people: st.people, engagements: st.engagements.filter((e) => e.time >= start) };
+  }
+
+  return { api, live, stopped, build, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+}
+
+// engagement.actions = indexes of the session actions at the same moment (for linking back).
+export function linkActions(s) {
+  const acts = s.actions ?? [];
+  if (!acts.length || !s.engagements?.length) return;
+  const times = acts.map((a) => Date.parse(a.time));
+  for (const e of s.engagements) {
+    const t = Date.parse(e.time), out = [];
+    for (let i = 0; i < times.length; i++) if (Math.abs(times[i] - t) <= 2000) out.push(i);
+    if (out.length) e.actions = out.slice(0, 5); else delete e.actions;
+  }
+}

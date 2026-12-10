@@ -1,0 +1,33 @@
+# docker compose -f web/compose.yaml up -d --build   (from the repo root), then open http://localhost:3050
+services:
+  activity-log:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+      args:
+        # base image registry: Docker Hub on this machine; at work set HARBOR_REGISTRY=harbor.corp.internal (and APT_MIRROR)
+        HARBOR_REGISTRY: "${HARBOR_REGISTRY:-docker.io}"
+        APT_MIRROR: "${APT_MIRROR:-}"
+        APT_SECURITY_MIRROR: "${APT_SECURITY_MIRROR:-}"
+    image: activity-log-web
+    container_name: activity-log
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AL_PORT:-3050}:3050"     # this machine only; see README.md to open it up
+    environment:
+      AL_HOSTS: "${AL_HOSTS:-}"
+      AL_PASSWORD: "${AL_PASSWORD:-}"
+      AL_KEEP_DAYS: "${AL_KEEP_DAYS:-30}"
+      # Ask AI: any OpenAI-compatible endpoint. Production: LiteLLM (vLLM behind it), e.g.
+      #   AI_BASE_URL=https://litellm.example.com/v1 AI_API_KEY=sk-... AI_MODEL=<litellm model name> AI_LOCAL=0
+      # Default: Ollama running on this machine, for testing.
+      AI_BASE_URL: "${AI_BASE_URL-http://host.docker.internal:11434/v1}"
+      AI_API_KEY: "${AI_API_KEY:-}"
+      AI_MODEL: "${AI_MODEL:-qwen3.8:27b}"
+      AI_LOCAL: "${AI_LOCAL:-1}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach a model running on this machine
+    volumes:
+      - activity-log-data:/data
+volumes:
+  activity-log-data:

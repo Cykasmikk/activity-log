@@ -1,0 +1,274 @@
+// The /api the shared viewer UI talks to, answered from a store of recorded events.
+// Used by:  the browser extension  (IndexedDB, inside its background worker: extension/background.js)
+//           the web container      (SQLite, inside web/server.mjs)
+// so both answer every call the same way. The Windows app answers the same routes from
+// screenpipe (sp-viewer.mjs). build/build.mjs fails if a route the UI calls is missing anywhere.
+//
+// A host supplies:
+//   db        put/get/del/all/count(store, …), range(start, end, {limit, filter, newestFirst}),
+//             deleteBefore(time). Stores: events (by time), frames (screenshots), sessions.
+//   state     async get() / set(partial) of { recording, only, saved, typing, screenshots, current }
+//   flavour   'extension' | 'web' (features.mjs)
+//   kv        { get(name), set(name, value) }: per-install settings (AI model, platform list)
+//   recorder  { name, started(st), stopped(), restarted(st), windows(), storage() } — the parts
+//             that depend on how this flavour records. Optional: capture(request, state, api) answers
+//             /api/capture (pictures sent by a page sharing its screen), sharing(), reader() for status.
+//   crop      optional (buf, box) → jpeg: cuts profile pictures out of screenshots
+//   aiDefaults, featureOpts   optional, passed to ai-service.mjs
+// AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs, shared with the Windows app.
+import { toActions } from './actions.mjs';
+import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, withoutAvatars } from './session-format.mjs';
+import { createAiService } from './ai-service.mjs';
+import { dbSource } from './ask-agent.mjs';
+import { platformKeys } from './engage.mjs';
+
+export const STATE_DEFAULTS = { recording: false, only: [], saved: [], typing: false, screenshots: false, current: null };
+
+let seq = 0;
+export const newEventId = () => `${Date.now().toString(36)}-${(seq++ % 1296).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+export const json = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR, ...headers } });
+const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : fb);
+const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
+
+export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, featureOpts = null, log = console }) {
+  const getState = () => state.get();
+  const setState = (x) => state.set(x);
+
+  // ---------------------------------------------------------------- sessions
+  let chain = Promise.resolve();
+  const locked = (fn) => (chain = chain.then(fn, fn));
+  async function freeId(d) {
+    const base = idFor(d);
+    if (!(await db.get('sessions', base))) return base;
+    for (let i = 2; i < 1000; i++) if (!(await db.get('sessions', `${base}-${i}`))) return `${base}-${i}`;
+    throw new Error('too many sessions with the same start time');
+  }
+  async function beginSession({ name = '', typing = false, apps = [], screenshots = false }) {
+    const now = new Date();
+    const s = { format: FORMAT, version: 2, id: await freeId(now), name: cleanName(name), started_at: now.toISOString(), ended_at: null,
+      scope: apps.length ? { only_apps: apps } : 'all apps', typing, screenshots, actions: [], recorder: recorder.name };
+    await db.put('sessions', s);
+    return s;
+  }
+  // Rebuild the current session from the events recorded so far (also the autosave).
+  const snapshot = ({ final = false, apps = null } = {}) => locked(async () => {
+    const st = await getState();
+    if (!st.current) return null;
+    const s = await db.get('sessions', st.current);
+    if (!s) { await setState({ current: null }); return null; }
+    const end = new Date().toISOString();
+    const { list } = await db.range(s.started_at, end, { newestFirst: false, limit: 200_000 });
+    s.actions = toActions(list);
+    if (s.screenshots) {
+      s.captures = [];
+      let bytes = 0;
+      for (const e of list) if (e.kind === 'screen' && e.frame != null) {
+        const fr = await db.get('frames', e.frame);
+        if (!fr) continue;
+        bytes += fr.size ?? 0;
+        s.captures.push({ time: e.time, app: e.app, window: e.window, url: e.url, text: e.text, frame: e.frame, file: `${e.frame}.jpg` });
+      }
+      s.captures_bytes = bytes; s.captures_until = end;
+    }
+    if (apps?.length) {
+      s.scope = { only_apps: [...new Set([...(s.scope?.only_apps ?? []), ...apps])] };
+      s.changes = [...(s.changes ?? []), { time: end, only_apps: apps }];
+    }
+    if (final) { s.ended_at = end; await setState({ current: null }); }
+    s.count = s.actions.length; s.saved_at = end;
+    await db.put('sessions', s);
+    return s;
+  });
+  const meta = (s) => {
+    const { actions, captures, ...m } = s;
+    return { ...m, count: actions?.length ?? 0, screenshot_count: captures?.length ?? 0, file: `${fileBase(s)}.json`,
+      apps: [...new Set((actions ?? []).map((a) => a.app).filter(Boolean))].slice(0, 8), last_action: actions?.length ? actions[actions.length - 1].time : null };
+  };
+  async function removeSession(id) {
+    const s = await db.get('sessions', id);
+    if (!s) return false;
+    for (const c of s.captures ?? []) await db.del('frames', c.frame);
+    await db.del('sessions', id);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- start / stop
+  async function setRecording(action, { mode = 'all', apps = null, typing = false, screenshots = false, name = '' } = {}) {
+    const st = await getState();
+    if (action === 'stop') {
+      const id = st.current;
+      if (st.recording) await snapshot({ final: true });
+      await setState({ recording: false, current: null });
+      await recorder.stopped();
+      svc.stopped(id);                                             // engagements + summary, in the background
+      return;
+    }
+    if (action === 'restart') {
+      if (!st.recording) throw Object.assign(new Error('not recording'), { status: 409 });
+      await snapshot({ apps });
+      await setState({ only: apps, saved: apps });
+      return recorder.restarted(await getState());
+    }
+    if (st.recording) { await snapshot({ final: true }); svc.stopped(st.current); }   // start while recording = new session
+    const only = apps ?? (mode === 'focus' ? st.saved : []);
+    const s = await beginSession({ name, typing, screenshots, apps: only });
+    recent.length = 0;
+    await setState({ recording: true, only, typing, screenshots, current: s.id, ...(apps ? { saved: apps } : {}) });
+    return recorder.started(await getState());
+  }
+
+  // Raw activity older than keepDays goes; sessions stay until deleted. Screenshots no saved
+  // session refers to (e.g. its session was deleted mid-way) go after two days.
+  async function prune(keepDays = 30) {
+    await db.deleteBefore(new Date(Date.now() - keepDays * 864e5).toISOString());
+    const keep = new Set((await db.all('sessions')).flatMap((s) => (s.captures ?? []).map((c) => c.frame)));
+    const cutoff = new Date(Date.now() - 2 * 864e5).toISOString();
+    for (const f of await db.all('frames')) if (!keep.has(f.id) && f.time < cutoff) await db.del('frames', f.id);
+  }
+
+  // ---------------------------------------------------------------- AI (shared with the Windows app)
+  // Recent pictures (not kept unless "Keep screenshots" is on), for profile pictures.
+  const recent = [];
+  const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
+  const svc = createAiService({
+    flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
+    sessions: {
+      get: (id) => db.get('sessions', id),
+      update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s); } }),
+      currentId: async () => (await getState()).current,
+    },
+    async actionsOf(s) {
+      if (s.id !== (await getState()).current) return s.actions ?? [];
+      return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
+    },
+    screens: async (start, end) => (await db.range(start, end, { limit: 60, filter: (e) => e.kind === 'screen' && !!e.text })).list,
+    // the newest recent picture of that platform (by the same site/app key the engagements use)
+    async frames({ platform, thread }) {
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const f = recent[i];
+        const [key] = platformKeys([{ app: f.app, url: f.url, target: f.window, window: f.window }]);
+        if (key === platform || (thread && f.window?.includes(thread))) return [f];
+      }
+      return [];
+    },
+    askSource: () => dbSource(db, { engagementsNow: (start) => svc.engagementsSince(start) }),
+  });
+
+  // ---------------------------------------------------------------- the routes
+  async function status() {
+    const st = await getState();
+    const cur = st.current && await db.get('sessions', st.current);
+    const last = (await db.range('2000-01-01', new Date().toISOString(), { limit: 1 })).list[0];
+    return {
+      demo: false, can_control: true, features: await svc.features(), ai: await svc.aiStatus(),
+      recording: st.recording, reachable: true, last_capture: last?.time ?? null, audio: null, ollama: false, ollama_busy: null,
+      session: cur ? { id: cur.id, name: cur.name, started_at: cur.started_at } : null,
+      focus: st.saved, active: { only: st.recording ? st.only : [], typing: st.typing, audio_off: true }, busy: null,
+      sharing: recorder.sharing ? recorder.sharing() : null,
+      reader: recorder.reader ? recorder.reader() : null,
+    };
+  }
+  async function feed(sp) {
+    const end = iso(sp.get('end'), new Date().toISOString());
+    const since = sp.get('since');
+    const start = since ? new Date(Date.parse(iso(since, end)) + 1).toISOString() : iso(sp.get('start'), new Date(Date.now() - 15 * 60_000).toISOString());
+    const limit = Math.min(Number(sp.get('limit')) || 200, 500);
+    const q = (sp.get('q') ?? '').trim().toLowerCase();
+    const filter = q ? (e) => [e.text, e.window, e.url, e.element].some((x) => x && String(x).toLowerCase().includes(q)) : null;
+    const { list, more } = await db.range(start, end, { limit, filter });
+    return json(200, list, more && list.length ? { 'X-Feed-More-Before': list[list.length - 1].time } : {});
+  }
+  const frameResponse = (fr) => (fr
+    ? new Response(fr.blob, { headers: { 'Content-Type': fr.blob.type || 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' } })
+    : json(404, { error: 'screenshot not found' }));
+
+  async function api(request) {
+    const url = new URL(request.url), p = url.pathname, sp = url.searchParams, method = request.method;
+    if (/^\/api\/(ai|platforms|engagement|ask)$|^\/api\/sessions\/[\w-]+\/(engagement|build)$/.test(p)) {
+      const mine = await svc.api(request);
+      if (mine) return mine;
+    }
+    if (p === '/api/status') return json(200, await status());
+    if (p === '/api/feed') return feed(sp);
+    if (p === '/api/actions') {
+      const end = iso(sp.get('end'), new Date().toISOString());
+      const minutes = Math.min(Number(sp.get('minutes')) || 60, 31 * 24 * 60);
+      const start = iso(sp.get('start'), new Date(Date.parse(end) - minutes * 60_000).toISOString());
+      const { list } = await db.range(start, end, { newestFirst: false, limit: 200_000 });
+      const st = await getState();
+      const actions = toActions(list);
+      const body = JSON.stringify({ generated_at: new Date().toISOString(), start, end, scope: st.recording && st.only.length ? { only_apps: st.only } : 'all apps',
+        count: actions.length, actions }, null, 2);
+      return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', ...HDR,
+        ...(sp.get('download') === '1' ? attach(`activity-${start.slice(0, 16).replace(/[:T]/g, '-')}.json`) : {}) } });
+    }
+    const fm = p.match(/^\/api\/frame\/(\d+)$/);
+    if (fm) return frameResponse(await db.get('frames', Number(fm[1])));
+    if (p === '/api/capture' && method === 'POST') return recorder.capture ? recorder.capture(request, await getState(), { snapshot, noteFrame }) : json(501, { error: 'this version records by itself' });
+    if (p === '/api/windows') return json(200, { windows: await recorder.windows(), saved: (await getState()).saved });
+    if (p === '/api/settings') {
+      const where = await recorder.storage();
+      if (method !== 'GET') return json(400, { error: `Sessions are kept in ${where.label}; there is no folder to choose.` });
+      return json(200, { storage: where.kind, sessionsDir: where.label, usage: where.usage ?? null, sessions: await db.count('sessions'),
+        isDefault: true, canPick: false, recording: (await getState()).recording });
+    }
+    if (p === '/api/recording' && method === 'POST') {
+      const b = await request.json().catch(() => ({}));
+      if (!['start', 'stop', 'restart'].includes(b.action)) return json(400, { error: 'action must be start|stop|restart' });
+      const apps = b.apps == null ? null : Array.isArray(b.apps) ? [...new Set(b.apps.filter((x) => typeof x === 'string' && x.length >= 2 && x.length <= 120))].slice(0, 30) : [];
+      if (apps && !apps.length) return json(400, { error: 'choose at least one site or tab' });
+      if (b.action === 'restart' && !apps) return json(400, { error: 'restart needs apps' });
+      try { await setRecording(b.action, { mode: b.mode, apps, typing: b.typing === true && (await svc.features()).caps.typing === true, screenshots: b.screenshots === true, name: b.name }); }
+      catch (e) { return json(e.status ?? 500, { error: e.message }); }
+      return json(200, { ok: true });
+    }
+    if (p === '/api/sessions') {
+      const st = await getState();
+      const list = (await db.all('sessions')).map(meta).sort((a, b) => (a.id < b.id ? 1 : -1));
+      return json(200, { current: st.current, folder: (await recorder.storage()).label, sessions: list });
+    }
+    if (p === '/api/sessions/import' && method === 'POST') {
+      let raw; try { raw = await request.json(); } catch { return json(400, { error: 'not a JSON file' }); }
+      let s; try { s = sanitize(raw); } catch (e) { return json(400, { error: e.message }); }
+      const id = await freeId(new Date(s.started_at));
+      const saved = { ...s, id, imported: true, imported_at: new Date().toISOString(), ended_at: s.ended_at ?? s.actions.at(-1)?.time ?? s.started_at };
+      await db.put('sessions', saved);
+      return json(200, meta(saved));
+    }
+    const sf = p.match(/^\/api\/sessions\/([\w-]+)\/frame\/(\d+)\.jpg$/);
+    if (sf && validId(sf[1])) return frameResponse(await db.get('frames', Number(sf[2])));
+    const ss = p.match(/^\/api\/sessions\/([\w-]+)\/screenshots$/);
+    if (ss) return json(409, { error: 'Screenshots are kept only when “Keep screenshots” is ticked before recording starts.' });
+    const sg = p.match(/^\/api\/sessions\/([\w-]+)(\.json|\.txt)?$/);
+    if (sg && validId(sg[1])) {
+      const id = sg[1], st = await getState();
+      if (method === 'DELETE') {
+        if (id === st.current) return json(409, { error: 'this session is still recording' });
+        return (await removeSession(id)) ? json(200, { ok: true }) : json(404, { error: 'no such session' });
+      }
+      if (method === 'POST') {
+        const s = await db.get('sessions', id);
+        if (!s) return json(404, { error: 'no such session' });
+        const b = await request.json().catch(() => ({}));
+        s.name = cleanName(b.name); await db.put('sessions', s);
+        return json(200, { ok: true, name: s.name });
+      }
+      if (id === st.current && sp.get('fresh') === '1') await snapshot().catch(() => {});
+      const s = await db.get('sessions', id);
+      if (!s) return json(404, { error: 'no such session' });
+      if (sg[2]) {
+        const { captures, captures_bytes, captures_until, engage, ...rest } = s;   // screenshots aren't part of a shared file
+        const shareable = sp.get('avatars') === '0' ? withoutAvatars(rest) : rest;
+        return new Response(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable, null, 2), { headers: {
+          'Content-Type': sg[2] === '.txt' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', ...HDR, ...attach(fileBase(s) + sg[2]) } });
+      }
+      return json(200, s);
+    }
+    if (p === '/api/ollama' || p === '/api/pick-folder') return json(501, { error: 'not available in this version' });
+    return json(404, { error: 'not found' });
+  }
+
+  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, ai: () => svc.ai() };
+}

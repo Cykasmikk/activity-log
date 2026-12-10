@@ -1,0 +1,19 @@
+# Activity Log (web container) for OpenShift restricted-v2 / VKS, Istio STRICT mTLS, PingIdentity OIDC, LiteLLM.
+# Not deployed on its own: use overlays/east|central|west (they set the region's hosts, endpoints and image).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccount.yaml
+  - configmap.yaml
+  - externalsecret.yaml
+  - statefulset.yaml
+  - service.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+  - istio.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: activity-log
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+    includeTemplates: true

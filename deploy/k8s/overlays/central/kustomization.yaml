@@ -1,0 +1,36 @@
+# Activity Log — region: central. Rendered by Argo CD (deploy/gitops/argocd) or Flux (deploy/gitops/flux).
+#   kustomize build deploy/k8s/overlays/central
+# Platform: OpenShift by default. On VKS/VCF uncomment "components". On OpenShift without a passthrough
+# route on the platform's ingress gateway, uncomment openshift-route.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  # - openshift-route.yaml
+# components:
+#   - ../../components/vks
+labels:
+  - pairs:
+      app.kubernetes.io/region: central
+    includeSelectors: false
+    includeTemplates: true
+images:
+  - name: harbor.corp.internal/activity-log/activity-log-web
+    newTag: "0000000"     # GitLab CI (deploy:central) sets <short sha> and digest: kustomize edit set image ...:<sha>@sha256:...
+patches:
+  - path: config-patch.yaml
+  - path: istio-patch.yaml
+  - path: networkpolicy-patch.yaml
+  - target:
+      kind: ExternalSecret
+      name: activity-log-secrets
+    patch: |-
+      - op: replace
+        path: /spec/data/0/remoteRef/key
+        value: activity-log/central/oidc
+      - op: replace
+        path: /spec/data/1/remoteRef/key
+        value: activity-log/central/session
+      - op: replace
+        path: /spec/data/2/remoteRef/key
+        value: activity-log/central/litellm

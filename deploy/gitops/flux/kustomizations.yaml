@@ -1,0 +1,70 @@
+# Flux Kustomizations, one per region, each applied to that region's cluster through a kubeconfig Secret
+# (namespace flux-system, key value) for a service account limited to the activity-log and istio-ingress namespaces.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: activity-log-east
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: activity-log
+    app.kubernetes.io/region: east
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./deploy/k8s/overlays/east
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: activity-log
+  kubeConfig:
+    secretRef:
+      name: ocp-east-kubeconfig
+      key: value
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: activity-log-central
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: activity-log
+    app.kubernetes.io/region: central
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./deploy/k8s/overlays/central
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: activity-log
+  kubeConfig:
+    secretRef:
+      name: ocp-central-kubeconfig
+      key: value
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: activity-log-west
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: activity-log
+    app.kubernetes.io/region: west
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 5m
+  path: ./deploy/k8s/overlays/west
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: activity-log
+  kubeConfig:
+    secretRef:
+      name: ocp-west-kubeconfig
+      key: value

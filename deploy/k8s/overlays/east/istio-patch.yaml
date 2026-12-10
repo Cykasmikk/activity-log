@@ -1,0 +1,8 @@
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: activity-log
+  namespace: activity-log
+spec:
+  hosts:
+    - activity-east.corp.internal

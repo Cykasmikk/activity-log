@@ -3,6 +3,7 @@
 //   dist/activity-log-extension-<v>.zip   the same, zipped (Chrome Web Store / "Load unpacked")
 //   dist/ActivityLog-windows/             no-admin PowerShell install (Install.cmd)
 //   dist/ActivityLog-windows-<v>.zip
+//   dist/web/                            the web container (docker build dist/web)
 // The installable app (PWA) is built into the viewer itself: any copy of the Windows app offers
 // "Install app" in the browser.
 // Usage: node build/build.mjs
@@ -22,12 +23,14 @@ const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true })
 const problems = [];
 // 1. no flavour-only UI: the extension folder holds only its recorder/API code
 const EXT_ALLOWED = new Set(['manifest.json', 'background.js', 'content.js', 'db.js', 'boot.js', 'README.md']);
+const WEB_ALLOWED = new Set(['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'Dockerfile', 'compose.yaml', 'README.md']);
+for (const f of fs.readdirSync(r('web'))) if (!WEB_ALLOWED.has(f)) problems.push(`web/${f}: UI files belong in viewer/ (shared by every flavour). If it isn't UI, add it to WEB_ALLOWED in build.mjs.`);
 for (const f of fs.readdirSync(r('extension'))) if (!EXT_ALLOWED.has(f)) problems.push(`extension/${f}: UI files belong in viewer/ (shared by every flavour). If it isn't UI, add it to EXT_ALLOWED in build.mjs.`);
 // 2. every /api route the UI calls is answered by both backends
 const appJs = fs.readFileSync(r('viewer/app.js'), 'utf8');
 const routes = [...new Set([...appJs.matchAll(/['`]\/api\/([a-z-]+)/g)].map((m) => m[1]))];
-for (const [name, file] of [['Windows app', 'sp-viewer.mjs'], ['extension', 'extension/background.js']]) {
-  const src = fs.readFileSync(r(file), 'utf8');
+for (const [name, file] of [['Windows app', 'sp-viewer.mjs'], ['extension + web container', 'event-api.mjs']]) {
+  const src = fs.readFileSync(r(file), 'utf8') + fs.readFileSync(r('ai-service.mjs'), 'utf8');   // both delegate AI routes to it
   for (const rt of routes) if (!src.includes(`/api/${rt}`) && !src.includes(`\\/api\\/${rt}`)) problems.push(`${name} (${file}) doesn't handle /api/${rt}, which the UI calls`);
 }
 // 3. per-flavour wording only through features.mjs, and only for elements that exist
@@ -46,7 +49,7 @@ fs.rmSync(DIST, { recursive: true, force: true });
 // ---------------------------------------------------------------- browser extension
 const EXT = path.join(DIST, 'extension');
 for (const f of ['manifest.json', 'background.js', 'content.js', 'db.js', 'boot.js']) copy(r('extension', f), path.join(EXT, f));
-for (const f of ['actions.mjs', 'session-format.mjs', 'features.mjs']) copy(r(f), path.join(EXT, f));
+for (const f of ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs']) copy(r(f), path.join(EXT, f));
 for (const f of ['app.js', 'style.css']) copy(r('viewer', f), path.join(EXT, f));
 for (const f of ['ext-16.png', 'ext-32.png', 'ext-48.png', 'ext-128.png', 'icon.svg']) copy(r('viewer/icons', f), path.join(EXT, 'icons', f));
 let html = fs.readFileSync(r('viewer/index.html'), 'utf8')
@@ -62,7 +65,8 @@ fs.writeFileSync(path.join(EXT, 'index.html'), html);
 
 // ---------------------------------------------------------------- Windows (no admin)
 const WIN = path.join(DIST, 'ActivityLog-windows'), APP = path.join(WIN, 'app');
-for (const f of ['sp-viewer.mjs', 'actions.mjs', 'sessions.mjs', 'session-format.mjs', 'features.mjs', 'appwatch.mjs',
+for (const f of ['sp-viewer.mjs', 'actions.mjs', 'sessions.mjs', 'session-format.mjs', 'features.mjs', 'appwatch.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'crop.mjs',
+  'vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE',
   'start-screenpipe.ps1', 'stop-screenpipe.ps1', 'list-windows.ps1', 'pick-folder.ps1', 'watch-claude.ps1']) copy(r(f), path.join(APP, f));
 copy(r('windows/ActivityLog.ps1'), path.join(APP, 'ActivityLog.ps1'));
 for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(APP, 'viewer', f));
@@ -84,6 +88,17 @@ fs.writeFileSync(path.join(WIN, 'README.txt'), [
   'Everything it records stays on this PC.',
   '',
 ].join('\r\n'));
+
+// ---------------------------------------------------------------- web container
+// The same files the Dockerfile copies, laid out as in the repo so `docker build dist/web` works.
+const WEB = path.join(DIST, 'web');
+for (const f of ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'crop.mjs',
+  'vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE']) copy(r(f), path.join(WEB, f));
+for (const f of ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'pwa-sw.js']) copy(r('viewer', f), path.join(WEB, 'viewer', f));
+for (const f of ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg']) copy(r('viewer/icons', f), path.join(WEB, 'viewer/icons', f));
+for (const f of ['server.mjs', 'sqlite-db.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'compose.yaml', 'README.md']) copy(r('web', f), path.join(WEB, 'web', f));
+fs.writeFileSync(path.join(WEB, 'Dockerfile'), fs.readFileSync(r('web/Dockerfile'), 'utf8'));
+fs.writeFileSync(path.join(WEB, 'VERSION'), VERSION);
 
 // ---------------------------------------------------------------- zips
 zipDir(EXT, path.join(DIST, `activity-log-extension-${VERSION}.zip`));

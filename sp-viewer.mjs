@@ -15,13 +15,16 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createStore, cleanName, validId } from './sessions.mjs';
 import { createClaudeWatcher } from './appwatch.mjs';
+import { createAiService, LIVE_EVERY_MS } from './ai-service.mjs';
 import { featuresFor } from './features.mjs';
+import { actionLines, engagementLines, screenHits, since } from './ask-agent.mjs';
+import { platformKeys } from './engage.mjs';
+import { cropJpeg } from './crop.mjs';
 import { toActions, isSelf, cleanScreenText, isSecretField, attributeTyping, hideUnseenTyping, joinTypingChunks } from './actions.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEMO = process.argv.includes('--demo');
 const SP = process.env.SCREENPIPE_URL ?? 'http://localhost:3030';
-const OLLAMA = process.env.OLLAMA_URL ?? 'http://localhost:11434';
 const PORT = Number(process.env.SP_VIEWER_PORT ?? 3040);
 const IS_WINDOWS = process.platform === 'win32';
 const MAX_TEXT = 1500;
@@ -35,8 +38,7 @@ const demo = DEMO ? await import('./viewer/demo-data.mjs') : null;
 const APP_DATA = process.env.SP_APP_DATA ?? HERE;
 const SETTINGS_FILE = process.env.SP_SETTINGS_FILE ?? path.join(APP_DATA, DEMO ? 'viewer-settings-demo.json' : 'viewer-settings.json');
 const DEFAULT_SESSIONS_DIR = process.env.SP_SESSIONS_DIR ?? path.join(APP_DATA, DEMO ? 'sessions-demo' : 'sessions');
-// Which build this is and what it can do (features.mjs). The installed app has no model yet: Ask is off.
-const FEATURES = featuresFor(process.env.SP_FLAVOUR ?? 'dev', { ask: process.env.SP_FEATURE_ASK !== '0' });   // see features.mjs
+const FLAVOUR = process.env.SP_FLAVOUR ?? 'dev';               // which build this is (features.mjs)
 let settings = {};
 try { settings = JSON.parse(await readFile(SETTINGS_FILE, 'utf8')); } catch {}
 let sessions = createStore(settings.sessionsDir || DEFAULT_SESSIONS_DIR);
@@ -250,17 +252,14 @@ const readActiveSettings = () => readFile(path.join(DATA_DIR, 'store.bin'), 'utf
 let busy = null;   // 'start' | 'stop' while a recorder action is running
 
 async function status() {
-  const up = FEATURES.ask ? ollamaUp() : Promise.resolve(false);
-  if (demo) return { demo: true, features: FEATURES, ...demo.status(), busy, last_capture: new Date().toISOString(), audio: 'ok', ollama: await up || true, ollama_busy: null, session: await currentSessionMeta() };
+  if (demo) return { ...(await demoStatus()), demo: true, ...demo.status(), busy, last_capture: new Date().toISOString(), audio: 'ok', session: await currentSessionMeta() };
   const [focus, active] = await Promise.all([readFocusList(), readActiveSettings()]);
   let h = null;
   try { h = await fetch(`${SP}/health`, { signal: AbortSignal.timeout(2500) }).then((r) => r.json()); } catch {}
   return {
-    demo: false, can_control: IS_WINDOWS, features: FEATURES,
+    demo: false, can_control: IS_WINDOWS, features: await svc.features(), ai: await svc.aiStatus(),
     recording: !!h && h.status !== 'unhealthy' && h.frame_status === 'ok',
     reachable: !!h, last_capture: h?.last_frame_timestamp ?? null, audio: h?.audio_status ?? null,
-    ollama: await up,
-    ollama_busy: ollamaBusy,
     session: await currentSessionMeta(),
     focus,                       // configured focus list (offered in the Start menu)
     active,                      // what the recorder is set to: { only: [...apps] | [], audio_off }
@@ -340,16 +339,19 @@ async function beginSession({ name = '', typing = false, apps = [], screenshots 
   const prev = await sessions.getCurrent();
   if (prev) await snapshotSession({ final: true }).catch(() => {});
   const now = new Date();
-  const s = { format: 'activity-log-session', version: 1, id: await sessions.freeId(now), name: cleanName(name),
+  const s = { format: 'activity-log-session', version: 2, id: await sessions.freeId(now), name: cleanName(name),
     started_at: now.toISOString(), ended_at: null, scope: apps.length ? { only_apps: apps } : 'all apps', typing, screenshots: screenshots === true, actions: [] };
   await sessions.save(s);
   await sessions.setCurrent(s.id);
   return s;
 }
+// One writer at a time per sessions folder: autosaves and the AI's engagement updates never overwrite each other.
+let sessionLock = Promise.resolve();
+function locked(fn) { const p = sessionLock.then(fn, fn); sessionLock = p.catch(() => {}); return p; }
 let snapshotting = null;
 async function snapshotSession({ final = false, apps = null } = {}) {
   if (snapshotting) await snapshotting.catch(() => {});
-  snapshotting = (async () => {
+  snapshotting = locked(async () => {
     const id = await sessions.getCurrent();
     if (!id) return null;
     const s = await sessions.get(id);
@@ -367,8 +369,10 @@ async function snapshotSession({ final = false, apps = null } = {}) {
       s.changes = [...(s.changes ?? []), { time: end, only_apps: apps }];
     }
     if (final) { s.ended_at = end; await sessions.setCurrent(null); }
-    return sessions.save(s);
-  })();
+    const saved = await sessions.save(s);
+    if (final) svc.stopped(s.id).catch(() => {});       // engagements + summary, in the background
+    return saved;
+  });
   try { return await snapshotting; } finally { snapshotting = null; }
 }
 // "Keep screenshots": copy the session's screen captures out of screenpipe into
@@ -433,69 +437,6 @@ async function claudeTick() {
 setInterval(() => { claudeTick().catch((e) => console.error('claude watch:', e.message)); }, 5000);
 process.on('exit', () => claudeWatch?.stop());
 
-const ollamaUp = () => fetch(`${OLLAMA}/api/version`, { signal: AbortSignal.timeout(1500) }).then((r) => r.ok).catch(() => false);
-
-// Start / stop the Ollama container (docker compose service "ollama" next to this file).
-// Stopping frees all of its GPU memory; the model itself also unloads after OLLAMA_KEEP_ALIVE idle.
-let ollamaBusy = null;
-function runDocker(args) {
-  return new Promise((resolve, reject) => {
-    const p = spawn('docker', args, { cwd: HERE, windowsHide: true });
-    let err = '';
-    p.stderr.on('data', (d) => { err += d; });
-    p.on('error', (e) => reject(Object.assign(new Error(e.code === 'ENOENT' ? 'Docker isn’t installed or not on PATH' : e.message), { status: 500 })));
-    p.on('close', (code) => code === 0 ? resolve() : reject(Object.assign(new Error(
-      /daemon|pipe.*docker_engine|cannot connect/i.test(err) ? 'Docker Desktop isn’t running. Start it, then try again.' : (err.trim().split('\n').pop() || `docker exited ${code}`)), { status: 500 })));
-  });
-}
-async function ollamaControl(action) {
-  if (ollamaBusy) throw Object.assign(new Error(`already ${ollamaBusy}`), { status: 409 });
-  ollamaBusy = action === 'start' ? 'starting' : 'stopping';
-  try {
-    if (action === 'start') {
-      await runDocker(['compose', 'up', '-d', 'ollama']);
-      for (let i = 0; i < 60 && !(await ollamaUp()); i++) await new Promise((r) => setTimeout(r, 1000));
-      if (!(await ollamaUp())) throw Object.assign(new Error('Ollama container started but isn’t answering yet'), { status: 504 });
-    } else {
-      await runDocker(['compose', 'stop', 'ollama']);
-    }
-  } finally { ollamaBusy = null; }
-}
-
-// Ask the local model (sp-ask.mjs) and stream progress as NDJSON: {step}|{answer}|{error}|{meta}
-async function ask(question, res) {
-  res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
-  const out = (o) => res.write(JSON.stringify(o) + '\n');
-  if (demo) return demo.ask(question, out, () => res.end());
-  if (!(await ollamaUp())) { out({ error: 'The local AI model is off. Start it above, then ask again.', code: 'ollama_off' }); return res.end(); }
-  const { only } = await readActiveSettings();             // focus mode: the model only sees those apps
-  const child = spawn(process.execPath, [path.join(HERE, 'sp-ask.mjs'), question], {
-    env: { ...process.env, SCREENPIPE_API_KEY: getToken() ?? '', SCREENPIPE_NO_REMINDERS: '1', SP_ONLY: only.join('\n'), SP_VIEWER_PORT: String(PORT) },
-    windowsHide: true,
-  });
-  let answer = '', errBuf = '', sentError = false;
-  child.stdout.on('data', (d) => { answer += d; });
-  child.stderr.on('data', (d) => {
-    errBuf += d;
-    let i;
-    while ((i = errBuf.indexOf('\n')) >= 0) {
-      const line = errBuf.slice(0, i).trim(); errBuf = errBuf.slice(i + 1);
-      // Only forward lines sp-ask prints on purpose; anything else (stack traces) stays in the log.
-      if (line.startsWith('->')) out({ step: line.slice(2).trim() });
-      else if (/^\d+ (hits|actions)\b|apps,/.test(line)) out({ result: line });
-      else if (/^\[.+\|.+\]$/.test(line)) out({ meta: line.replace(/^\[|\]$/g, '') });
-      else if (line.startsWith('error: ')) { sentError = true; out({ error: line.slice(7) }); }
-      else if (line) console.error(`sp-ask: ${line}`);
-    }
-  });
-  child.on('close', (code) => {
-    if (answer.trim()) out({ answer: answer.trim() });
-    else if (code !== 0 && !sentError) out({ error: 'The model stopped without answering. Details are in the viewer log.' });
-    res.end();
-  });
-  res.on('close', () => child.kill());
-}
-
 // Sanitised user actions for [start, end], oldest first. Pages through the feed (500 rows per
 // query) back from `end` so a whole day fits; stops at `max` raw events.
 async function actions({ start, end, only, max = 20_000 }) {
@@ -510,6 +451,74 @@ async function actions({ start, end, only, max = 20_000 }) {
     to = new Date(page.truncatedAt - 1).toISOString();
   }
   return toActions(all.values());
+}
+
+// ---------------------------------------------------------------- AI (ai-service.mjs, shared by every version)
+// Model settings live in viewer-settings.json (`kv`); AI_BASE_URL / AI_MODEL / AI_API_KEY / AI_VISION_MODEL
+// give defaults. Nothing is sent anywhere until a model is connected in Settings › AI model.
+const AI_ENV = process.env.AI_BASE_URL ? { baseUrl: process.env.AI_BASE_URL, apiKey: process.env.AI_API_KEY ?? '', model: process.env.AI_MODEL ?? '',
+  visionModel: process.env.AI_VISION_MODEL ?? '', local: process.env.AI_LOCAL !== '0' } : null;
+const svc = createAiService({
+  flavour: FLAVOUR, aiDefaults: AI_ENV ?? undefined, crop: cropJpeg,
+  kv: { get: async (k) => settings.kv?.[k], set: (k, v) => saveSettings({ kv: { ...(settings.kv ?? {}), [k]: v } }) },
+  sessions: {
+    get: (id) => sessions.get(id),
+    update: (id, fn) => locked(async () => { const s = await sessions.get(id); if (s) { fn(s); await sessions.save(s); } }),
+    currentId: () => sessions.getCurrent(),
+  },
+  async actionsOf(s) {
+    if (s.id !== await sessions.getCurrent()) return s.actions ?? [];
+    return actions({ start: s.started_at, end: new Date().toISOString(), only: s.scope?.only_apps ?? [] });
+  },
+  screens: async (start, end) => (await feed({ start, end, limit: 120, only: [] })).filter((e) => e.kind === 'screen' && e.text).slice(0, 60),
+  // the newest screenpipe picture of that site/app near the moment, for profile pictures
+  async frames({ platform, thread, time }) {
+    if (demo) return [];
+    const t = Date.parse(time ?? new Date().toISOString());
+    const evs = await feed({ start: new Date(t - 3 * 60_000).toISOString(), end: new Date(t + 60_000).toISOString(), limit: 200, only: [] });
+    for (const e of evs.filter((x) => x.kind === 'screen' && x.frame != null).slice(0, 40)) {
+      const [key] = platformKeys([{ app: e.app, url: e.url, target: e.window, window: e.window }]);
+      if (key !== platform && !(thread && e.window?.includes(thread))) continue;
+      const r = await sp(`/frames/${e.frame}`, { timeout: 15000 }).catch(() => null);
+      if (!r?.ok || !/jpe?g/i.test(r.headers.get('content-type') ?? '')) continue;
+      return [{ buf: Buffer.from(await r.arrayBuffer()), time: e.time, frame: e.frame }];
+    }
+    return [];
+  },
+  askSource: () => ({
+    async actions({ minutes_ago = 120, kind = 'all' }) {
+      const { only } = await readActiveSettings();            // focus mode: the model only sees those apps
+      return actionLines(await actions({ start: since(minutes_ago), end: new Date().toISOString(), only }), kind);
+    },
+    async screenText({ query = '', minutes_ago = 120, limit = 15 }) {
+      const { only } = await readActiveSettings();
+      return screenHits(await feed({ start: since(minutes_ago), end: new Date().toISOString(), limit: 200, query: String(query).slice(0, 200), only }), limit);
+    },
+    engagements: async ({ minutes_ago = 24 * 60, person = '' }) => engagementLines(await svc.engagementsSince(since(minutes_ago, 24 * 60)), person),
+  }),
+});
+setInterval(() => { svc.live().catch(() => {}); }, LIVE_EVERY_MS).unref();
+const AI_ROUTE = /^\/api\/(ai|platforms|engagement|ask)$|^\/api\/sessions\/[\w-]+\/(engagement|build)$/;
+// Demo mode with SP_DEMO_AI=1 (screenshots, UI tests): a pretend model that answers from the demo data.
+const DEMO_AI = { up: true, hasModel: true, hasVision: true, model: 'demo model', visionModel: 'demo model', where: 'demo', local: true };
+async function demoStatus() {
+  const real = await svc.aiStatus();
+  if (real || process.env.SP_DEMO_AI !== '1') return { features: await svc.features(), ai: real };
+  return { features: featuresFor(FLAVOUR, { ai: true }), ai: DEMO_AI };
+}
+async function aiRoute(req, res, url) {
+  if (demo && process.env.SP_DEMO_AI === '1' && url.pathname === '/api/ask' && !(await svc.ai())) {
+    const body = JSON.parse((await readBody(req, 64 * 1024)) || '{}');
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
+    return demo.ask(String(body.question ?? '').slice(0, 500), (o) => res.write(JSON.stringify(o) + '\n'), () => res.end());
+  }
+  const body = req.method === 'POST' ? await readBody(req, 64 * 1024) : undefined;
+  const r = await svc.api(new Request(url, { method: req.method, headers: { 'Content-Type': 'application/json' }, body }));
+  if (!r) return send(res, 404, { error: 'not found' });
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  if (!r.body) return res.end();
+  for await (const chunk of r.body) res.write(chunk);       // streams (Ask AI sends its steps as they happen)
+  res.end();
 }
 
 // ---------------------------------------------------------------- http
@@ -541,12 +550,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST') {
       // State-changing calls need our custom header; a cross-site page can't send it without a CORS preflight we never grant.
       if (req.headers['x-sp-viewer'] !== '1') return send(res, 403, { error: 'forbidden' });
+      if (AI_ROUTE.test(url.pathname)) return aiRoute(req, res, url);
       if (url.pathname === '/api/sessions/import') {     // a session file someone shared (up to 25 MB)
         let raw;
         try { raw = JSON.parse(await readBody(req, 25 * 1024 * 1024)); } catch (e) { return send(res, 400, { error: e.message === 'body too large' ? 'file is too large (max 25 MB)' : 'not a JSON file' }); }
         try { const s = await sessions.importSession(raw); return send(res, 200, { ok: true, id: s.id, name: s.name, count: s.actions.length }); }
         catch (e) { return send(res, 400, { error: e.message }); }
       }
+      if (url.pathname === '/api/capture') return send(res, 501, { error: 'this version records by itself' });   // (screen-share backends only)
       const body = await readJson(req);
       if (url.pathname === '/api/recording') {
         if (!['start', 'stop', 'restart'].includes(body.action)) return send(res, 400, { error: 'action must be start|stop|restart' });
@@ -609,25 +620,14 @@ const server = http.createServer(async (req, res) => {
         try { return send(res, 200, { path: await pickFolder(body.start) }); }
         catch (e) { return send(res, e.status ?? 500, { error: e.message }); }
       }
-      if (url.pathname === '/api/ollama') {
-        if (!['start', 'stop'].includes(body.action)) return send(res, 400, { error: 'action must be start|stop' });
-        if (demo) return send(res, 200, { ok: true });
-        try { await ollamaControl(body.action); }
-        catch (e) { return send(res, e.status ?? 500, { error: e.message }); }
-        return send(res, 200, { ok: true });
-      }
-      if (url.pathname === '/api/ask') {
-        const q = String(body.question ?? '').trim().slice(0, 500);
-        if (!q) return send(res, 400, { error: 'empty question' });
-        return ask(q, res);
-      }
       return send(res, 404, { error: 'not found' });
     }
 
     const st = STATIC[url.pathname];
     if (st) return send(res, 200, await readFile(path.join(HERE, 'viewer', st[0])), st[1]);
     if (url.pathname === '/api/status') return send(res, 200, await status());
-    if (url.pathname === '/api/settings') return send(res, 200, { sessionsDir: sessions.dir, defaultSessionsDir: path.resolve(DEFAULT_SESSIONS_DIR),
+    if (req.method === 'GET' && AI_ROUTE.test(url.pathname)) return aiRoute(req, res, url);
+    if (url.pathname === '/api/settings') return send(res, 200, { storage: 'folder', sessionsDir: sessions.dir, defaultSessionsDir: path.resolve(DEFAULT_SESSIONS_DIR),
       isDefault: !settings.sessionsDir, canPick: IS_WINDOWS, recording: !!(await sessions.getCurrent()) });
     if (url.pathname === '/api/sessions') return send(res, 200, { current: await sessions.getCurrent(), folder: sessions.dir, sessions: await sessions.list() });
     const sf = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/frame\/(\d+)\.(jpg|png|svg)$/);
@@ -648,11 +648,13 @@ const server = http.createServer(async (req, res) => {
       const s = await sessions.get(sg[1]);
       if (!s) return send(res, 404, { error: 'no such session' });
       if (sg[2]) {                                    // download as file
-        const { toText } = await import('./sessions.mjs');
+        const { toText, withoutAvatars } = await import('./sessions.mjs');
         const base = s.id + (s.name ? '_' + s.name.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40) : '');
         res.writeHead(200, { 'Content-Type': sg[2] === '.txt' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename="${encodeURIComponent(base)}${sg[2]}"; filename*=UTF-8''${encodeURIComponent(base + sg[2])}` });
-        return res.end(sg[2] === '.txt' ? toText(s) : JSON.stringify(s, null, 2));
+        const { engage, ...rest } = s;
+        const shareable = url.searchParams.get('avatars') === '0' ? withoutAvatars(rest) : rest;
+        return res.end(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable, null, 2));
       }
       return send(res, 200, s);
     }

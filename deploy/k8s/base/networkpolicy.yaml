@@ -1,0 +1,112 @@
+# Zero trust inside the namespace: deny everything, then allow only what Activity Log needs.
+# Kubernetes NetworkPolicies add up, so each allowance is its own object; overlays replace the
+# region-specific CIDRs (PingIdentity, LiteLLM) by patching activity-log-egress-oidc / -egress-ai.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: activity-log
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: activity-log-ingress
+  namespace: activity-log
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  policyTypes: ["Ingress"]
+  ingress:
+    # user traffic: only from the Istio ingress gateway
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-ingress
+          podSelector:
+            matchLabels:
+              istio: ingressgateway
+      ports:
+        - { protocol: TCP, port: 8080 }
+    # kubelet probes (rewritten by Istio to the sidecar's status port) and Prometheus merged metrics
+    - ports:
+        - { protocol: TCP, port: 15020 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: activity-log-egress-platform
+  namespace: activity-log
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  policyTypes: ["Egress"]
+  egress:
+    # DNS: kube-system (VKS) or openshift-dns (OpenShift, pods listen on 5353)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+        - { protocol: UDP, port: 5353 }
+        - { protocol: TCP, port: 5353 }
+    # Istio control plane (sidecar xDS + certificates)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+      ports:
+        - { protocol: TCP, port: 15012 }
+---
+# PingIdentity (PingFederate) on-prem: discovery, JWKS and token endpoint. CIDR per region (overlay patch).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: activity-log-egress-oidc
+  namespace: activity-log
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32                # placeholder (TEST-NET-1): replaced by each overlay
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 9031 }        # PingFederate runtime port
+---
+# LiteLLM (vLLM behind it): in-cluster AI platform namespace, or the regional LiteLLM VIP (overlay patch).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: activity-log-egress-ai
+  namespace: activity-log
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ai-platform
+      ports:
+        - { protocol: TCP, port: 4000 }
+        - { protocol: TCP, port: 443 }
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.20/32                # placeholder (TEST-NET-1): replaced by each overlay
+      ports:
+        - { protocol: TCP, port: 443 }

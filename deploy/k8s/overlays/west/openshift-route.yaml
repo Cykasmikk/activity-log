@@ -1,0 +1,28 @@
+# OpenShift only (optional). Exposes the region's host through the OpenShift router to the Istio ingress
+# gateway — never straight to the app, which only accepts mTLS from the gateway (istio.yaml).
+# reencrypt: the router terminates the client's TLS and opens a new TLS connection to the gateway; set
+# destinationCACertificate to the CA of the gateway's certificate. (Use "passthrough" to keep one TLS
+# session end to end; on VKS the gateway's own LoadBalancer Service is used instead of a Route.)
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: activity-log-west
+  namespace: istio-ingress
+  labels:
+    app.kubernetes.io/name: activity-log
+spec:
+  host: activity-west.corp.internal
+  to:
+    kind: Service
+    name: istio-ingressgateway
+    weight: 100
+  port:
+    targetPort: https
+  tls:
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: Redirect
+    # destinationCACertificate: |
+    #   -----BEGIN CERTIFICATE-----
+    #   (CA that signed the gateway's activity-west.corp.internal certificate)
+    #   -----END CERTIFICATE-----
+  wildcardPolicy: None
