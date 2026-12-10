@@ -1,37 +1,90 @@
-/* Activity Log — neutral, dense, operator-grade UI. Cool steel neutrals with hairline borders and a
-   faint top-edge sheen; one accent (blue), red reserved for recording. Every text token passes WCAG AA
-   (4.5:1) on every surface it sits on, in both schemes. */
+/* Activity Log — 2025 metallic minimalist. Dark: brushed graphite on a carbon canvas with an overhead
+   steel glow. Light: anodized aluminium with platinum cards. Elevated surfaces get a 1px specular top rim,
+   fields sit in inset wells, the active choice is a raised pill. One accent (blue); red is for recording.
+   Every text token passes WCAG AA (4.5:1) on every surface it sits on, in both themes.
+
+   Theme: data-theme="dark" | "light" on <html> when the user picked one (app bar button, sp.theme);
+   unset, the operating system's setting decides. The light tokens appear twice below (explicit choice
+   and OS fallback) and must stay identical: test/ui/enterprise-ux.mjs compares them. */
 :root {
-  --bg: #0b0c0f; --surface: #111317; --surface-hi: #15181d; --surface-2: #161920; --surface-3: #1d2129;
-  --border: #242831; --border-2: #313641;
-  --text: #e8eaee; --text-2: #a9afba; --text-3: #8b919c;
-  --accent: #6e98ff; --accent-strong: #8aadff; --accent-soft: rgba(110,152,255,.13); --accent-solid: #3a6ae6; --accent-solid-hover: #4a77ee; --on-accent: #fff;
-  --focus: #6e98ff; --focus-soft: rgba(110,152,255,.32);
-  --rec: #ef5b60; --rec-soft: rgba(239,91,96,.12); --ok: #3fb47e; --warn: #f0a020; --warn-soft: rgba(240,160,32,.12);
-  --k-saw: #6e98ff; --k-voice: #3fb47e; --k-heard: #2aa3b5; --k-typed: #a979e8; --k-nav: #d9822b; --k-act: #8b919c;
-  --sheen: inset 0 1px 0 rgba(255,255,255,.045);
-  --shadow-1: 0 1px 2px rgba(0,0,0,.45);
-  --shadow-3: 0 12px 32px rgba(0,0,0,.5), 0 0 0 1px var(--border-2);
   --mono: ui-monospace, "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", monospace;
-  --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --r-sm: 4px; --r: 6px; --r-lg: 8px;
+  --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --r-sm: 5px; --r: 8px; --r-lg: 12px;
   --ease: cubic-bezier(.22,1,.36,1); --t-fast: .12s; --t: .2s;
-  --appbar-h: 52px;
+  --appbar-h: 56px;
+
+  --bg: #08090b; --surface: #101215; --surface-hi: #171a1f; --surface-2: #13151a; --surface-3: #1b1f26; --well: #0b0c0f;
+  --border: #22262e; --border-2: #333944; --border-3: #474e5b;
+  --text: #eceef2; --text-2: #aeb4bf; --text-3: #959ca8;
+  --accent: #7ba1ff; --accent-strong: #9ab7ff; --accent-soft: rgba(123,161,255,.14); --accent-solid: #3a6ae6; --accent-solid-hover: #3160dc; --on-accent: #fff;
+  --focus: #7ba1ff; --focus-soft: rgba(123,161,255,.30);
+  --rec: #f0626a; --rec-soft: rgba(240,98,106,.13); --ok: #45c08a; --warn: #f2a93b; --warn-soft: rgba(242,169,59,.13);
+  --k-saw: #7ba1ff; --k-voice: #45c08a; --k-heard: #2aa3b5; --k-typed: #ad80ec; --k-nav: #de8a35; --k-act: #8e95a1;
+  --rim: rgba(255,255,255,.09); --rim-soft: rgba(255,255,255,.04);
+  --metal: linear-gradient(180deg, #181b21 0%, #121418 100%);
+  --metal-hi: linear-gradient(180deg, #20242b 0%, #16191e 100%);
+  --metal-hover: linear-gradient(180deg, #282d36 0%, #1b1e24 100%);
+  --brushed: repeating-linear-gradient(90deg, rgba(255,255,255,.014) 0 1px, transparent 1px 3px);
+  --ambient: radial-gradient(1200px 420px at 50% -160px, rgba(150,170,205,.12), transparent 70%);
+  --glass: rgba(13,15,19,.72); --glass-strong: rgba(19,21,26,.94);
+  --logo-glow: drop-shadow(0 0 6px rgba(123,161,255,.45));
+  --shadow-1: 0 1px 2px rgba(0,0,0,.5);
+  --shadow-2: 0 1px 2px rgba(0,0,0,.45), 0 10px 26px -14px rgba(0,0,0,.8);
+  --shadow-3: 0 18px 48px rgba(0,0,0,.6), 0 0 0 1px var(--border-2);
+  --shadow-dialog: 0 30px 80px -20px rgba(0,0,0,.75), 0 0 0 1px rgba(0,0,0,.4);
+  --inset: inset 0 1px 2px rgba(0,0,0,.45);
+  --scrim: rgba(3,4,6,.5); --scrim-strong: rgba(3,4,6,.6);
+  --sheen: inset 0 1px 0 var(--rim);
   color-scheme: dark;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f4f5f7; --surface: #ffffff; --surface-hi: #fcfcfd; --surface-2: #f8f9fb; --surface-3: #eef0f3;
-    --border: #e1e4e9; --border-2: #cfd3da;
-    --text: #14161a; --text-2: #4a515c; --text-3: #646b76;
-    --accent: #2f5fe0; --accent-strong: #2450c7; --accent-soft: rgba(47,95,224,.09); --accent-solid: #2f5fe0; --accent-solid-hover: #2450c7;
-    --focus: #2f5fe0; --focus-soft: rgba(47,95,224,.28);
-    --rec: #c8343a; --rec-soft: rgba(200,52,58,.08); --ok: #1a7f4e; --warn: #9a5b00; --warn-soft: rgba(240,160,32,.12);
+:root[data-theme="light"] {
+    --bg: #e9edf2; --surface: #f9fafc; --surface-hi: #ffffff; --surface-2: #f1f4f8; --surface-3: #e3e8ef; --well: #eef1f5;
+    --border: #d2d8e0; --border-2: #b8c0cb; --border-3: #9aa3b0;
+    --text: #0e1116; --text-2: #3c4450; --text-3: #545d69;
+    --accent: #2451cc; --accent-strong: #1d44b0; --accent-soft: rgba(36,81,204,.10); --accent-solid: #2f5fe0; --accent-solid-hover: #2451cc; --on-accent: #fff;
+    --focus: #2451cc; --focus-soft: rgba(36,81,204,.26);
+    --rec: #c42f36; --rec-soft: rgba(196,47,54,.09); --ok: #17784a; --warn: #8a5000; --warn-soft: rgba(214,140,20,.14);
     --k-saw: #2f5fe0; --k-voice: #1f8a57; --k-heard: #19808f; --k-typed: #8148c9; --k-nav: #b9661a; --k-act: #646b76;
-    --sheen: inset 0 1px 0 rgba(255,255,255,.9);
-    --shadow-1: 0 1px 2px rgba(16,24,40,.06);
-    --shadow-3: 0 12px 32px rgba(16,24,40,.14), 0 0 0 1px var(--border);
+    --rim: rgba(255,255,255,.95); --rim-soft: rgba(255,255,255,.7);
+    --metal: linear-gradient(180deg, #ffffff 0%, #f3f5f9 100%);
+    --metal-hi: linear-gradient(180deg, #ffffff 0%, #eceff4 100%);
+    --metal-hover: linear-gradient(180deg, #ffffff 0%, #e4e8ee 100%);
+    --brushed: repeating-linear-gradient(90deg, rgba(255,255,255,.4) 0 1px, transparent 1px 3px);
+    --ambient: radial-gradient(1200px 420px at 50% -160px, rgba(255,255,255,.9), transparent 70%);
+    --glass: rgba(243,246,250,.76); --glass-strong: rgba(250,251,253,.94);
+    --logo-glow: none;
+    --shadow-1: 0 1px 2px rgba(15,23,42,.08);
+    --shadow-2: 0 1px 2px rgba(15,23,42,.07), 0 8px 20px -10px rgba(15,23,42,.18);
+    --shadow-3: 0 18px 48px rgba(15,23,42,.18), 0 0 0 1px var(--border);
+    --shadow-dialog: 0 30px 70px -20px rgba(15,23,42,.35), 0 0 0 1px rgba(15,23,42,.06);
+    --inset: inset 0 1px 2px rgba(15,23,42,.08);
+    --scrim: rgba(30,41,59,.24); --scrim-strong: rgba(30,41,59,.34);
     color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+      --bg: #e9edf2; --surface: #f9fafc; --surface-hi: #ffffff; --surface-2: #f1f4f8; --surface-3: #e3e8ef; --well: #eef1f5;
+      --border: #d2d8e0; --border-2: #b8c0cb; --border-3: #9aa3b0;
+      --text: #0e1116; --text-2: #3c4450; --text-3: #545d69;
+      --accent: #2451cc; --accent-strong: #1d44b0; --accent-soft: rgba(36,81,204,.10); --accent-solid: #2f5fe0; --accent-solid-hover: #2451cc; --on-accent: #fff;
+      --focus: #2451cc; --focus-soft: rgba(36,81,204,.26);
+      --rec: #c42f36; --rec-soft: rgba(196,47,54,.09); --ok: #17784a; --warn: #8a5000; --warn-soft: rgba(214,140,20,.14);
+      --k-saw: #2f5fe0; --k-voice: #1f8a57; --k-heard: #19808f; --k-typed: #8148c9; --k-nav: #b9661a; --k-act: #646b76;
+      --rim: rgba(255,255,255,.95); --rim-soft: rgba(255,255,255,.7);
+      --metal: linear-gradient(180deg, #ffffff 0%, #f3f5f9 100%);
+      --metal-hi: linear-gradient(180deg, #ffffff 0%, #eceff4 100%);
+      --metal-hover: linear-gradient(180deg, #ffffff 0%, #e4e8ee 100%);
+      --brushed: repeating-linear-gradient(90deg, rgba(255,255,255,.4) 0 1px, transparent 1px 3px);
+      --ambient: radial-gradient(1200px 420px at 50% -160px, rgba(255,255,255,.9), transparent 70%);
+      --glass: rgba(243,246,250,.76); --glass-strong: rgba(250,251,253,.94);
+      --logo-glow: none;
+      --shadow-1: 0 1px 2px rgba(15,23,42,.08);
+      --shadow-2: 0 1px 2px rgba(15,23,42,.07), 0 8px 20px -10px rgba(15,23,42,.18);
+      --shadow-3: 0 18px 48px rgba(15,23,42,.18), 0 0 0 1px var(--border);
+      --shadow-dialog: 0 30px 70px -20px rgba(15,23,42,.35), 0 0 0 1px rgba(15,23,42,.06);
+      --inset: inset 0 1px 2px rgba(15,23,42,.08);
+      --scrim: rgba(30,41,59,.24); --scrim-strong: rgba(30,41,59,.34);
+      color-scheme: light;
   }
 }
 
@@ -263,7 +316,6 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 
 /* ---------- drawers */
 .scrim { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.4) }
-@media (prefers-color-scheme: light) { .scrim { background: rgba(16,24,40,.25) } }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 40; width: min(580px, 100vw); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); box-shadow: var(--shadow-3); transform: translateX(105%); visibility: hidden; transition: transform var(--t) var(--ease), visibility 0s linear var(--t) }
 .drawer.open { visibility: visible; transition: transform var(--t) var(--ease), visibility 0s }
 .drawer.open { transform: none }
@@ -615,6 +667,187 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 .auth-alert p { margin: 0 }
 .auth-alert small { display: block; color: var(--text-3); font-size: 12px }
 .banner { box-shadow: var(--sheen) }
+
+/* ==================================================================================================
+   Material layer: brushed graphite / anodized aluminium. The rules above set structure; this section
+   sets materials (surfaces, rims, wells, raised pills, glowing status dots) and the type scale. Layout
+   that changes with screen size stays in the responsive section below, which comes after this one.
+   ================================================================================================== */
+body { background: var(--ambient) no-repeat fixed, var(--bg); font-feature-settings: normal; text-rendering: optimizeLegibility }
+input[type=checkbox] { accent-color: var(--accent-solid) }
+.theme-switching, .theme-switching *, .theme-switching *::before, .theme-switching *::after {
+  transition: background-color .28s var(--ease), border-color .28s var(--ease), color .28s var(--ease), fill .28s, stroke .28s, box-shadow .28s var(--ease) !important }
+
+/* keycaps */
+kbd { min-width: 20px; height: 20px; padding: 0 5px; font: 600 11px/18px var(--mono); border-radius: var(--r-sm); border-color: var(--border-2); background: var(--metal-hi); color: var(--text-2); box-shadow: var(--sheen), 0 1px 0 var(--border-2) }
+
+/* buttons: machined metal, pressed into the surface when clicked */
+.btn { border-radius: var(--r); border-color: var(--border-2); background: var(--metal-hi); box-shadow: var(--sheen), var(--shadow-1); transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast) var(--ease) }
+.btn:hover { background: var(--metal-hover); border-color: var(--border-3) }
+.btn:active:not(:disabled) { transform: translateY(1px); box-shadow: var(--inset) }
+.btn-primary { background: linear-gradient(180deg, var(--accent-solid), color-mix(in srgb, var(--accent-solid) 84%, #000)); border-color: color-mix(in srgb, var(--accent-solid) 78%, #000); color: var(--on-accent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22), var(--shadow-1), 0 6px 16px -8px color-mix(in srgb, var(--accent-solid) 80%, transparent) }
+.btn-primary:hover { background: linear-gradient(180deg, var(--accent-solid-hover), var(--accent-solid)); border-color: color-mix(in srgb, var(--accent-solid) 78%, #000) }
+.btn.btn-stop:hover { border-color: var(--rec) }
+
+/* app bar: frosted glass over the page */
+.appbar { gap: 14px; background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%); border-bottom-color: var(--border);
+  box-shadow: var(--sheen), 0 1px 0 var(--rim-soft), 0 8px 24px -18px rgba(0,0,0,.7) }
+.logo { width: 24px; height: 24px; filter: var(--logo-glow) }
+.brand-name { font-size: 14.5px; font-weight: 650; letter-spacing: -.015em }
+.tag { height: 22px; padding: 0 9px 0 8px; border-radius: 999px; letter-spacing: .01em }
+.tag-local { color: var(--text-2); border: 1px solid var(--border-2); background: var(--metal-hi); box-shadow: var(--sheen) }
+.tag-local .ic { color: var(--ok) }
+
+.search { height: 34px; max-width: 560px; padding: 0 6px 0 12px; border-radius: 10px; border-color: var(--border); background: var(--well); box-shadow: var(--inset), 0 1px 0 var(--rim-soft) }
+.search:focus-within { background: var(--well); border-color: var(--focus); box-shadow: var(--inset), 0 0 0 3px var(--focus-soft) }
+
+.seg { height: 32px; padding: 3px; border-radius: 10px; border-color: var(--border); background: var(--well); box-shadow: var(--inset), 0 1px 0 var(--rim-soft) }
+.seg-btn { border: 1px solid transparent; border-radius: 7px; font-weight: 550 }
+.seg-btn[aria-pressed="true"] { background: var(--metal-hi); border-color: var(--border-2); color: var(--text); box-shadow: var(--sheen), var(--shadow-1) }
+[aria-pressed="true"] .live-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent), 0 0 8px var(--ok) }
+
+.appbar .icon-btn { width: 32px; height: 32px; border: 1px solid var(--border); border-radius: var(--r); background: var(--metal); color: var(--text-2); box-shadow: var(--sheen) }
+.appbar .icon-btn:hover { background: var(--metal-hover); border-color: var(--border-2); color: var(--text) }
+.appbar .icon-btn:active { transform: translateY(1px); box-shadow: var(--inset) }
+.theme-btn .ic { transition: transform .45s var(--ease) }
+.theme-btn:hover .ic { transform: rotate(24deg) }
+@media (pointer: coarse) { .appbar .icon-btn { width: 40px; height: 40px } }
+
+#askBtn { border-color: color-mix(in srgb, var(--accent) 42%, var(--border-2));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 16%, var(--surface-hi)), color-mix(in srgb, var(--accent) 6%, var(--surface)));
+  box-shadow: var(--sheen), var(--shadow-1), 0 0 18px -8px color-mix(in srgb, var(--accent) 75%, transparent) }
+#askBtn:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 24%, var(--surface-hi)), color-mix(in srgb, var(--accent) 10%, var(--surface))) }
+#askBtn .ic { color: var(--accent) }
+
+/* recording status: an inset well with a glowing dot */
+.rec { height: 34px; padding: 0 3px 0 12px; border-radius: 10px; border-color: var(--border); background: var(--well); box-shadow: var(--inset), 0 1px 0 var(--rim-soft) }
+.rec.on { border-color: color-mix(in srgb, var(--rec) 42%, var(--border)); background: linear-gradient(180deg, var(--rec-soft), transparent), var(--well) }
+.rec-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-3) 16%, transparent) }
+.rec.on .rec-dot { box-shadow: 0 0 0 3px var(--rec-soft), 0 0 10px var(--rec) }
+.rec.err .rec-dot { box-shadow: 0 0 0 3px var(--warn-soft), 0 0 8px var(--warn) }
+.rec-text { font-variant-numeric: tabular-nums }
+.rec .btn { height: 28px; border-radius: var(--r); box-shadow: var(--sheen) }
+.start-dot { box-shadow: 0 0 0 2px var(--rec-soft), 0 0 8px var(--rec) }
+
+.menu { border: 1px solid var(--border-2); border-radius: var(--r-lg); background: var(--glass-strong); -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); box-shadow: var(--sheen), var(--shadow-3) }
+.m-icon { border-color: var(--border-2); background: var(--metal-hi); box-shadow: var(--sheen) }
+
+/* sidebar rail: brushed, with tracked section labels and machined meters */
+.side { background: var(--brushed), linear-gradient(180deg, var(--surface-hi), var(--surface) 260px); border-right-color: var(--border); box-shadow: inset -1px 0 0 var(--rim-soft) }
+.side-sec { padding: 18px 12px 16px }
+.label { font-size: 10.5px; font-weight: 650; letter-spacing: .09em }
+.apps { gap: 2px }
+.apps li button { grid-template-rows: auto 3px; row-gap: 6px; padding: 7px 8px; border-radius: var(--r); transition: background var(--t-fast) }
+.apps li button:hover { background: color-mix(in srgb, var(--surface-3) 75%, transparent) }
+.apps li button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent) }
+.apps .t { color: var(--text-2); font-size: 11.5px; font-weight: 500; letter-spacing: .01em }
+.apps .bar { height: 3px; border-radius: 2px; background: var(--well); box-shadow: inset 0 0 0 1px var(--border) }
+.apps .bar i { border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--app) 45%, var(--text-3)), color-mix(in srgb, var(--app) 88%, #fff));
+  box-shadow: 0 0 6px -1px color-mix(in srgb, var(--app) 65%, transparent) }
+.mono { border-radius: var(--r-sm) }
+.mono-lg { border-radius: var(--r); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--app) 35%, transparent), var(--sheen) }
+.facet { padding: 6px 8px; border-radius: var(--r) }
+.facet:hover { background: color-mix(in srgb, var(--surface-3) 75%, transparent) }
+.facet input { width: 16px; height: 16px; border-radius: 5px; border-color: var(--border-2); background: var(--well); box-shadow: var(--inset); transition: background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast) }
+.facet input:hover { border-color: var(--accent) }
+.facet input:checked { background: linear-gradient(180deg, color-mix(in srgb, var(--accent-solid) 82%, #fff), var(--accent-solid)); border-color: var(--accent-solid); box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 1px 2px color-mix(in srgb, var(--accent-solid) 40%, transparent) }
+.facet input:checked::after { width: 8px; height: 4.5px; border-width: 0 0 1.8px 1.8px }
+.side-foot { gap: 6px; padding: 12px 18px 14px; border-top: 1px solid var(--border); background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--surface-2) 75%, transparent)) }
+
+/* page header, view tabs, stat tiles */
+@media (min-width: 901px) { .main { padding: 28px 36px 0 } }
+.pagehead { position: relative; gap: 28px; padding-bottom: 22px; margin-bottom: 24px; border-bottom: 0 }
+.pagehead::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, var(--border-2), var(--border) 45%, transparent) }
+.pagehead h1 { font-size: 24px; font-weight: 650; letter-spacing: -.025em; line-height: 1.15 }
+.title-row { gap: 18px }
+.pagesub { margin-top: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums }
+#viewSeg { height: 34px }
+#viewSeg .seg-btn { padding: 0 13px; font-size: 12.5px }
+.kpis { gap: 10px; border: 0; border-radius: 0; background: none; box-shadow: none }
+.kpi { position: relative; min-width: 132px; padding: 11px 16px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--metal); box-shadow: var(--sheen), var(--shadow-2) }
+.kpi + .kpi { border-left: 1px solid var(--border) }
+.kpi::before { content: ""; position: absolute; top: -1px; left: 14px; right: 14px; height: 1px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 75%, transparent), transparent) }
+.kpi dt { font-size: 10.5px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap }
+.kpi dd { margin-top: 4px; font-size: 24px; font-weight: 650; letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums }
+@media (max-width: 1100px) { .kpi { min-width: 0; padding: 10px 14px } }
+@media (max-width: 900px) { .kpi { flex: 1 } }
+@media (max-width: 600px) { .kpis { gap: 8px } .kpi { padding: 9px 10px 10px } .kpi dt { white-space: normal; letter-spacing: .05em } .kpi dd { font-size: 20px } }
+
+.banner { border-radius: 10px; background: var(--metal); box-shadow: var(--sheen), var(--shadow-1) }
+.session-banner { border-radius: 10px; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow: var(--sheen) }
+.new-pill { background: linear-gradient(180deg, var(--accent-solid-hover), var(--accent-solid)); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 8px 20px -6px color-mix(in srgb, var(--accent-solid) 65%, transparent) }
+
+/* timeline: elevated group cards, a machined spine and event nodes */
+.day { margin: 30px 0 12px; font-size: 10.5px; font-weight: 650; letter-spacing: .09em }
+.day::after { background: linear-gradient(90deg, var(--border-2), var(--border) 30%, transparent) }
+.session { margin-bottom: 12px; border-color: var(--border); border-radius: var(--r-lg); background: var(--metal); box-shadow: var(--sheen), var(--shadow-2) }
+.session.is-now { border-color: color-mix(in srgb, var(--rec) 40%, var(--border)); box-shadow: var(--sheen), var(--shadow-2), 0 0 0 3px var(--rec-soft) }
+.s-head { padding: 12px 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--surface-hi) 60%, transparent), transparent) }
+.s-head:hover { background: color-mix(in srgb, var(--surface-3) 55%, transparent) }
+.s-title { font-size: 14px; letter-spacing: -.01em }
+.s-time b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums }
+.s-body::before { left: 110px; width: 2px; border-radius: 1px; background: linear-gradient(180deg, transparent, var(--border-2) 10%, var(--border-2) 90%, transparent) }
+.ev .t { font-variant-numeric: tabular-nums }
+.ev .i { background: var(--metal-hi); border-color: color-mix(in srgb, var(--c, var(--text-3)) 42%, var(--border-2)); box-shadow: var(--sheen), 0 0 0 3px var(--surface) }
+.ev .q { border-radius: var(--r); background: var(--well); box-shadow: var(--inset) }
+.strip img { border-radius: var(--r); border-color: var(--border-2); box-shadow: var(--shadow-1); transition: border-color .15s, transform .2s var(--ease), box-shadow .2s var(--ease) }
+.strip img:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: 0 10px 20px -10px rgba(0,0,0,.6), 0 0 0 1px var(--accent) }
+
+.empty-state { border-color: var(--border-2); border-radius: var(--r-lg); background: radial-gradient(520px 220px at 50% 0, color-mix(in srgb, var(--surface-hi) 75%, transparent), transparent 75%) }
+.empty-ic { width: 48px; height: 48px; border: 1px solid var(--border-2); background: var(--metal-hi); color: var(--text-2); box-shadow: var(--sheen), var(--shadow-1) }
+.empty-state h3 { font-size: 16px; letter-spacing: -.01em }
+.skeleton { border-radius: var(--r-lg); background: linear-gradient(90deg, var(--surface) 0%, var(--surface-3) 50%, var(--surface) 100%); background-size: 200% 100% }
+
+/* Actions, Sessions, Engagement, AI summary: one elevated panel each */
+.actions-view, .sessions-view { border-radius: 14px; background: var(--metal); box-shadow: var(--sheen), var(--shadow-2) }
+.actions-bar { padding: 11px 12px 11px 16px; border-bottom-color: var(--border); background: linear-gradient(180deg, var(--surface-hi), var(--surface-2)) }
+.json { background: var(--well); box-shadow: var(--inset) }
+.ev.act-row { transition: background var(--t-fast) }
+.ev.act-row:hover { background: color-mix(in srgb, var(--surface-3) 40%, transparent) }
+.sessions-folder { background: color-mix(in srgb, var(--surface-2) 60%, transparent) }
+.sess-opt { margin: 0; padding: 10px 16px 0 }
+.sess { padding: 12px 14px 12px 16px; border-radius: var(--r-lg); background: var(--metal-hi); box-shadow: var(--sheen), var(--shadow-1); transition: border-color var(--t-fast), box-shadow var(--t) var(--ease) }
+.sess:hover { border-color: var(--border-2); box-shadow: var(--sheen), var(--shadow-2) }
+.sess.is-rec { box-shadow: var(--sheen), 0 0 0 3px var(--rec-soft) }
+.sess-tools { gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--well); box-shadow: var(--inset) }
+.sess-tools .btn { border-color: transparent; background: transparent; box-shadow: none }
+.sess-tools .btn:hover { border-color: var(--border-2); background: var(--metal-hi); box-shadow: var(--sheen) }
+.eng-body { padding: 16px; gap: 20px }
+.person { padding: 14px 16px; border-radius: var(--r-lg); background: var(--metal-hi); box-shadow: var(--sheen), var(--shadow-1) }
+.person-name { font-size: 14.5px; letter-spacing: -.01em }
+.avatar { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--border-2) }
+.avatar.sm { box-shadow: none }
+.chip { padding: 3px 10px 3px 3px; border-radius: 999px; border-color: var(--border-2); background: var(--metal-hi); box-shadow: var(--sheen) }
+.suggestion { border-radius: var(--r-lg); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-2)); background: linear-gradient(180deg, var(--accent-soft), transparent) }
+.sum-body { padding: 20px 22px; gap: 18px }
+.sum-text { font-size: 15px; line-height: 1.65; letter-spacing: -.005em }
+.sum-bullets { gap: 0; border-top: 1px solid var(--border) }
+.sum-bullets li { grid-template-columns: 72px minmax(0, 1fr); padding: 8px 0; border-bottom: 1px solid var(--border) }
+.sum-bullets .t { color: var(--text-2); font-variant-numeric: tabular-nums }
+.sum-eng { padding: 10px 12px; border-radius: 10px; background: var(--well); box-shadow: var(--inset) }
+
+/* fields: inset wells */
+.set-grid input, .set-row input, .menu-name input, .pick-name, .s-name-input, .ask-form textarea, .person-tools select {
+  border-color: var(--border-2); border-radius: var(--r); background: var(--well); box-shadow: var(--inset) }
+
+/* drawers and dialogs: frosted backdrop, machined edges */
+.scrim { background: var(--scrim); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px) }
+.picker-scrim { background: var(--scrim-strong); -webkit-backdrop-filter: blur(6px) saturate(120%); backdrop-filter: blur(6px) saturate(120%) }
+.drawer { border-left-color: var(--border-2); box-shadow: inset 1px 0 0 var(--rim-soft), var(--shadow-3) }
+.drawer-head { background: linear-gradient(180deg, var(--surface-hi), var(--surface)); box-shadow: var(--sheen) }
+.d-app { font-size: 15px; letter-spacing: -.01em }
+.picker { border-color: var(--border-2); border-radius: 16px; background: var(--metal); box-shadow: var(--sheen), var(--shadow-dialog) }
+.picker-head { padding: 20px 24px 16px; background: linear-gradient(180deg, var(--surface-hi), transparent) }
+.picker-head h2 { font-size: 17px; font-weight: 650; letter-spacing: -.015em }
+.picker-body { padding: 18px 24px 24px }
+.picker-foot { padding: 12px 24px; background: linear-gradient(180deg, var(--surface-2), var(--surface)); box-shadow: inset 0 1px 0 var(--rim-soft) }
+.pick-tile { border-radius: var(--r-lg); background: var(--metal-hi); box-shadow: var(--sheen) }
+.suggest button { border-radius: var(--r); background: var(--metal-hi); box-shadow: var(--sheen) }
+.msg-a { background: var(--metal-hi); box-shadow: var(--sheen) }
+.model-bar { background: linear-gradient(180deg, var(--surface-2), var(--surface)) }
+.toast { border-radius: 10px; box-shadow: var(--shadow-3), inset 0 1px 0 rgba(255,255,255,.15) }
+.auth-alert { border-radius: var(--r-lg); background: var(--metal); box-shadow: var(--sheen), var(--shadow-3) }
 
 /* ---- responsive: small phones up to 4K */
 @media (max-width: 600px) {

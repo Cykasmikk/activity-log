@@ -442,6 +442,58 @@ try {
     await r.ctx.close();
   }
 
+  // ---- theme: the app bar button switches dark <-> light, remembers it, and follows the OS until used
+  {
+    const css = fs.readFileSync(path.join(ROOT, 'viewer', 'style.css'), 'utf8');
+    const vars = (re) => [...(css.match(re)?.[1] ?? '').matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, k, v]) => `${k}:${v.trim()}`).join(';');
+    const chosen = vars(/:root\[data-theme="light"\] \{([\s\S]*?)\n\}/), osLight = vars(/:root:not\(\[data-theme="dark"\]\) \{([\s\S]*?)\n  \}/);
+    ok(chosen.length > 200 && chosen === osLight, 'theme: the chosen light theme and the OS-light fallback use identical tokens');
+
+    const t = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'dark' });
+    const tp = t.page;
+    await tp.goto(A.url); await ready(tp);
+    const look = () => tp.evaluate(() => ({ attr: document.documentElement.dataset.theme ?? null, label: $('#themeBtn').getAttribute('aria-label'), title: $('#themeBtn').title,
+      stored: localStorage.getItem('sp.theme'), bg: getComputedStyle(document.body).backgroundColor, scheme: getComputedStyle(document.documentElement).colorScheme }));
+    let s0 = await look();
+    ok(s0.attr === null && s0.stored === null && s0.label === 'Switch to light theme' && s0.scheme === 'dark', `theme: first visit follows the OS (dark) and offers light (${JSON.stringify(s0)})`);
+    await tp.click('#themeBtn');
+    // the switch cross-fades colours for ~0.3 s; read them once it has settled
+    await tp.waitForFunction(() => !document.documentElement.classList.contains('theme-switching') && getComputedStyle(document.body).backgroundColor === 'rgb(233, 237, 242)', null, { timeout: 3000 }).catch(() => {});
+    let s1 = await look();
+    ok(s1.attr === 'light' && s1.stored === 'light' && s1.label === 'Switch to dark theme' && s1.title === 'Switch to dark theme' && s1.scheme === 'light' && s1.bg === 'rgb(233, 237, 242)',
+      `theme: clicking switches to light at once, relabels the button and remembers it (${JSON.stringify(s1)})`);
+    await tp.reload(); await ready(tp);
+    ok((await look()).attr === 'light', 'theme: light is kept after a reload');
+    await tp.evaluate(() => { setView('timeline'); goLive(); });
+    await tp.waitForSelector('.session'); await tp.waitForTimeout(500);
+    await tp.screenshot({ path: path.join(OUT, 'desktop-timeline-light.png') });
+    const overflowIn = async () => {
+      const bad = [];
+      for (const v of ['timeline', 'actions', 'sessions', 'engagement', 'summary']) { await tp.evaluate((v) => setView(v), v); await tp.waitForTimeout(400); if (!(await noOverflow(tp))) bad.push(v); }
+      await tp.evaluate(() => openSettings()); await tp.waitForTimeout(300); if (!(await noOverflow(tp))) bad.push('settings');
+      await tp.keyboard.press('Escape'); await tp.evaluate(() => setView('timeline'));
+      return bad;
+    };
+    let bad = await overflowIn();
+    ok(!bad.length, `theme: light, no horizontal overflow in any view or Settings (${bad.join(', ') || 'none'})`);
+    await tp.focus('#themeBtn'); await tp.keyboard.press('Enter');
+    let s2 = await look();
+    ok(s2.attr === 'dark' && s2.stored === 'dark' && s2.label === 'Switch to light theme' && await focused(tp) === '#themeBtn',
+      `theme: Enter on the focused button switches back to dark, focus stays on it (${JSON.stringify(s2)})`);
+    await tp.reload(); await ready(tp);
+    bad = await overflowIn();
+    ok((await look()).attr === 'dark' && !bad.length, `theme: dark is kept after a reload, no horizontal overflow (${bad.join(', ') || 'none'})`);
+    ok(t.errors.length === 0 && t.consoleErrors.length === 0, `theme: no page or console errors (${[...t.errors, ...t.consoleErrors].join(' | ')})`);
+    await t.ctx.close();
+
+    // an OS set to light, nothing chosen yet: light tokens through the fallback, button offers dark
+    const u = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'light' });
+    await u.page.goto(A.url); await ready(u.page);
+    const su = await u.page.evaluate(() => ({ attr: document.documentElement.dataset.theme ?? null, label: $('#themeBtn').getAttribute('aria-label'), bg: getComputedStyle(document.body).backgroundColor }));
+    ok(su.attr === null && su.label === 'Switch to dark theme' && su.bg === 'rgb(233, 237, 242)', `theme: an OS set to light gets the light theme until you choose (${JSON.stringify(su)})`);
+    await u.ctx.close();
+  }
+
   // ======================================================================= B. production: OIDC + egress policy
   const CLIENT_ID = 'activity-log-east', CLIENT_SECRET = crypto.randomBytes(18).toString('base64url');
   const idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, audience: 'activity-log-api', user: { sub: 'ana', name: 'Ana Analyst', groups: ['activity-log-users'] } });

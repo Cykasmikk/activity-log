@@ -29,7 +29,7 @@ every step in this document on each run and fails on any regression. Run it on i
 | KEEP | 66 |
 | SIMPLIFY (recorded, not changed) | 5 |
 | FIX (fixed in this slice) | 12 rows, 11 distinct fixes (F1–F11) |
-| Automated checks in `enterprise-ux.mjs` | 99 |
+| Automated checks in `enterprise-ux.mjs` | 108 |
 
 All fixes go through the shared UI and `features.mjs` wording, so they apply to every flavour where
 they're relevant. The cross-flavour parity run still reports "all flavours match".
@@ -63,6 +63,7 @@ they're relevant. The cross-flavour parity run still reports "all flavours match
 | Filter box (`/`) | KEEP | Filters the current view as you type; Enter searches all history; `/` focuses it. |
 | Live / date picker | KEEP | Live is pressed by default; the date picker loads a past day. |
 | Account badge + **Sign out** (OIDC/proxy only) | KEEP | Initials + name; Sign out is a real `POST /auth/logout` form with the label "Sign out Ana Analyst"; it ends the PingFederate session and returns to the app. Never shown without sign-in, so the other versions are pixel-identical. |
+| Theme button (`#themeBtn`, new) | KEEP | Switches dark ↔ light at once, says which theme it switches to ("Switch to light theme"), is remembered across reloads (`sp.theme`), and follows the OS until first used. Tested by mouse and by Enter. |
 | Settings button | KEEP | Opens Settings; focus returns to it on close. |
 | Ask AI button (`A`) | KEEP | Opens the drawer with the cursor in the question box. |
 | Status pill | FIX (F9) | Now says Signed out as soon as the sign-in expires. |
@@ -186,6 +187,7 @@ they're relevant. The cross-flavour parity run still reports "all flavours match
 |---|---|---|
 | 1360 px, dark | KEEP | No horizontal overflow in any view or Settings; no page or console errors. |
 | 375 px, light | KEEP | Same. The view switcher scrolls sideways by design ("AI summ…" is cut at the edge as a scroll hint). |
+| 1360 px, chosen light / chosen dark | KEEP | No horizontal overflow in any view or Settings in either theme, after a reload; no page or console errors. |
 
 ## Screenshots
 
@@ -199,6 +201,34 @@ Rendered after the fixes by `node test/ui/enterprise-ux.mjs`, in `test/.out/ui-a
 | `settings-egress-error.png` | Settings in production: a public AI address refused, field marked and explained |
 | `oidc-account-badge.png` | App bar signed in through PingIdentity: initials, name, Sign out |
 | `oidc-session-expired.png` | Sign-in expired: alert, Signed out pill, timeline asking to sign in again |
+| `desktop-timeline-light.png` | 1360 px, light theme chosen with the theme button, live timeline |
+
+## Visual redesign: 2025 metallic minimalist
+
+After the user found the first visual pass indistinguishable from the original, the shared UI was redone
+(`viewer/style.css`, plus the theme button in `index.html`/`app.js`). It applies to all four versions alike.
+
+- **Themes.** Dark: brushed graphite on a carbon canvas with an overhead steel glow. Light: anodized aluminium
+  (`#e9edf2`) with platinum cards. You choose with `#themeBtn` (`data-theme` on `<html>`, kept in `sp.theme`);
+  until then the operating system's setting decides. The two light token blocks (chosen and OS fallback) are
+  checked to be identical by the suite.
+- **Materials.** Raised surfaces have metal gradients and a 1px specular top rim. Fields, the search box, the
+  Live/date control and the recording pill sit in inset wells. The active view tab and Live are raised pills.
+  The app bar is frosted glass (`backdrop-filter`). Dialogs and drawers have a blurred backdrop.
+- **App bar.** Pill-shaped "Local" badge with a green lock, command-bar search with a keycap, framed icon
+  buttons (theme, Settings), an accent-tinted Ask AI button, and glowing status dots for Live, recording and
+  the Start button.
+- **Sidebar.** Brushed rail, tracked uppercase labels, 3px gradient meters per app with tabular durations,
+  custom metal checkboxes for event types, and a separated shortcut legend.
+- **Header.** 24px title, raised view-tab rail, and three separate stat tiles with an accent top edge,
+  uppercase labels and 24px tabular figures.
+- **Content.** Timeline groups are elevated cards with a gradient spine and ringed event nodes; thumbnails
+  lift on hover. Sessions rows group their tools in one inset tray. Engagement people are raised cards with
+  pill chips; the suggested match is accent-tinted. The AI summary has a ruled, timed bullet list.
+- **Contrast.** Every text colour was checked against every surface and gradient stop it sits on: worst case
+  5.00:1 (dark) and 5.42:1 (light). The dark hover blue under white text was darkened to stay above 4.5:1.
+- No fonts or other files are fetched; the system font stack is used with tabular figures.
+- The installable app's cache was renamed (`activity-log-shell-v2`) so installed copies pick up the new look.
 
 ## Not covered
 

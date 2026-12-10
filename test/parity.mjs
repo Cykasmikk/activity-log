@@ -47,6 +47,8 @@ await page.waitForTimeout(800);
 
 // ---- snapshot: every visible element under `root`, in document order
 async function snap(name, root, { exclude = [] } = {}) {
+  // park the pointer on the (hover-less) brand corner: where the last click left it is not a flavour difference
+  await page.mouse.move(1, 1);
   await page.waitForTimeout(500);
   const data = await page.evaluate(([root, exclude]) => {
     const r0 = document.querySelector(root);

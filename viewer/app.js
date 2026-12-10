@@ -50,6 +50,34 @@ function ago(t) {
 }
 const truncate = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ------------------------------------------------------------------ theme
+// data-theme="dark" | "light" once the user picks one with the app bar button (kept as sp.theme).
+// Unset, the stylesheet follows the operating system's light/dark setting.
+const THEME_KEY = 'sp.theme';
+const lightMQ = matchMedia('(prefers-color-scheme: light)');
+function savedTheme() {
+  try { const t = localStorage.getItem(THEME_KEY); return t === 'dark' || t === 'light' ? t : null; } catch { return null; }
+}
+const currentTheme = () => document.documentElement.dataset.theme || (lightMQ.matches ? 'light' : 'dark');
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t) root.dataset.theme = t; else delete root.dataset.theme;
+  const next = currentTheme() === 'dark' ? 'light' : 'dark', btn = $('#themeBtn');
+  btn.setAttribute('aria-label', `Switch to ${next} theme`); btn.title = `Switch to ${next} theme`;
+  btn.querySelector('use').setAttribute('href', next === 'light' ? '#i-sun' : '#i-moon');
+  // the installed app's title bar follows the page (the extension build has no theme-color tag)
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
+}
+applyTheme(savedTheme());
+lightMQ.addEventListener('change', () => applyTheme(savedTheme()));
+$('#themeBtn').addEventListener('click', () => {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark', root = document.documentElement;
+  try { localStorage.setItem(THEME_KEY, next); } catch {}
+  if (motionOK()) { root.classList.add('theme-switching'); setTimeout(() => root.classList.remove('theme-switching'), 320); }
+  applyTheme(next);
+  announce(`${next === 'light' ? 'Light' : 'Dark'} theme`);
+});
 // Every request goes through net(): a server that signs people in (the web container) answers 401
 // "not signed in" once a sign-in has expired. That shows one clear prompt instead of a broken page.
 // Servers without sign-in never send it, so nothing changes for them.

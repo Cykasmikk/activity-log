@@ -105,7 +105,7 @@ No runtime npm dependencies were added.
   - production (`REGION=east`, OIDC): sign-in through the IdP, the account badge, the AI egress refusal and
     an allowed address, sign-in expiry with Sign in again, and Sign out through PingFederate end-session.
 
-  It saves screenshots to `test/.out/ui-audit/` and has 99 checks.
+  It saves screenshots to `test/.out/ui-audit/` and has 108 checks.
 - `test/lib/mock-idp.mjs`: a local mock PingFederate for browser tests: discovery, JWKS with a key
   generated at run time, authorization with PKCE S256, token endpoint with client authentication,
   end-session.
@@ -126,11 +126,25 @@ No runtime npm dependencies were added.
 - `web/compose.yaml` passes the Harbor/apt build arguments and defaults to Docker Hub on a developer machine.
 - `ai-service.mjs` passes `traceHeaders`/`validateUrl` through to the AI client, and rejects AI
   addresses outside the deployment's policy.
-- Shared UI visual refresh (polish, not a redesign):
-  - cooler steel-grey neutrals, hairline borders and a faint top-edge sheen;
-  - consistent focus, hover and pressed states;
-  - shared motion timings, all disabled under `prefers-reduced-motion`;
-  - text selection, the text cursor and scrollbars follow the theme.
+- **Shared UI redesign, "2025 metallic minimalist"** (all four flavours; details in `docs/ui-audit.md`).
+  It replaces the earlier token-only refresh, which looked nearly identical to the original:
+  - a dark brushed-graphite theme and a light anodized-aluminium theme, with metal gradients, a 1px
+    specular top rim on raised surfaces, inset wells for fields and status, and a frosted app bar;
+  - **theme button** (`#themeBtn`) in the app bar: switches dark/light at once, labelled with the theme it
+    switches to, remembered in `sp.theme`, and following the operating system until first used;
+  - raised view-tab and Live pills, separate stat tiles with 24px tabular figures, a brushed sidebar with
+    gradient meters and metal checkboxes, elevated timeline cards with a machined spine, a grouped tool tray
+    on session rows, raised Engagement cards and pill chips, a ruled AI summary;
+  - frosted backdrops behind dialogs and drawers;
+  - WCAG AA kept in both themes (worst text contrast 5.00:1 dark, 5.42:1 light); system fonts only, nothing
+    fetched; motion still off under `prefers-reduced-motion`;
+  - the installable app's cache is now `activity-log-shell-v2`, so installed copies update.
+- Parity pixel comparison (`test/lib/imgdiff.mjs`) ignores differences of up to 6 levels per colour
+  channel: Chromium dithers gradients by page position, so the new metal gradients differed by 1–4 levels
+  when an element sat a few pixels lower in one flavour. Text, colour and layout changes are still caught
+  (checked: a 10-level change on a 10×10 patch fails), and the DOM/computed-style comparison stays exact.
+  `test/parity.mjs` also parks the mouse before each snapshot, so hover styles from the last click aren't
+  compared.
 - `AGENTS.md` rule 7 now allows approved UI slices that keep four-flavour parity.
 - Load-error banners all say **Try again** (some said Retry).
 - The status pill's "server stopped" text and the "Local" badge's tooltip have per-flavour wording
