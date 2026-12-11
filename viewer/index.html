@@ -64,10 +64,6 @@
       <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path class="logo-plate" d="M3 3h12.5L21 8.5V21H3z"/><path class="logo-fold" d="M15.5 3v5.5H21z"/><path class="logo-crease" d="M3 15l5.5-2.75L13 15l8-4.5"/></svg>
       <span class="brand-name">Activity Log</span>
       <button class="icon-btn side-toggle" id="sideToggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
-      <span class="brand-tags">
-        <span class="tag tag-local" title="All data stays on this PC"><svg class="ic"><use href="#i-lock"/></svg>Local</span>
-        <span class="tag tag-warn" id="demoTag" hidden>Demo data</span>
-      </span>
     </div>
 
     <nav class="side-nav" aria-label="Views">
@@ -113,7 +109,12 @@
         <span class="account-name" id="accountName"></span>
         <form class="account-out" id="signOutForm" method="post" hidden><button class="link" type="submit" id="signOutBtn">Sign out</button></form>
       </div>
-      <div class="side-foot"><kbd>/</kbd> Search <span data-needs="ask"><kbd>A</kbd> Ask</span> <kbd>Esc</kbd> Close</div>
+    </div>
+    <div class="side-meta">
+      <span class="brand-tags">
+        <span class="tag tag-local" title="All data stays on this PC"><svg class="ic"><use href="#i-lock"/></svg>Local</span>
+        <span class="tag tag-warn" id="demoTag" hidden>Demo data</span>
+      </span>
     </div>
   </aside>
   <div class="side-scrim" id="sideScrim" hidden></div>
@@ -123,9 +124,9 @@
   <button class="icon-btn side-drawer-btn" id="sideDrawerBtn" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation" title="Open navigation"><svg class="ic"><use href="#i-menu"/></svg></button>
   <h1 class="view-title" id="viewTitle">Timeline</h1>
 
-  <form class="search" id="searchForm" role="search">
+  <form class="search" id="searchForm" role="search" title="Filter this view — press Enter to search all history">
     <svg class="ic search-icon" aria-hidden="true"><use href="#i-search"/></svg>
-    <input id="search" type="search" placeholder="Filter this view — Enter searches all history" autocomplete="off" aria-label="Search activity">
+    <input id="search" type="search" placeholder="Filter activity…" autocomplete="off" aria-label="Search activity">
     <kbd>/</kbd>
   </form>
 
@@ -136,15 +137,13 @@
     </div>
     <button class="btn" data-needs="ask" id="askBtn" title="Ask the AI about your activity (A)"><svg class="ic"><use href="#i-sparkle"/></svg>Ask AI</button>
 
-    <span class="vr" aria-hidden="true"></span>
-
     <div class="rec" id="rec">
       <span class="rec-dot" aria-hidden="true"></span>
       <span class="rec-text" id="recText">Checking…</span>
       <div class="rec-ctl">
         <button class="btn btn-sm" id="editBtn" hidden title="Add or remove windows while recording"><svg class="ic"><use href="#i-window"/></svg><span id="editLabel">Windows</span><span class="edit-count" id="editCount"></span></button>
         <button class="btn btn-sm btn-stop" id="stopBtn" hidden title="Stop recording (nothing new will be captured)"><svg class="ic ic-fill" viewBox="0 0 24 24"><path d="M6 6h12v9L15 18H6z"/></svg>Stop</button>
-        <button class="btn btn-sm btn-start" id="startBtn" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="startMenu"><span class="start-dot" aria-hidden="true"></span>Start recording<svg class="ic"><use href="#i-chevron-down"/></svg></button>
+        <button class="btn btn-start" id="startBtn" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="startMenu" title="Start recording"><span class="start-dot" aria-hidden="true"></span>Record<svg class="ic"><use href="#i-chevron-down"/></svg></button>
         <div class="menu" id="startMenu" role="menu" hidden>
           <label class="menu-name"><span>Session name <small>(optional)</small></span>
             <input id="sessionName" type="text" maxlength="80" placeholder="e.g. Job applications" autocomplete="off"></label>

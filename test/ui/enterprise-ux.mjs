@@ -554,7 +554,7 @@ try {
     ok(c1.on && c1.w === 60 && c1.label === 'Expand sidebar', `shell: the collapsed rail is kept after a reload (${JSON.stringify(c1)})`);
     await dp.focus('#sideToggle'); await dp.keyboard.press('Enter'); await dp.waitForTimeout(400);
     c1 = await col();
-    ok(!c1.on && c1.w === 256 && c1.exp === 'true' && c1.stored === null && !c1.over && await focused(dp) === '#sideToggle',
+    ok(!c1.on && c1.w === 232 && c1.exp === 'true' && c1.stored === null && !c1.over && await focused(dp) === '#sideToggle',
       `shell: Enter on Expand sidebar restores it, forgets the choice, focus stays (${JSON.stringify(c1)})`);
     ok(d.errors.length === 0 && d.consoleErrors.length === 0, `shell (desktop): no page or console errors (${[...d.errors, ...d.consoleErrors].join(' | ')})`);
     await d.ctx.close();

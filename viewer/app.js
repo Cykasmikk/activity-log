@@ -1050,6 +1050,8 @@ function setView(v) {
   $('#sessionsView').hidden = v !== 'sessions';
   $('#engageView').hidden = v !== 'engagement';
   $('#summaryView').hidden = v !== 'summary';
+  const filters = document.querySelector('.side-filters');
+  if (filters) filters.hidden = v !== 'timeline' && v !== 'actions';
   if (v === 'actions') { renderActions(); loadActions(); }
   if (v === 'sessions') loadSessions();
   if (v === 'engagement' || v === 'summary') { renderEngagement(); renderSummary(); loadEngagement(); }
