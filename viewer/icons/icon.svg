@@ -1,9 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#111215"/>
-  <rect x="8" y="8" width="496" height="496" rx="104" fill="none" stroke="#2a2e35" stroke-width="4"/>
-  <g fill="none" stroke="#5b8cff" stroke-width="30" stroke-linecap="round">
-    <circle cx="256" cy="256" r="150"/>
-    <circle cx="256" cy="256" r="84" stroke="#7aa2ff"/>
-  </g>
-  <circle cx="256" cy="256" r="26" fill="#ff5c5c"/>
+  <defs>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f1ebde" stop-opacity="0.16"/>
+      <stop offset="46%" stop-color="#f1ebde" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="sheet"><path d="M128 104H306L384 182V408H128Z"/></clipPath>
+  </defs>
+  <path d="M0 48A48 48 0 0 1 48 0H464A48 48 0 0 1 512 48V404L404 512H48A48 48 0 0 1 0 464Z" fill="#013030"/>
+  <path d="M0 48A48 48 0 0 1 48 0H464A48 48 0 0 1 512 48V404L404 512H48A48 48 0 0 1 0 464Z" fill="url(#sheen)"/>
+  <path d="M48 12H464A36 36 0 0 1 500 48V399L399 500H48A36 36 0 0 1 12 464V48A36 36 0 0 1 48 12Z" fill="none" stroke="#244646" stroke-width="8"/>
+  <path d="M128 104H306L384 182V408H128Z" fill="#94dbca"/>
+  <path d="M306 104V182H384Z" fill="#69bbba"/>
+  <path d="M116 318L206 272L272 312L396 242" clip-path="url(#sheet)" fill="none" stroke="#012020" stroke-width="28" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="8" opacity="0.78"/>
 </svg>

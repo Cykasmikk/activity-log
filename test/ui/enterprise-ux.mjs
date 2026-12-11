@@ -608,8 +608,8 @@ try {
     const lowAA = [];
     for (const m of css.matchAll(/^(?::root, )?\[data-theme="([\w-]+)"\] ?\{([\s\S]*?)\}/gm)) {
       const tk = Object.fromEntries([...m[2].matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-f]{6})/gi)].map((x) => [x[1], x[2]]));
-      const pairs = ['--ink', '--ink-muted', '--seaglass-ink', '--danger-ink'].flatMap((f) => ['--ground', '--surface-1', '--surface-2', '--surface-3', '--well'].map((b) => [f, b]))
-        .concat([['--on-primary', '--primary'], ['--on-secondary', '--secondary'], ['--on-seaglass', '--seaglass'], ['--on-danger', '--danger'], ['--ink', '--seaglass-wash'], ['--ink', '--danger-wash'], ['--danger-ink', '--danger-wash'], ['--seaglass-ink', '--seaglass-wash']]);
+      const pairs = ['--ink', '--ink-muted', '--seaglass-ink', '--danger-ink', '--warning-ink'].flatMap((f) => ['--ground', '--surface-1', '--surface-2', '--surface-3', '--well'].map((b) => [f, b]))
+        .concat([['--on-primary', '--primary'], ['--on-secondary', '--secondary'], ['--on-seaglass', '--seaglass'], ['--on-danger', '--danger'], ['--on-warning', '--warning'], ['--ink', '--seaglass-wash'], ['--ink', '--danger-wash'], ['--ink', '--warning-wash'], ['--danger-ink', '--danger-wash'], ['--seaglass-ink', '--seaglass-wash'], ['--warning-ink', '--warning-wash']]);
       for (const [f, b] of pairs) if (!tk[f] || !tk[b] || ratio(tk[f], tk[b]) < 4.5) lowAA.push(`${m[1]} ${f}/${b} ${tk[f] && tk[b] ? ratio(tk[f], tk[b]).toFixed(2) : 'missing'}`);
     }
     ok(!lowAA.length, `theme: every text colour is WCAG AA (4.5:1) on its surfaces in all eight themes (${lowAA.join(', ') || 'ok'})`);
@@ -713,11 +713,11 @@ try {
     await sp.page.waitForSelector('a.cta');
     const look = await sp.page.evaluate(() => ({ path: location.pathname + location.search, h1: document.querySelector('h1').textContent, cta: document.querySelector('a.cta').textContent.trim(),
       href: document.querySelector('a.cta').getAttribute('href'), pill: document.querySelector('.region').textContent.trim(), bg: getComputedStyle(document.body).backgroundColor,
-      ink: getComputedStyle(document.body).color, scripts: document.scripts.length, over: document.documentElement.scrollWidth > innerWidth }));
+      ink: getComputedStyle(document.body).color, scripts: document.scripts.length, scriptSrc: document.scripts[0]?.getAttribute('src') ?? null, living: !!document.querySelector('.pt-living canvas.pt-living__gl'), over: document.documentElement.scrollWidth > innerWidth }));
     ok(look.path === '/auth/signin?return=%2F%3Fview%3Dsessions' && look.h1 === 'Sign in to Activity Log' && look.cta === 'Sign in with PingIdentity SSO' && look.pill === 'east'
-      && look.href === '/auth/login?return=%2F%3Fview%3Dsessions' && look.scripts === 0 && !look.over,
-      `sign-in screen (${scheme}): opening the app lands here with the region tag and “Sign in with PingIdentity SSO” (${JSON.stringify(look)})`);
-    ok(scheme === 'dark' ? look.bg === 'rgb(0, 36, 36)' && look.ink === 'rgb(241, 235, 222)' : look.bg === 'rgb(244, 240, 231)' && look.ink === 'rgb(2, 40, 40)',
+      && look.href === '/auth/login?return=%2F%3Fview%3Dsessions' && look.scripts === 1 && look.scriptSrc === '/auth/living.js' && look.living && !look.over,
+      `sign-in screen (${scheme}): opening the app lands here with pt-living, region tag and “Sign in with PingIdentity SSO” (${JSON.stringify(look)})`);
+    ok(scheme === 'dark' ? look.bg === 'rgb(0, 36, 36)' && look.ink === 'rgb(251, 246, 237)' : look.bg === 'rgb(244, 240, 231)' && look.ink === 'rgb(2, 40, 40)',
       `sign-in screen (${scheme}): Patina ${scheme === 'dark' ? 'Deep Teal' : 'Paper'} colours (${look.bg} / ${look.ink})`);
     await sp.page.screenshot({ path: path.join(OUT, `signin-oidc-${scheme}.png`) });
     await sp.page.setViewportSize({ width: 375, height: 760 });

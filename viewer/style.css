@@ -40,7 +40,7 @@
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    --ground:#f4f0e7;--surface-1:#fdfaf4;--surface-2:#ece7de;--surface-3:#fffdfa;--well:#e8e2d7;--line:#d9d4c9;--line-strong:#6c8686;--ink:#022828;--ink-muted:#3a5c5c;--primary:#013e3e;--on-primary:#f9f5ec;--secondary:#157171;--on-secondary:#fdfcf8;--seaglass:#83cfbe;--on-seaglass:#012020;--seaglass-ink:#005a52;--seaglass-wash:#c3e7df;--danger:#a43d2b;--on-danger:#fdfcf8;--danger-ink:#9a3322;--danger-wash:#fbe1dc;--focus-ring:var(--seaglass-ink);--scrim:rgba(2, 40, 40, 0.4);--teal-100:#c7eded;--teal-200:#9dd7d7;--teal-300:#69bbba;--teal-400:#3b9d9d;--teal-500:#0b7f7f;--teal-600:#036262;--teal-700:#014747;--teal-800:#013030;--teal-900:#011d1d;--bone-50:#fbf8f2;--bone-100:#f3eee3;--bone-300:#dfd7c5;--shadow-emboss:inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(2, 40, 40, 0.12), 0 1px 2px rgba(2, 40, 40, 0.18);--shadow-deboss:inset 0 2px 3px rgba(2, 40, 40, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.6);--shadow-float:0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
+    --ground:#f4f0e7;--surface-1:#fdfaf4;--surface-2:#ece7de;--surface-3:#fffdfa;--well:#e8e2d7;--line:#d9d4c9;--line-strong:#6c8686;--ink:#022828;--ink-muted:#3a5c5c;--primary:#013e3e;--on-primary:#f9f5ec;--secondary:#157171;--on-secondary:#fdfcf8;--seaglass:#83cfbe;--on-seaglass:#012020;--seaglass-ink:#005a52;--seaglass-wash:#c3e7df;--danger:#a43d2b;--on-danger:#fdfcf8;--danger-ink:#9a3322;--danger-wash:#fbe1dc;--warning:#d88a2c;--on-warning:#281606;--warning-ink:#905211;--warning-wash:#faedd5;--focus-ring:var(--seaglass-ink);--scrim:rgba(2, 40, 40, 0.4);--teal-100:#c7eded;--teal-200:#9dd7d7;--teal-300:#69bbba;--teal-400:#3b9d9d;--teal-500:#0b7f7f;--teal-600:#036262;--teal-700:#014747;--teal-800:#013030;--teal-900:#011d1d;--bone-50:#fbf8f2;--bone-100:#f3eee3;--bone-300:#dfd7c5;--shadow-emboss:inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(2, 40, 40, 0.12), 0 1px 2px rgba(2, 40, 40, 0.18);--shadow-deboss:inset 0 2px 3px rgba(2, 40, 40, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.6);--shadow-float:0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
     --pt-dots: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'><circle cx='9.6' cy='9.6' r='1.3' fill='rgba(255,255,255,.9)'/><circle cx='9' cy='9' r='1.3' fill='rgba(2,40,40,.16)'/></svg>");
     --sheen-hi: rgba(255, 255, 255, 0.55); --plate-lo: rgba(2, 40, 40, 0.22); --plate-drop: drop-shadow(0 1px 1px rgba(2, 40, 40, 0.18)); --plate-sheen: rgba(255, 255, 255, 0.12); --primary-sheen: rgba(255, 255, 255, 0.12);
     --mark: var(--teal-700); --mark-contour: 0.1; --mark-arcs: 0.08; --pool: color-mix(in oklab, var(--teal-300) 14%, transparent); --vignette: rgba(2, 40, 40, 0.05);
@@ -61,7 +61,7 @@
   --accent: var(--seaglass-ink); --accent-strong: var(--seaglass-ink); --accent-soft: var(--seaglass-wash);
   --accent-solid: var(--primary); --accent-solid-hover: color-mix(in oklab, var(--primary) 90%, var(--ink-muted)); --on-accent: var(--on-primary);
   --focus: var(--focus-ring); --focus-soft: color-mix(in oklab, var(--seaglass-ink) 28%, transparent);
-  --rec: var(--danger-ink); --rec-soft: var(--danger-wash); --ok: var(--seaglass-ink); --warn: var(--ink); --warn-soft: color-mix(in oklab, var(--danger-wash) 55%, var(--surface-2));
+  --rec: var(--danger-ink); --rec-soft: var(--danger-wash); --ok: var(--seaglass-ink); --warn: var(--warning-ink); --warn-soft: var(--warning-wash);
   --rim: var(--sheen-hi); --rim-soft: transparent; --sheen: inset 0 1px 0 var(--sheen-hi);
   --metal: linear-gradient(var(--surface-1), var(--surface-1)); --metal-hi: linear-gradient(var(--surface-2), var(--surface-2)); --metal-hover: linear-gradient(var(--surface-3), var(--surface-3));
   --brushed: linear-gradient(transparent, transparent); --ambient: linear-gradient(transparent, transparent);
@@ -508,7 +508,7 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 .set-row input:focus { outline: 0; border-color: var(--focus) }
 .set-row .btn { height: 32px }
 .set-check { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--text-2); font-size: 13px; cursor: pointer }
-.set-warn { margin: 12px 0 0; padding: 8px 12px; border-radius: var(--r); background: color-mix(in srgb, var(--rec) 14%, transparent); color: var(--text); font-size: 12.5px }
+.set-warn { margin: 12px 0 0; padding: 10px 14px; border-radius: var(--radius-lg); background: var(--warning-wash); box-shadow: inset 0 -2px 0 var(--warning-ink); color: var(--ink); font-size: 12.5px }
 .set-warn[hidden] { display: none }
 
 .empty-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap }
@@ -768,7 +768,7 @@ kbd { min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: v
   background: linear-gradient(315deg, transparent 4.2px, var(--_bg) 4.2px); color: var(--_fg); box-shadow: none }
 .tag-local { --_bg: color-mix(in oklab, var(--ink) 9%, var(--surface-1)); --_fg: var(--ink); border: 0; box-shadow: none }
 .tag-local .ic { color: var(--seaglass-ink) }
-.tag-warn { --_bg: var(--danger-wash); --_fg: var(--danger-ink) }
+.tag-warn { --_bg: var(--warning-wash); --_fg: var(--warning-ink) }
 
 /* the dissolve: a soft well rising from a crisp bottom rule; focus fills more and turns the rule sea glass.
    Elements that can hold pseudo-elements use them; form controls paint it as background layers. */
@@ -790,9 +790,9 @@ kbd { min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: v
   --_edge: var(--seaglass-ink); --_rule: 2px; --_rx: 78%; --_ry: 175%; outline: 0; box-shadow: none; border-color: transparent;
   background: linear-gradient(var(--_edge), var(--_edge)) 0 100% / 100% var(--_rule) no-repeat,
     radial-gradient(var(--_rx) var(--_ry) at 50% 100%, var(--_fill) 28%, color-mix(in oklab, var(--_fill) 55%, transparent) 62%, transparent 100%) }
-.field input[aria-invalid="true"], .set-grid input[aria-invalid="true"] { --_fill: var(--danger-wash); --_edge: var(--danger-ink); --_rule: 2px; box-shadow: none; border-color: transparent;
+.field input[aria-invalid="true"], .set-grid input[aria-invalid="true"] { --_fill: color-mix(in oklab, var(--danger-wash) 60%, transparent); --_edge: var(--danger-ink); --_rule: 2px; box-shadow: none; border-color: transparent;
   background: linear-gradient(var(--_edge), var(--_edge)) 0 100% / 100% var(--_rule) no-repeat,
-    radial-gradient(var(--_rx) var(--_ry) at 50% 100%, var(--_fill) 28%, color-mix(in oklab, var(--_fill) 55%, transparent) 62%, transparent 100%) }
+    linear-gradient(to top, var(--_fill), color-mix(in oklab, var(--_fill) 40%, transparent) 55%, transparent 100%) }
 .field input::placeholder, .ask-form textarea::placeholder, .search input::placeholder { color: var(--ink-muted) }
 
 /* segmented: a pressed track; the chosen option rises out of it as a cut plate */
@@ -898,8 +898,8 @@ input[type=date].seg-btn { background: none }
 @media (max-width: 600px) { .kpis { gap: 8px } .kpi { padding: 9px 10px 10px } .kpi dt { white-space: normal } .kpi dd { font-size: 21px } }
 
 .banner { border: 0; border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-muted) }
-.banner.warn { background: var(--danger-wash); box-shadow: inset 0 -2px 0 var(--danger-ink); color: var(--ink) }
-.banner.warn .ic { color: var(--danger-ink) }
+.banner.warn { background: var(--warning-wash); box-shadow: inset 0 -2px 0 var(--warning-ink); color: var(--ink) }
+.banner.warn .ic { color: var(--warning-ink) }
 .session-banner { border: 0; border-radius: var(--radius-lg); background: var(--seaglass-wash); box-shadow: inset 0 -2px 0 var(--seaglass-ink); color: var(--ink) }
 .new-pill { border: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 var(--radius-sm); color: var(--on-primary); filter: drop-shadow(0 6px 14px rgba(0, 8, 8, .45)); box-shadow: none;
   background: linear-gradient(var(--sheen-hi), var(--sheen-hi)) 0 0 / 100% 1px no-repeat, linear-gradient(315deg, transparent 5.6px, var(--primary) 5.6px) }
@@ -1121,11 +1121,13 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .switch-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 14px; border: 0; border-radius: var(--radius-lg); background: var(--surface-2); box-shadow: var(--shadow-emboss); cursor: pointer }
 .switch-row[hidden] { display: none }
 .switch-row > input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none }
-.switch { position: relative; width: 44px; height: 24px; margin-top: 0; border: 0; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--shadow-deboss), inset 0 0 0 1px var(--line-strong); transition: background var(--t) var(--ease) }
+.switch { position: relative; width: 44px; height: 24px; margin-top: 0; border: 0; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--shadow-deboss), inset 0 0 0 1.5px var(--ink-muted); transition: background var(--t) var(--ease) }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border: 0; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
-  background: linear-gradient(315deg, transparent 3.5px, var(--ink-muted) 3.5px); filter: drop-shadow(0 1px 1px rgba(0, 10, 10, .35)); box-shadow: none; transition: transform var(--t) var(--ease) }
-.switch-row > input:checked + .switch { background: var(--secondary); box-shadow: var(--shadow-deboss) }
-.switch-row > input:checked + .switch::after { transform: translateX(20px); background: linear-gradient(315deg, transparent 3.5px, var(--bone-100) 3.5px) }
+  background: linear-gradient(315deg, transparent 3.5px, var(--ink) 3.5px); opacity: .82; filter: drop-shadow(0 1px 1px rgba(0, 10, 10, .35)); box-shadow: none; transition: transform var(--t) var(--ease), opacity var(--t) var(--ease) }
+.switch-row > input:checked + .switch { background: var(--secondary); box-shadow: inset 0 1px 2px rgba(0, 10, 10, .35) }
+.switch-row > input:checked + .switch::after { transform: translateX(20px); background: linear-gradient(315deg, transparent 3.5px, var(--bone-100) 3.5px); opacity: 1 }
+.switch-row > input:disabled + .switch, .switch-row > input:disabled:checked + .switch { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong) }
+.switch-row > input:disabled + .switch::after { background: linear-gradient(315deg, transparent 3.5px, var(--ink-muted) 3.5px); opacity: .7 }
 .switch-row > input:focus-visible + .switch { outline: 2px solid var(--focus-ring); outline-offset: 2px }
 .switch-text { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
 .switch-text b { font-size: 13px; font-weight: 600 }
@@ -1341,6 +1343,14 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .dock-btn, .nav-btn { min-height: 44px }
   .apps li button, .facet { min-height: 40px }
 }
+/* Dark themes: group labels, field labels, legends and table headers use sea glass so they lead; Paper unchanged */
+:is(:root:not([data-theme]), [data-theme="dark"], [data-theme="black"], [data-theme="burgundy"], [data-theme="ink"])
+  :is(.side-sec > .label, .field > label, .set-group > .set-label, .look-group > legend, .help-table thead th) { color: var(--seaglass-ink) }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) :is(.side-sec > .label, .set-group > .set-label, .look-group > legend, .help-table thead th) { color: var(--ink-muted) }
+  :root:not([data-theme]) .field > label { color: var(--ink) }
+}
+
 @media (forced-colors: active) {
   .btn, .seg-btn[aria-pressed="true"], .nav-btn[aria-pressed="true"], .kpis, .session, .drawer, .picker, .auth-alert { border: 1px solid CanvasText }
   :focus-visible { outline: 2px solid Highlight }

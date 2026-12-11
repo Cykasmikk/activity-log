@@ -2004,7 +2004,7 @@ $('#aiKeyToggle').addEventListener('click', () => {
   $('#aiKey').type = show ? 'text' : 'password';
   b.setAttribute('aria-pressed', String(show));
   b.setAttribute('aria-label', show ? 'Hide key' : 'Show key'); b.title = show ? 'Hide key' : 'Show key';
-  b.querySelector('use').setAttribute('href', show ? '#i-lock' : '#i-eye');
+  b.querySelector('use').setAttribute('href', show ? '#i-eye-off' : '#i-eye');
 });
 function keyNote(hasKey) {
   $('#aiKey').placeholder = hasKey ? '•••••••• saved' : 'none';

@@ -26,7 +26,7 @@
 //
 // `req` only needs `headers` (Node's lower-cased IncomingHttpHeaders). No dependencies: node:crypto only.
 import crypto from 'node:crypto';
-import { renderSignin, SIGNIN_CSP } from './signin.mjs';
+import { renderSignin, SIGNIN_CSP, LIVING_JS } from './signin.mjs';
 
 export const ALGS = Object.freeze({
   RS256: { kty: 'RSA', hash: 'sha256' }, RS384: { kty: 'RSA', hash: 'sha384' }, RS512: { kty: 'RSA', hash: 'sha512' },
@@ -111,6 +111,7 @@ export function createAuthProvider(cfg, {
     status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': SIGNIN_CSP, ...headers },
     body: renderSignin({ mode, region: cfg.region ?? 'local', returnTo, state, csrf }),
   });
+  const livingAsset = () => ({ status: 200, headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }, body: LIVING_JS });
   const failurePage = (r) => (r?.status === 403 ? page(403, 'forbidden')
     : r?.status === 503 ? page(503, 'unavailable', { headers: { 'Retry-After': '5' } }) : null);
 
@@ -227,6 +228,7 @@ export function createAuthProvider(cfg, {
           if (!out && session(req)) return redirect(ret);
           return signinPage(req, ret, out ? 'signed_out' : 'start');
         },
+        '/auth/living.js': livingAsset,
         '/auth/login': (req, url) => (req.method === 'POST' ? passwordLogin(req)
           : redirect(`/auth/signin?return=${encodeURIComponent(safeReturn(url.searchParams.get('return')))}`)),
         '/auth/logout': (req) => redirect(SIGNED_OUT, [ck(req, sessName(req), '', 0)]),
@@ -491,6 +493,7 @@ export function createAuthProvider(cfg, {
         if (!ready) return page(503, 'unavailable', { returnTo: ret, headers: { 'Retry-After': '5' } });
         return page(200, 'start', { returnTo: ret });
       },
+      '/auth/living.js': livingAsset,
       '/auth/login': login, '/auth/callback': callback, '/auth/logout': () => logout(),
     },
     cookieNames: { session: SESSION, login: LOGIN },

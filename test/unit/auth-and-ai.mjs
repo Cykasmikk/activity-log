@@ -380,9 +380,11 @@ try {
     ok(/<span class="region"[^>]*>.*local<\/span>/.test(r.text) && /Activity Log<\/span>/.test(r.text), 'signin: wordmark and region tag');
     ok(/--ground: #002424/.test(r.text) && /@media \(prefers-color-scheme: light\)[^]*--ground: #f4f0e7/.test(r.text), 'signin: Patina Deep Teal tokens, Paper ones under prefers-color-scheme');
     ok(!/999px|border-radius: 50%/.test(r.text) && /--pt-tide: url\("data:image\/svg\+xml/.test(r.text) && !/@import|https:\/\//.test(r.text), 'signin: no pills, marks are inline masks, nothing fetched');
-    ok(!/<script/i.test(r.text) && !/(src|href)="(https?:)?\/\//i.test(r.text) && !/@import/i.test(r.text) && (r.text.match(/url\(/gi) ?? []).length === (r.text.match(/url\("data:image\/svg\+xml;/g) ?? []).length, 'signin: no script and no external file of any kind (its only url()s are inline data: SVG masks)');
-    ok(/default-src 'none'/.test(csp) && /form-action 'self'/.test(csp) && /frame-ancestors 'none'/.test(csp) && !/script-src/.test(csp) && r.headers['x-frame-options'] === 'DENY',
+    ok(/class="pt-hide pt-living"/.test(r.text) && /<canvas class="pt-living__gl"/.test(r.text) && r.text.includes('<script src="/auth/living.js" defer></script>') && !/<script(?![^>]*src="\/auth\/living\.js")/i.test(r.text) && !/(src|href)="(https?:)?\/\//i.test(r.text) && !/@import/i.test(r.text) && (r.text.match(/url\(/gi) ?? []).length === (r.text.match(/url\("data:image\/svg\+xml;/g) ?? []).length, 'signin: Patina pt-living shader loaded same-origin only, zero inline scripts, zero external URLs');
+    ok(/default-src 'none'/.test(csp) && /script-src 'self'/.test(csp) && !/script-src[^;]*'unsafe-/.test(csp) && /form-action 'self'/.test(csp) && /frame-ancestors 'none'/.test(csp) && r.headers['x-frame-options'] === 'DENY',
       `signin: served with its own strict CSP and the usual security headers (${csp})`);
+    const lr = await req(port, '/auth/living.js');
+    ok(lr.status === 200 && /^text\/javascript/.test(lr.headers['content-type']) && /#version 300 es/.test(lr.text) && /webgl2/.test(lr.text) && !/https?:\/\//.test(lr.text), 'signin: /auth/living.js serves the self-contained Patina pt-living WebGL2 shader');
     r = await req(port, '/auth/signin?signed_out=1', { headers: html });
     ok(r.status === 200 && /You have been signed out/.test(r.text) && /role="status"/.test(r.text) && />Sign in again</.test(r.text), 'signin: signed-out state ("You have been signed out", Sign in again, no auto sign-in)');
     r = await req(port, '/auth/signin?error=forbidden', { headers: html });
