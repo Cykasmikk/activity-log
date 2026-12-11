@@ -3,7 +3,7 @@
 //   source = { actions({minutes_ago, kind}), screenText({query, minutes_ago, limit}), engagements({minutes_ago, person}) }
 // dbSource(db) is that source for backends that keep events themselves (extension, web container);
 // the Windows app builds one from screenpipe (sp-viewer.mjs).
-import { toActions, cleanScreenText } from './actions.mjs';
+import { toActions, cleanScreenText, vmName } from './actions.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer
 const MAX_TEXT = 500;         // characters kept per screen-text hit
@@ -14,7 +14,7 @@ export const since = (minutes, dflt = 120) => new Date(Date.now() - Math.min(Mat
 export function actionLines(acts, kind = 'all') {
   let a = acts;
   if (kind && kind !== 'all') a = a.filter((x) => x.action === kind);
-  const lines = a.slice(-200).map((x) => `${fmtTime(x.time)} ${x.app ?? ''}: ${x.summary}${x.seen ? ' (seen on screen)' : ''}`);
+  const lines = a.slice(-200).map((x) => `${fmtTime(x.time)} ${x.app ?? ''}: ${x.summary}${x.in_vm ? ` [VM: ${x.in_vm}]` : ''}${x.seen ? ' (seen on screen)' : ''}`);
   return { count: a.length, shown: lines.length, actions: lines };
 }
 // Engagements (from engage.mjs) for the model.
@@ -36,7 +36,7 @@ export function screenHits(list, limit = 15) {
     const text = cleanScreenText(e.text, e.app).replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
     if (!text || seen.has(text)) continue;          // the same screen is often captured twice
     seen.add(text);
-    hits.push({ time: fmtTime(e.time), app: e.app, window: e.window, url: e.url, text });
+    hits.push({ time: fmtTime(e.time), app: e.app, window: e.window, url: e.url, ...(vmName(e.in_vm) ? { in_vm: vmName(e.in_vm) } : {}), text });
     if (hits.length >= Math.min(Math.max(Number(limit) || 15, 1), 30)) break;
   }
   return { hits };

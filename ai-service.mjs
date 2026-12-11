@@ -75,7 +75,8 @@ export function createAiService(host) {
   // One at a time per session: passes and the analyst's edits never overwrite each other.
   const chains = new Map();
   const queue = (id, fn) => { const p = (chains.get(id) ?? Promise.resolve()).then(fn, fn); chains.set(id, p.catch(() => {})); return p; };
-  const building = new Map();          // session id -> { what, started, error? }
+  const building = new Map();          // session id -> { what, started, waiting?, error? }
+  const reruns = new Map();            // session id -> the build to run once the one in flight is done
 
   async function withState(id, fn) {
     const s = await host.sessions.get(id);
@@ -104,9 +105,15 @@ export function createAiService(host) {
   }
   // After recording stops (or on demand): the rest of the session, matches, then the summary.
   // rescan: read the whole session again (analyst asked to "Look again"); found items are de-duplicated.
-  function build(id, what = 'all', { rescan = false } = {}) {
-    if (building.has(id)) return false;
-    building.set(id, { what, started: new Date().toISOString() });
+  // A build that's actually running (not just `waiting` for Stop to finish draining) isn't started twice: build()
+  // returns false, unless `again` (the post-Stop build), which runs once more after it so it sees the drained activity.
+  const running = (id) => { const b = building.get(id); return !!b && !b.error && !b.waiting; };
+  function build(id, what = 'all', { rescan = false, again = false } = {}) {
+    if (running(id)) {
+      if (again) { const r = reruns.get(id); reruns.set(id, { what: r?.what === 'all' || what === 'all' ? 'all' : what, rescan: !!(r?.rescan || rescan) }); }
+      return false;
+    }
+    building.set(id, { what, started: new Date().toISOString() });   // takes over a `waiting` entry
     queue(id, async () => {
       try {
         await withState(id, async (st, s) => {
@@ -121,10 +128,23 @@ export function createAiService(host) {
         log.warn(`engagements (build): ${err.message}`);
         building.set(id, { what, error: err.message });
       }
+      const r = reruns.get(id);
+      if (r) { reruns.delete(id); build(id, r.what, { rescan: r.rescan }); }
     });
     return true;
   }
-  async function stopped(id) { if (id && (await ai())) build(id, 'all'); }
+  // Stop pressed: the session is still being drained and refreshed (event-api finishLater) before stopped() builds,
+  // so say a build is on its way (the viewer shows "Writing…" and keeps polling) unless one is running already.
+  async function pending(id) {
+    if (!id || running(id) || !(await ai())) return false;
+    building.set(id, { what: 'all', started: new Date().toISOString(), waiting: true });
+    return true;
+  }
+  async function stopped(id) {
+    if (!id) return;
+    if (await ai()) build(id, 'all', { again: true });
+    else if (building.get(id)?.waiting) building.delete(id);        // the AI was switched off meanwhile
+  }
 
   // ---------------------------------------------------------------- routes
   async function api(request) {
@@ -218,7 +238,7 @@ export function createAiService(host) {
     return { people: st.people, engagements: st.engagements.filter((e) => e.time >= start) };
   }
 
-  return { api, live, stopped, build, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+  return { api, live, pending, stopped, build, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
 }
 
 // engagement.actions = indexes of the session actions at the same moment (for linking back).

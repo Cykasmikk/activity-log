@@ -34,7 +34,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './sqlite-db.mjs';
-import { createEventApi, STATE_DEFAULTS, newEventId, json } from '../event-api.mjs';
+import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
 import { cropJpeg } from '../crop.mjs';
@@ -52,13 +52,15 @@ const VIEWER = path.join(HERE, '..', 'viewer');           // the shared UI (same
 // Screen-text rows recorded before the screen reader named what was on screen carry only the share's labels
 // ("Shared screen", "Shared window", no address). Once it has looked, the rows in [from, to] get the app it named,
 // and its window and address where theirs were only the generic ones.
-const GENERIC_WINDOW = /^(shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
-export async function relabelScreens(db, from, to, { app, window, url } = {}) {
+// Titles that name no page (the share's own labels, a bare browser or new tab) and the host windows of virtual
+// machines / remote desktops are always replaced by the window the reader saw (event-api replaceableWindow, the
+// same rule relabelFrames uses). vm: the VM the reader saw the user working inside, stamped on the rows as in_vm.
+export async function relabelScreens(db, from, to, { app, window, url, vm = null } = {}) {
   if (!app || !to) return 0;
-  const generic = (w) => !w || w === 'Shared screen' || GENERIC_WINDOW.test(String(w).trim());
+  const w = (e) => !!window && e.window !== window && replaceableWindow(e.window);
   const { list } = await db.range(from ?? new Date(Date.parse(to) - 30_000).toISOString(), to, { newestFirst: false, limit: 2000,
-    filter: (e) => e.kind === 'screen' && (e.app !== app || (window && generic(e.window) && e.window !== window) || (url && !e.url)) });
-  for (const e of list) await db.put('events', { ...e, app, ...(window && generic(e.window) ? { window } : {}), ...(url && !e.url ? { url } : {}) });
+    filter: (e) => e.kind === 'screen' && (e.app !== app || w(e) || (url && !e.url) || (vm && e.in_vm !== vm)) });
+  for (const e of list) await db.put('events', { ...e, app, ...(w(e) ? { window } : {}), ...(url && !e.url ? { url } : {}), ...(vm ? { in_vm: vm } : {}) });
   return list.length;
 }
 
@@ -170,10 +172,11 @@ export async function startServer(cfg, {
     if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
     const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
     reader?.frame(buf, now, title, text);
-    const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: title, text };
-    // for profile pictures and reading sent messages. With the screen reader on, the app and address it last named
-    // belong to an earlier picture: this one stays the share's until the reader looked at it (relabelFrames).
-    noteFrame({ buf, time: now, app: reader ? APP : ev.app, window: title, text });
+    // With the screen reader on, the app and address it last named belong to an earlier picture: this row and picture
+    // stay the share's until the reader has looked at them (relabelScreens / relabelFrames). The raw row and the
+    // picture kept for profile pictures and sent messages always agree.
+    const ev = { id: newEventId(), time: now, app: APP, kind: 'screen', window: title, text };
+    noteFrame({ buf, time: now, app: APP, window: title, text });
     if (st.screenshots) {
       const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
       await db.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
@@ -351,6 +354,13 @@ export async function startServer(cfg, {
       server.closeAllConnections();
       await Promise.race([closed, sleep(1000)]);
       auth.close();
+      // the screen reader's queued pictures are the last minutes of the recording: let it read them (bounded by the
+      // grace period) before the final snapshot; on timeout, stop it so nothing writes to the closed database
+      if (VISION) {
+        const left = Math.max(1000, deadline - Date.now() - 1000);
+        const done = await Promise.race([VISION.flush().then(() => true, () => true), sleep(left).then(() => false)]);
+        if (!done) { log.warn('shutdown: screen reader did not finish in time', { queued_pictures: VISION.stats().queued, waited_ms: left }); VISION.reset(); }
+      }
       await state.get().then((st) => st.recording && snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
       try { db.close(); } catch (e) { log.error('closing the database failed', { err: e }); }
       log.info('shutdown complete', { signal });

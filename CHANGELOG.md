@@ -223,6 +223,35 @@ No runtime npm dependencies were added.
 
 ### Fixed
 
+- **Sessions keep their actions and screenshots after old activity is pruned.** Rebuilding a finished
+  session ("Look again") no longer replaces its actions with fewer, and merges screenshots by frame
+  instead of wiping them. The post-Stop refresh marks the session `finalized`, so later rebuilds don't
+  refresh it from the activity store again.
+- **Stop shows "Writing…" straight away.** The build is marked pending while the screen reader
+  drains. A build already running when the drained build arrives runs again afterwards, so the
+  summary sees every action.
+- **Renaming a session sticks** (Windows app and web container): the rename is done under the
+  session lock, so an autosave or engagement save in flight can't put the old name back.
+- **One export file for every flavour.** The Windows app's JSON export no longer includes screenshot
+  data and uses the same file name as the other flavours (`session-format.mjs` `shareable()` and
+  `fileBase()`).
+- **The analyst's decisions survive export and import.** Dismissed suggestions and people kept apart
+  are exported (validated and capped on import). The AI no longer suggests merging people the
+  analyst split.
+- **Shutdown reads the queued screenshots first** (web container): the screen reader's queue is
+  flushed before the final save, within the shutdown grace period. The number of pictures left is
+  logged on timeout.
+- **Virtual machines and browser tabs are labelled by what's inside them** (web container screen
+  reader):
+  - It looks inside VMware, VirtualBox, Hyper-V, RDP, QEMU/KVM, Citrix, VNC, Guacamole, Kasm and
+    Proxmox/vSphere windows and records the guest app, window and address. Actions there are marked
+    `in_vm` (kept in the session file, TXT export and Ask AI).
+  - VM host titles and bare browser titles ("Google Chrome", "New Tab") are replaced by the window
+    seen inside.
+  - A tab switch without a visible address no longer keeps the previous site's address.
+  - Web apps in browser tabs (Messenger, Slack, Teams, GitHub…) are told apart by their tab title.
+  - Sessions with VM activity have their screen text read for engagements and the summary.
+
 - **Stop shows as soon as a recording has started.** Once the recorder reported in, the control kept saying
   "Starting recorder…" without a Stop button for one more status round trip. It now switches as soon as the
   recording is confirmed. Playwright tests now cover the viewer resets from the previous release: switching

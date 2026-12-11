@@ -17,7 +17,7 @@
 //   aiDefaults, featureOpts   optional, passed to ai-service.mjs
 // AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs, shared with the Windows app.
 import { toActions } from './actions.mjs';
-import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, withoutAvatars } from './session-format.mjs';
+import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable } from './session-format.mjs';
 import { createAiService } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
 import { platformKeys, isOwnScreen } from './engage.mjs';
@@ -36,9 +36,14 @@ const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${enco
 const OWN_URL = /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i;
 const OWN_PLATFORM = /^(localhost|127\.0\.0\.1)(:\d+)?$|\bactivity log\b/i;
 export const isOwnFrame = (f) => isOwnScreen(f ?? {}) || OWN_URL.test(String(f?.url ?? '').trim());
-// Share titles that name no app or page (same list as the web container's relabelScreens).
+// Window titles that say nothing about what the user is looking at, so the screen reader's reading replaces them
+// (same rule as the web container's relabelScreens): the share's own labels, a bare browser or new tab, and the
+// host window of a virtual machine or remote desktop (the guest window inside it is what the user works in).
 const GENERIC_WINDOW = /^(shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
-const genericWindow = (w) => !w || w === 'Shared screen' || GENERIC_WINDOW.test(String(w).trim());
+const BROWSER_ONLY = /^(?=.)((new tab|untitled)(\s*[-–—]\s*)?)?((google )?chrome|microsoft\u200b? ?edge|(mozilla )?firefox|brave|opera|vivaldi|chromium)?$/i;
+const VM_HOST_TITLE = /\b(virtual machine connection|virtualbox|vmware|hyper-?v|remote desktop|qemu|virt-viewer|remote viewer|citrix|parallels|no?vnc|tightvnc|realvnc|guacamole|kasm|proxmox|vsphere)\b/i;
+export const replaceableWindow = (w) => { const t = String(w ?? '').trim(); return !t || t === 'Shared screen' || GENERIC_WINDOW.test(t) || BROWSER_ONLY.test(t) || VM_HOST_TITLE.test(t); };
+const genericWindow = replaceableWindow;
 
 export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console }) {
   const getState = () => state.get();
@@ -71,7 +76,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       for (const e of list) if (e.kind === 'screen' && e.frame != null) {
         const fr = await db.get('frames', e.frame);
         if (!fr) continue;
-        bytes += fr.size ?? 0;
+        bytes += fr.size ?? 0; s._sizes?.set(e.frame, fr.size ?? 0);
         s.captures.push({ time: e.time, app: e.app, window: e.window, url: e.url, text: e.text, frame: e.frame, file: `${e.frame}.jpg` });
       }
       s.captures_bytes = bytes; s.captures_until = end;
@@ -97,10 +102,24 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   });
   // A finished session again from the activity store: actions the screen reader wrote after Stop (it reads
   // pictures well behind real time) and screen rows it relabelled. Keeps everything else (name, engagements…).
-  const refinish = (id) => locked(async () => {
+  // Never destructive: raw activity older than keepDays is pruned, so rebuilding an old session finds less than it
+  // has. Its actions are replaced only by at least as many; its screenshots are merged by frame, never dropped.
+  // finalize: the post-Stop refresh (finishLater) is done, so a later rebuild ("Look again") doesn't refresh it again.
+  const refinish = (id, { finalize = false } = {}) => locked(async () => {
     const s = await db.get('sessions', id);
     if (!s?.ended_at || s.imported) return s ?? null;
-    await fill(s, s.ended_at);
+    const fresh = await fill({ started_at: s.started_at, screenshots: s.screenshots, _sizes: new Map() }, s.ended_at);
+    if (fresh.actions.length >= (s.actions?.length ?? 0)) { s.actions = fresh.actions; s.count = fresh.actions.length; }
+    if (s.screenshots) {
+      const byFrame = new Map((s.captures ?? []).map((c) => [c.frame, c]));
+      let added = 0;
+      for (const c of fresh.captures) { if (!byFrame.has(c.frame)) added += fresh._sizes.get(c.frame) ?? 0; byFrame.set(c.frame, c); }   // relabelled rows win
+      const kept = byFrame.size > fresh.captures.length;                     // some screenshots' activity is gone
+      s.captures = [...byFrame.values()].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+      s.captures_bytes = kept ? (s.captures_bytes ?? 0) + added : fresh.captures_bytes;
+      s.captures_until = [s.captures_until, fresh.captures_until].filter(Boolean).sort().at(-1);
+    }
+    if (finalize) s.finalized = true;
     s.saved_at = new Date().toISOString();
     await db.put('sessions', s);
     return s;
@@ -112,8 +131,9 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   const finishLater = (id) => {
     if (!id) return finishing;
     finishing = finishing.then(async () => {
+      try { await svc.pending?.(id); } catch { /* stopped() builds (or clears it) regardless */ }   // Engagement / Summary say "Writing…" while it drains
       try { await recorder.drain?.(); } catch (e) { log.warn(`finishing session ${id}: recorder drain failed: ${e.message}`); }
-      try { await refinish(id); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
+      try { await refinish(id, { finalize: true }); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
       svc.stopped(id);                                            // engagements + summary, in the background
     });
     return finishing;
@@ -223,17 +243,20 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   }
   // The screen reader names the app only after it looked: recent pictures taken before then get the app it
   // named (and its address, where they have only the share's generic title), like relabelScreens does for rows.
-  function relabelFrames(from, to, { app, window, url } = {}) {
+  // vm: the virtual machine / remote desktop the reader saw the user working inside (stamped as in_vm); its host
+  // window titles are generic (genericWindow), so the guest window replaces them. null when not in one.
+  function relabelFrames(from, to, { app, window, url, vm = null } = {}) {
     if (!app || !to) return 0;
     const lo = from ?? new Date(Date.parse(to) - 30_000).toISOString();
     let n = 0;
     for (const f of recent) {
       if (f.time < lo || f.time > to) continue;
-      const w = window && genericWindow(f.window) && f.window !== window, u = url && !f.url;
-      if (f.app === app && !w && !u) continue;
+      const w = window && f.window !== window && genericWindow(f.window), u = url && !f.url, v = !!vm && f.in_vm !== vm;
+      if (f.app === app && !w && !u && !v) continue;
       f.app = app;
       if (w) f.window = window;
       if (u) f.url = url;
+      if (v) f.in_vm = vm;
       n++;
     }
     return n;
@@ -286,7 +309,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   async function api(request) {
     const url = new URL(request.url), p = url.pathname, sp = url.searchParams, method = request.method;
     const bm = method === 'POST' && p.match(/^\/api\/sessions\/([\w-]+)\/build$/);
-    if (bm && validId(bm[1]) && bm[1] !== (await getState()).current) await refinish(bm[1]).catch((e) => log.warn(`refreshing session ${bm[1]} before rebuilding failed: ${e.message}`));
+    // a finalized session was already refreshed after Stop; its activity may since have been pruned
+    if (bm && validId(bm[1]) && bm[1] !== (await getState()).current && !(await db.get('sessions', bm[1]))?.finalized) await refinish(bm[1]).catch((e) => log.warn(`refreshing session ${bm[1]} before rebuilding failed: ${e.message}`));
     if (/^\/api\/(ai|platforms|engagement|ask)$|^\/api\/sessions\/[\w-]+\/(engagement|build)$/.test(p)) {
       const mine = await svc.api(request);
       if (mine) return mine;
@@ -350,19 +374,23 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         return (await removeSession(id)) ? json(200, { ok: true }) : json(404, { error: 'no such session' });
       }
       if (method === 'POST') {
-        const s = await db.get('sessions', id);
-        if (!s) return json(404, { error: 'no such session' });
         const b = await request.json().catch(() => ({}));
-        s.name = cleanName(b.name); await db.put('sessions', s);
-        return json(200, { ok: true, name: s.name });
+        // read-modify-write under the session lock: an autosave or engagement save in flight would otherwise put the old name back
+        const name = await locked(async () => {
+          const s = await db.get('sessions', id);
+          if (!s) return null;
+          s.name = cleanName(b.name); await db.put('sessions', s);
+          return s.name;
+        });
+        if (name == null) return json(404, { error: 'no such session' });
+        return json(200, { ok: true, name });
       }
       if (id === st.current && sp.get('fresh') === '1') await snapshot().catch(() => {});
       const s = await db.get('sessions', id);
       if (!s) return json(404, { error: 'no such session' });
       if (sg[2]) {
-        const { captures, captures_bytes, captures_until, engage, ...rest } = s;   // screenshots aren't part of a shared file
-        const shareable = sp.get('avatars') === '0' ? withoutAvatars(rest) : rest;
-        return new Response(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable, null, 2), { headers: {
+        // the same file in every flavour (session-format.mjs shareable): no screenshots, the analyst's decisions kept
+        return new Response(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable(s, { avatars: sp.get('avatars') !== '0' }), null, 2), { headers: {
           'Content-Type': sg[2] === '.txt' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', ...HDR, ...attach(fileBase(s) + sg[2]) } });
       }
       return json(200, s);

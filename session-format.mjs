@@ -46,7 +46,7 @@ export function toText(s) {
   for (const a of s.actions) {
     const d = new Date(a.time).toDateString();
     if (d !== day) { if (day) lines.push(''); lines.push(`# ${new Date(a.time).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`); day = d; }
-    lines.push(`${fmtTime(a.time)}  ${(a.app ?? '').padEnd(14).slice(0, 14)}  ${a.summary}`);
+    lines.push(`${fmtTime(a.time)}  ${(a.app ?? '').padEnd(14).slice(0, 14)}  ${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}`);
   }
   return [...head, ...lines, ''].join('\r\n');
 }
@@ -56,6 +56,25 @@ const wrap = (t, w = 72) => t.replace(/\s+/g, ' ').replace(new RegExp(`(.{1,${w}
 // A copy without profile pictures ("Leave out profile pictures" when exporting).
 export function withoutAvatars(s) {
   return { ...s, people: (s.people ?? []).map((p) => ({ ...p, identities: p.identities.map(({ avatar, avatar_candidates, ...i }) => i) })) };
+}
+
+// The session as a file to share ("Download to share" in every flavour): no screenshots or their screen text
+// (they stay on this machine), no bookkeeping (cursor, retry counts, finalized); the analyst's decisions
+// (suggestions dismissed, people split apart) travel with it, so an imported copy doesn't undo them.
+export function shareable(s, { avatars = true } = {}) {
+  const { captures, captures_bytes, captures_until, finalized, engage, ...rest } = s;
+  const decisions = engageOf(engage);
+  const out = { ...rest, ...(decisions ? { engage: decisions } : {}) };
+  return avatars ? out : withoutAvatars(out);
+}
+const pairs = (v, ok, max) => (Array.isArray(v) ? v : []).filter((x) => Array.isArray(x) && x.length === 2 && x.every(ok)).map(([a, b]) => [a, b]).slice(0, max);
+const MAX_DECISIONS = 2000;
+// { dismissed: [[personId, personId]], keep_apart: [[identityKey, identityKey]] }, or null when there are none
+function engageOf(e, personIds = null) {
+  if (!e || typeof e !== 'object') return null;
+  const dismissed = pairs(e.dismissed, (x) => typeof x === 'string' && x.length > 0 && x.length <= 40 && (!personIds || personIds.has(x)), MAX_DECISIONS);
+  const keep_apart = pairs(e.keep_apart, (x) => typeof x === 'string' && x.includes('|') && x.length <= 240, MAX_DECISIONS);
+  return dismissed.length || keep_apart.length ? { ...(dismissed.length ? { dismissed } : {}), ...(keep_apart.length ? { keep_apart } : {}) } : null;
 }
 
 // Accept only known fields with sane types: imported files come from other people.
@@ -71,7 +90,8 @@ export function sanitize(raw) {
     const x = { time: new Date(a.time).toISOString(), app: str(a.app, 80), action: a.action, target: str(a.target, 300), url: str(a.url, 1000),
       text: str(a.text, 2000), window: str(a.window, 300), count: Number.isInteger(a.count) && a.count > 0 ? a.count : undefined,
       entered: a.entered === true || undefined, exact: a.exact === true || undefined, seen: a.seen === true || undefined,
-      vm: a.vm && typeof a.vm === 'object' ? { kind: str(a.vm.kind, 40), name: str(a.vm.name, 120) ?? null } : undefined, summary: a.summary.slice(0, 2500) };
+      vm: a.vm && typeof a.vm === 'object' ? { kind: str(a.vm.kind, 40), name: str(a.vm.name, 120) ?? null } : undefined,
+      in_vm: typeof a.in_vm === 'string' && a.in_vm.trim() ? a.in_vm.trim().replace(/\s+/g, ' ').slice(0, 80) : undefined, summary: a.summary.slice(0, 2500) };
     for (const k of Object.keys(x)) if (x[k] === undefined) delete x[k];
     actions.push(x);
   }
@@ -118,5 +138,7 @@ function sanitizeEngagement(raw) {
   const sm = raw.summary && typeof raw.summary === 'object' && str(raw.summary.text, 1200) != null ? clean({
     text: raw.summary.text.slice(0, 1200), bullets: list(raw.summary.bullets, 8).filter((b) => b && str(b.text, 300)).map((b) => clean({ time: isoOk(b.time) ? new Date(b.time).toISOString() : undefined, text: b.text.slice(0, 300) })),
     engagements: str(raw.summary.engagements, 1000) ?? '', model: str(raw.summary.model, 200) ?? '', generated_at: isoOk(raw.summary.generated_at) ? new Date(raw.summary.generated_at).toISOString() : undefined }) : null;
-  return { ...(people.length ? { people } : {}), ...(engagements.length ? { engagements } : {}), ...(platforms.length ? { platforms } : {}), ...(sm ? { summary: sm } : {}) };
+  const decisions = engageOf(raw.engage, ids);            // the analyst's decisions (dismissed pairs must still be people here)
+  return { ...(people.length ? { people } : {}), ...(engagements.length ? { engagements } : {}), ...(platforms.length ? { platforms } : {}), ...(sm ? { summary: sm } : {}),
+    ...(decisions ? { engage: decisions } : {}) };
 }

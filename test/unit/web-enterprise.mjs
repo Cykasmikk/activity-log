@@ -27,6 +27,7 @@ const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${
 const throwsConfig = (env) => { try { loadConfig(env); return null; } catch (e) { return e instanceof ConfigError ? e : Object.assign(new ConfigError([`not a ConfigError: ${e.message}`]), { wrong: true }); } };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'al-web-enterprise-'));
 const cleanups = [];
+const freePortEarly = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 
 try {
   // ====================================================================== (a) characterization
@@ -424,11 +425,19 @@ try {
     ok(s1.summary?.text && s1.engagements.some((e) => e.platform === 'facebook.com' && e.kind === 'message_sent'),
       `then engagements and the summary are written from the full session (${s1.engagements.length} engagements)`);
 
-    // rescan of an already-saved session picks up actions that arrived after it was saved
+    ok(s1.finalized === true, 'DD-01: the post-Stop refresh marks the session finalized');
+    // a finalized session isn't refreshed again by "Look again" (its raw activity may have been pruned since)
     await db.put('events', { id: newEventId(), time: at(30), seen: true, app: 'Chrome', window: 'Messenger | Facebook', action: 'text', element: 'Message', text: 'bringing the notes', entered: true });
+    await call(`/api/sessions/${id}/build`, { what: 'all' });
+    let s2 = await db.get('sessions', id);
+    ok(s2.count === s1.count && !s2.actions.some((a) => a.text === 'bringing the notes'), `DD-01: Look again on a finalized session doesn't refresh it (${s2.count})`);
+    // one whose post-Stop refresh never finished (e.g. the server restarted) is refreshed first
+    const buildingNow = async () => (await (await ev.api(new Request(`http://local/api/sessions/${id}/engagement`))).json()).building;
+    for (let i = 0; i < 200 && (await buildingNow()); i++) await new Promise((r) => setTimeout(r, 50));
+    s2 = await db.get('sessions', id); delete s2.finalized; await db.put('sessions', s2);
     const b = await call(`/api/sessions/${id}/build`, { what: 'all' });
-    const s2 = await db.get('sessions', id);
-    ok(b.status === 202 && s2.actions.some((a) => a.text === 'bringing the notes') && s2.count === s1.count + 1, `Build summary and engagements refreshes a finished session's actions first (${s2.count})`);
+    s2 = await db.get('sessions', id);
+    ok(b.status === 202 && s2.actions.some((a) => a.text === 'bringing the notes') && s2.count === s1.count + 1, `Build summary and engagements refreshes an unfinalized finished session's actions first (${s2.count})`);
   }
 
   // ---------------------------------------------------------------- relabel (web/server.mjs): app, window and url on screen rows
@@ -450,8 +459,200 @@ try {
     const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
     ok(/relabel: async \(from, to, seen\) => \{ events\?\.relabelFrames\(from, to, seen\); return relabelScreens\(db, from, to, seen\); \}/.test(src) && /VISION\.flush\(\)/.test(src) && /DRAIN_MAX_MS = 180_000/.test(src),
       'web/server.mjs wires relabelScreens and relabelFrames into the screen reader; recorder.drain() flushes it within 180 s');
-    ok(/noteFrame\(\{ buf, time: now, app: reader \? APP : ev\.app, window: title, text \}\)/.test(src) && !/reader\?\.url\(\)/.test(src),
+    ok(/noteFrame\(\{ buf, time: now, app: APP, window: title, text \}\)/.test(src) && /const ev = \{ id: newEventId\(\), time: now, app: APP, kind: 'screen'/.test(src) && !/reader\?\.(url|app)\(\)/.test(src),
       'web/server.mjs: a new picture is not stamped with the address the screen reader named for an earlier one, and carries its text');
+  }
+
+  // ---------------------------------------------------------------- Slice 2A: persistence after prune, pending builds, locked rename
+  // DD-01: rebuilding a session whose raw activity was pruned keeps its actions and screenshots
+  {
+    const db = openDb(path.join(TMP, 'dd01.db'));
+    cleanups.push(() => db.close());
+    const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+    const quiet = { warn() {}, error() {}, info() {}, log() {} };
+    const recorder = { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 'x' }; } };
+    const ev = createEventApi({ db, state, flavour: 'web', kv: db.kv, recorder, log: quiet });
+    const old = Date.now() - 60 * 864e5, at = (s) => new Date(old + s * 1000).toISOString();
+    for (const [i, t] of ['standup notes', 'ticket CASE-1', 'reply sent'].entries())
+      await db.put('events', { id: newEventId(), time: at(10 + i * 10), app: 'Notepad', window: 'notes.txt', action: 'text', text: t, entered: true });
+    for (const f of [101, 102]) {
+      await db.put('frames', { id: f, blob: new Blob([new Uint8Array([0xff, 0xd8, f])], { type: 'image/jpeg' }), size: 1000, time: at(f - 90) });
+      await db.put('events', { id: newEventId(), time: at(f - 90), kind: 'screen', app: 'Notepad', window: 'notes.txt', text: 'notes', frame: f });
+    }
+    const id = '2026-10-01_09-00-00';
+    await db.put('sessions', { format: 'activity-log-session', version: 2, id, name: 'Old', started_at: at(0), ended_at: at(60), screenshots: true, actions: [] });
+    const build = () => ev.api(new Request(`http://local/api/sessions/${id}/build`, { method: 'POST', body: '{"what":"all"}' }));
+    await build();
+    const s1 = await db.get('sessions', id);
+    await ev.prune(30);
+    ok((await db.range(at(0), at(60), { limit: 10 })).list.length === 0 && (await db.get('frames', 101)), 'DD-01 setup: prune deleted the raw activity, kept the session\'s screenshots');
+    await build();
+    const s2 = await db.get('sessions', id);
+    ok(s1.count >= 3 && s2.count === s1.count && s2.actions.length === s1.actions.length && s2.actions.some((a) => a.text === 'reply sent'),
+      `DD-01: Build after prune keeps the session's actions (${s1.count} -> ${s2.count})`);
+    ok(s1.captures?.length === 2 && s2.captures?.length === 2 && s2.captures_bytes === 2000 && s2.captures.map((x) => x.frame).join() === '101,102',
+      `DD-01: Build after prune keeps the screenshots, merged by frame (${s2.captures?.map((x) => x.frame).join()}, ${s2.captures_bytes} bytes)`);
+    // a newer screen row relabelled since replaces its capture's labels, the other is kept
+    await db.put('events', { id: newEventId(), time: new Date(Date.now() - 1000).toISOString(), kind: 'screen', app: 'x', text: 'y', frame: 999 });
+    await db.put('sessions', { ...s2, ended_at: new Date().toISOString() });
+    await build();
+    const s3 = await db.get('sessions', id);
+    ok(s3.captures.length === 2 && s3.actions.length === s1.actions.length, 'DD-01: frames without a saved picture are not added; nothing is dropped');
+    // rename under the lock: an engagement save racing with it doesn't put the old name back (DD-04)
+    const rename = ev.api(new Request(`http://local/api/sessions/${id}`, { method: 'POST', body: JSON.stringify({ name: 'Renamed' }) }));
+    const slow = ev.api(new Request(`http://local/api/sessions/${id}/build`, { method: 'POST', body: '{"what":"all"}' }));
+    const [rr] = await Promise.all([rename, slow]);
+    ok(rr.status === 200 && (await rr.json()).name === 'Renamed' && (await db.get('sessions', id)).name === 'Renamed', 'DD-04: rename is saved under the session lock and survives a concurrent rebuild');
+    const r404 = await ev.api(new Request('http://local/api/sessions/2020-01-01_00-00-00', { method: 'POST', body: '{"name":"x"}' }));
+    ok(r404.status === 404, 'DD-04: renaming a missing session is 404');
+    const src = fs.readFileSync(path.join(ROOT, 'event-api.mjs'), 'utf8'), win = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
+    ok(/const name = await locked\(async \(\) => \{\s*const s = await db\.get\('sessions', id\);/.test(src) && /const name = await locked\(async \(\) => \{\s*const s = await sessions\.get\(sm\[1\]\);/.test(win),
+      'DD-04: event-api.mjs and sp-viewer.mjs both rename inside locked()');
+    ok(/shareable\(s, \{ avatars: /.test(src) && /shareable\(s, \{ avatars: /.test(win) && /const base = fileBase\(s\);/.test(win) && !/withoutAvatars/.test(win.split('/api/sessions/')[0] + src),
+      'DD-05: both servers export through session-format shareable() with fileBase() names');
+  }
+
+  // DD-02: Stop says a build is on its way while the recorder drains; a build running then runs again afterwards
+  {
+    const { createAiService } = await import('../../ai-service.mjs');
+    const fake = await startFakeAi();
+    cleanups.push(() => fake.close());
+    const store = new Map([['s1', { id: 's1', started_at: '2026-12-11T00:00:00.000Z', ended_at: '2026-12-11T00:10:00.000Z', actions: [] }]]);
+    const kvm = new Map();
+    let gate = null, calls = 0;
+    const svc = createAiService({ flavour: 'web', log: { warn() {}, error() {}, info() {}, log() {} },
+      kv: { get: async (k) => kvm.get(k), set: async (k, v) => { kvm.set(k, v); } },
+      aiDefaults: { baseUrl: fake.url, model: 'fake-model', visionModel: 'fake-model', local: true },
+      sessions: { get: async (id) => structuredClone(store.get(id)), update: async (id, fn) => { const s = store.get(id); if (s) fn(s); }, currentId: async () => null },
+      actionsOf: async () => { calls++; if (gate) await gate.p; return []; },
+      screens: async () => [], frames: async () => [] });
+    const engagement = async () => (await (await svc.api(new Request('http://local/api/engagement?session=s1'))).json()).building;
+    const hold = () => { let r; gate = { p: new Promise((x) => { r = x; }) }; gate.open = () => { const g = gate; gate = null; r(); return g; }; };
+    ok(await svc.pending('s1') === true && (await engagement())?.waiting === true, 'DD-02: pending() shows a build on its way (waiting) while Stop drains');
+    hold();
+    ok(svc.build('s1', 'all', { rescan: true }) === true && !(await engagement())?.waiting, 'DD-02: a build takes over a waiting entry');
+    for (let i = 0; i < 50 && calls < 1; i++) await new Promise((r) => setTimeout(r, 10));
+    ok(await svc.pending('s1') === false && !(await engagement())?.waiting, 'DD-02: pending() does not replace a build that is running');
+    ok(svc.build('s1', 'all') === false, 'DD-02: a second build is not started while one runs');
+    await svc.stopped('s1');                                   // the post-drain build arrives while the first is still running
+    gate.open();
+    for (let i = 0; i < 200 && (calls < 2 || (await engagement())); i++) await new Promise((r) => setTimeout(r, 20));
+    ok(calls === 2 && (await engagement()) === null, `DD-02: the post-drain build reruns after the one in flight (${calls} builds)`);
+    const src = fs.readFileSync(path.join(ROOT, 'event-api.mjs'), 'utf8');
+    ok(/svc\.pending\?\.\(id\)[^\n]*\n\s*try \{ await recorder\.drain/.test(src), 'DD-02: finishLater() marks the build pending before draining');
+  }
+
+  // DD-11: shutdown lets the screen reader read its queued pictures before the final snapshot
+  {
+    const { startServer: start } = await import('../../web/server.mjs');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let looks = 0;
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      if (/^You watch screenshots/.test(sys)) {
+        looks++; await sleep(400);
+        return send({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/9',
+          actions: [{ type: 'typed', target: 'Message', text: 'read before shutdown', entered: true }], confidence: 0.9 }) } }] });
+      }
+      send({ choices: [{ message: { role: 'assistant', content: '{}' } }] });
+    });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => ai.close());
+    const data = path.join(TMP, 'dd11');
+    const cfg = loadConfig({ AL_DATA: data, AL_PORT: String(await freePortEarly()), AL_SHUTDOWN_GRACE_MS: '8000', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model' });
+    const logs = [];
+    const lg = Object.fromEntries(['debug', 'info', 'warn', 'error'].map((k) => [k, (m, f) => logs.push([k, m, f])]));
+    lg.child = () => lg;
+    const app = await start(cfg, { log: lg, drainDelayMs: 0 }).catch((e) => ({ error: e }));
+    if (app.error) ok(false, `DD-11: server starts (${app.error.message})`);
+    else {
+      const H = { 'x-sp-viewer': '1', host: `localhost:${app.port}` };
+      const post = (p, body, h = {}) => fetch(`http://127.0.0.1:${app.port}${p}`, { method: 'POST', headers: { ...H, ...h }, body });
+      ok((await post('/api/recording', '{"action":"start","name":"Shutdown"}', { 'content-type': 'application/json' })).status === 200, 'DD-11 setup: recording');
+      const cap = await post('/api/capture', new Uint8Array([0xff, 0xd8, 1, 2, 3]), { 'content-type': 'image/jpeg', 'x-al-title': 'Shared%20window' });
+      ok(cap.status === 200, `DD-11 setup: a picture is captured (${cap.status})`);
+      await app.shutdown('test');
+      const db2 = openDb(path.join(data, 'activity-log.db'));
+      const st = await db2.getState(STATE_DEFAULTS), s = st.current && await db2.get('sessions', st.current);
+      db2.close();
+      ok(looks === 1 && s?.actions?.some((a) => a.text === 'read before shutdown'),
+        `DD-11: the queued picture is read before the final snapshot (${looks} looks, ${s?.actions?.length ?? 0} actions)`);
+      ok(!logs.some(([, m]) => /screen reader did not finish/.test(m)), 'DD-11: no timeout logged when the reader finishes in time');
+    }
+    const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
+    ok(/Promise\.race\(\[VISION\.flush\(\)/.test(src) && /queued_pictures: VISION\.stats\(\)\.queued/.test(src) && /Math\.max\(1000, deadline - Date\.now\(\) - 1000\)/.test(src),
+      'DD-11: the flush is bounded by the grace period and logs the pictures left on timeout');
+  }
+
+  // VM-1: the screen reader drops a stale address on a tab/app change and passes the VM to relabel
+  {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const jpeg = (tag) => Buffer.from(`\xff\xd8${tag}`, 'latin1');
+    const tagOf = (u) => Buffer.from(u.slice(u.indexOf(',') + 1), 'base64').toString('latin1').slice(2);
+    const SEEN = {
+      gh: { app: 'Chrome', window: 'Pull requests · GitHub', url: 'https://github.com/pulls' },
+      ms: { app: 'Chrome', window: 'Messenger | Emily', url: null },                       // tab switch, address bar not visible
+      vm: { app: 'Firefox', window: 'Jira - Board', url: 'https://jira.example/board', vm: 'Win11-Lab' },
+      vm2: { app: 'Firefox', window: 'Jira - Board', url: null, vm: null, noapp: true },     // nothing new named: still in the VM
+      out: { app: 'Excel', window: 'Budget.xlsx', url: null, vm: null },
+    };
+    const client = { json: async (_p, content) => {
+      const k = content.filter((c) => c.type === 'image_url').map((c) => tagOf(c.image_url.url)).at(-1);
+      const x = SEEN[k];
+      return { app: x.noapp ? null : x.app, window: x.noapp ? null : x.window, url: x.url, vm: x.vm ?? null, actions: [], confidence: 0.9 };
+    } };
+    const relabels = [], recorded = [];
+    const r = createScreenReader({ ai: async () => client, record: async (e) => recorded.push(e), relabel: async (f, to, x) => relabels.push({ ...x }), log: { warn() {} }, settleMs: 5, maxWaitMs: 1000 });
+    const t = (i) => new Date(Date.UTC(2026, 11, 11, 1, 0, i)).toISOString();
+    for (const [i, k] of ['gh', 'ms', 'vm', 'vm2', 'out'].entries()) { r.frame(jpeg(k), t(i * 10), 'Shared window'); await sleep(15); }
+    await r.flush();
+    ok(relabels.length === 5 && relabels[0].url === 'https://github.com/pulls' && relabels[1].window === 'Messenger | Emily' && relabels[1].url === null,
+      `VM-1: a new tab without a visible address doesn't keep the previous site's address (${JSON.stringify(relabels[1])})`);
+    ok(relabels[2].vm === 'Win11-Lab' && relabels[2].app === 'Firefox' && relabels[3].vm === 'Win11-Lab' && relabels[4].vm === null && relabels[4].url === null,
+      `VM-1: relabel gets the VM while the user is in it, and null after leaving (${relabels.map((x) => x.vm).join(', ')})`);
+    ok(recorded.some((e) => e.window === 'Jira - Board' && e.in_vm === 'Win11-Lab') && !recorded.some((e) => e.window === 'Budget.xlsx' && e.in_vm),
+      'VM-1: events seen inside the VM carry in_vm; events after leaving it do not');
+    ok(r.vm === undefined && r.url() === null, 'VM-1: the reader\'s current address is cleared after an app change without one');
+    r.reset();
+    const src = fs.readFileSync(path.join(ROOT, 'web', 'vision.mjs'), 'utf8');
+    ok(/VMware, VirtualBox, Hyper-V/.test(src) && /noVNC, Guacamole, Kasm, Proxmox or vSphere/.test(src) && /Messenger, Slack, Teams, Outlook Web, Discord, WhatsApp Web, Jira, GitHub, Google Docs/.test(src)
+      && /never the browser's name alone/.test(src), 'VM-1: the prompt tells the model to look inside VMs and to name browser tabs by their title');
+  }
+
+  // VM-2: VM / remote-desktop host titles and bare browser titles are replaced by the window seen inside; in_vm stamped
+  {
+    const { relabelScreens } = await import('../../web/server.mjs');
+    const db = openDb(path.join(TMP, 'relabel-vm.db'));
+    cleanups.push(() => db.close());
+    const T = (s) => new Date(Date.UTC(2026, 11, 11, 2, 0, s)).toISOString();
+    const rows = { v1: 'Win11-Lab - VMware Workstation', v2: 'Win11-Lab on HOST - Virtual Machine Connection', v3: 'lab01 - Remote Desktop Connection', v4: 'Google Chrome',
+      v5: 'New Tab - Google Chrome', v6: 'Microsoft Edge', v7: 'noVNC', v8: 'Quarterly report.xlsx' };
+    for (const [id, w] of Object.entries(rows)) await db.put('events', { id, time: T(Object.keys(rows).indexOf(id) + 1), kind: 'screen', app: 'Shared screen', window: w, text: 'x' });
+    const seen = { app: 'Firefox', window: 'Jira - Board', url: 'https://jira.example/board', vm: 'Win11-Lab' };
+    const n = await relabelScreens(db, T(0), T(20), seen);
+    const got = Object.fromEntries(await Promise.all(Object.keys(rows).map(async (id) => [id, (await db.range(T(0), T(20), { limit: 20, filter: (e) => e.id === id })).list[0]])));
+    ok(n === 8 && ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].every((k) => got[k].window === 'Jira - Board' && got[k].app === 'Firefox'),
+      `VM-2: relabelScreens replaces VM host and bare browser titles with the window seen inside (${n} rows)`);
+    ok(got.v8.window === 'Quarterly report.xlsx' && Object.values(got).every((e) => e.in_vm === 'Win11-Lab'), 'VM-2: a specific title is kept; every row gets in_vm');
+    ok(await relabelScreens(db, T(0), T(20), seen) === 0, 'VM-2: running it again changes nothing');
+    // relabelFrames: the pictures in memory get the same treatment
+    const mdb = openDb(path.join(TMP, 'relabel-vm-frames.db'));
+    cleanups.push(() => mdb.close());
+    const st = { get: async () => mdb.getState(STATE_DEFAULTS), set: async (x) => mdb.setState(STATE_DEFAULTS, x) };
+    const ev = createEventApi({ db: mdb, state: st, flavour: 'web', kv: mdb.kv, log: { warn() {}, error() {}, info() {}, log() {} },
+      recorder: { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 'x' }; } } });
+    const now = Date.now(), at = (ms) => new Date(now - 10_000 + ms).toISOString();
+    ev.noteFrame({ buf: new Uint8Array([0xff, 0xd8, 1]), time: at(1000), app: 'Shared screen', window: 'Win11-Lab - VMware Workstation', text: 'a' });
+    ev.noteFrame({ buf: new Uint8Array([0xff, 0xd8, 2]), time: at(2000), app: 'Shared screen', window: 'Google Chrome', text: 'b' });
+    ev.noteFrame({ buf: new Uint8Array([0xff, 0xd8, 3]), time: at(3000), app: 'Shared screen', window: 'Budget.xlsx', text: 'c' });
+    const m = ev.relabelFrames(at(0), at(4000), seen);
+    const fr = await ev.frames({ time: at(2000), sessionId: 'none', max: 5 });
+    ok(m === 3 && fr.filter((f) => f.window === 'Jira - Board').length === 2 && fr.find((f) => f.text === 'c')?.window === 'Budget.xlsx' && fr.every((f) => f.in_vm === 'Win11-Lab' || f.in_vm === undefined),
+      `VM-2: relabelFrames replaces VM host and bare browser titles in memory (${m}; ${fr.map((f) => f.window).join(' | ')})`);
+    ok(ev.relabelFrames(at(0), at(4000), seen) === 0, 'VM-2: relabelFrames again changes nothing');
   }
 
   // ---------------------------------------------------------------- /api/ai never leaks the key (ai-service.mjs)

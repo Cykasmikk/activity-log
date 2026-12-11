@@ -73,7 +73,8 @@ await p.waitForFunction(() => /Messenger catch-up/.test(document.querySelector('
 ok(files().some((x) => x.endsWith('_messenger-catch-up.json')) && !files().some((x) => x.includes('_chats.')), `rename renames files: ${files().filter((x) => x.endsWith('.json'))}`);
 // downloads
 const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('.sess', { hasText: 'Job applications' }).getByRole('link', { name: 'TXT' }).click()]);
-ok(/^\d{4}-.*Job-applications\.txt$/.test(dl.suggestedFilename()), `txt download name: ${dl.suggestedFilename()}`);
+// the same name as the session's file on disk and in every other flavour (session-format.mjs fileBase)
+ok(/^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d_job-applications\.txt$/.test(dl.suggestedFilename()), `txt download name: ${dl.suggestedFilename()}`);
 // delete
 await p.locator('.sess', { hasText: 'From Sam' }).locator('button[title^="Delete"]').click();
 await p.waitForFunction(() => document.querySelectorAll('.sess').length === 2, null, { timeout: 8000 });

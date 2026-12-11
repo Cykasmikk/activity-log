@@ -13,7 +13,7 @@ import { readFile, writeFile, rename, mkdir, unlink, readdir, copyFile, cp, rm }
 import { execSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { createStore, cleanName, validId } from './sessions.mjs';
+import { createStore, cleanName, validId, fileBase, shareable } from './sessions.mjs';
 import { createClaudeWatcher } from './appwatch.mjs';
 import { createAiService, LIVE_EVERY_MS } from './ai-service.mjs';
 import { featuresFor } from './features.mjs';
@@ -599,11 +599,16 @@ const server = http.createServer(async (req, res) => {
       }
       const sm = url.pathname.match(/^\/api\/sessions\/([\w-]+)$/);
       if (sm && validId(sm[1])) {                      // rename: { name }
-        const s = await sessions.get(sm[1]);
-        if (!s) return send(res, 404, { error: 'no such session' });
-        s.name = cleanName(body.name);
-        await sessions.save(s);
-        return send(res, 200, { ok: true, name: s.name });
+        // read-modify-write under the session lock: an autosave or engagement save in flight would otherwise put the old name back
+        const name = await locked(async () => {
+          const s = await sessions.get(sm[1]);
+          if (!s) return null;
+          s.name = cleanName(body.name);
+          await sessions.save(s);
+          return s.name;
+        });
+        if (name == null) return send(res, 404, { error: 'no such session' });
+        return send(res, 200, { ok: true, name });
       }
       if (url.pathname === '/api/settings') {           // { sessionsDir, move } ; sessionsDir null/'' = default
         const reset = body.sessionsDir == null || body.sessionsDir === '';
@@ -655,13 +660,12 @@ const server = http.createServer(async (req, res) => {
       const s = await sessions.get(sg[1]);
       if (!s) return send(res, 404, { error: 'no such session' });
       if (sg[2]) {                                    // download as file
-        const { toText, withoutAvatars } = await import('./sessions.mjs');
-        const base = s.id + (s.name ? '_' + s.name.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40) : '');
+        // the same file and name in every flavour (session-format.mjs): no screenshots, the analyst's decisions kept
+        const { toText } = await import('./sessions.mjs');
+        const base = fileBase(s);
         res.writeHead(200, { 'Content-Type': sg[2] === '.txt' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `attachment; filename="${encodeURIComponent(base)}${sg[2]}"; filename*=UTF-8''${encodeURIComponent(base + sg[2])}` });
-        const { engage, ...rest } = s;
-        const shareable = url.searchParams.get('avatars') === '0' ? withoutAvatars(rest) : rest;
-        return res.end(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable, null, 2));
+        return res.end(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable(s, { avatars: url.searchParams.get('avatars') !== '0' }), null, 2));
       }
       return send(res, 200, s);
     }

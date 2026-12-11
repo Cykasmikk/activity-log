@@ -22,21 +22,46 @@ const MAX_ENGAGEMENTS = 2000;
 // ---------------------------------------------------------------- where an action happened
 // A key per site (web) or app (desktop). Browsers: the site of the tab, from the last address
 // seen in that browser; failing that, the last part of the window title ("Messenger | Facebook").
+// A browser tab whose address isn't known: web apps that name themselves in the tab title ("Messenger - Emily M",
+// "Inbox - Outlook") are keyed by that name, so they never borrow the site of the tab before.
 const titleTail = (t) => (t ?? '').split(/\s+[|·•–—-]\s+/).map((x) => x.trim()).filter(Boolean).pop() ?? '';
+const titleParts = (t) => String(t ?? '').replace(/^\(\d+\+?\)\s*/, '').split(/\s+[|·•–—-]\s+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+// web apps that name themselves in their tab titles, and the sites they live on
+const WEB_APPS = { messenger: ['facebook.com', 'messenger.com'], facebook: ['facebook.com'], slack: ['slack.com'], 'microsoft teams': ['teams.microsoft.com', 'teams.live.com', 'cloud.microsoft'],
+  teams: ['teams.microsoft.com', 'teams.live.com', 'cloud.microsoft'], outlook: ['outlook.office.com', 'outlook.office365.com', 'outlook.live.com', 'outlook.com', 'office.com', 'cloud.microsoft'],
+  gmail: ['mail.google.com'], discord: ['discord.com'], whatsapp: ['whatsapp.com'], telegram: ['telegram.org'], linkedin: ['linkedin.com'], instagram: ['instagram.com'],
+  jira: ['atlassian.net'], confluence: ['atlassian.net'], github: ['github.com'], gitlab: ['gitlab.com'], 'google docs': ['docs.google.com'], 'google sheets': ['docs.google.com'],
+  'google drive': ['drive.google.com'], notion: ['notion.so'], reddit: ['reddit.com'] };
+const webAppOf = (t) => { const parts = titleParts(t); return Object.keys(WEB_APPS).find((w) => parts.includes(w)) ?? null; };
+const livesOn = (w, s) => WEB_APPS[w].some((d) => s === d || s.endsWith(`.${d}`) || d.endsWith(`.${s}`));
+const TAB_CHANGE = /^(navigated|viewed|window_focus)$/;
 export function platformKeys(actions) {
-  const site = new Map();                     // browser app -> current site
+  const site = new Map(), tab = new Map();    // browser app -> current site; -> the current address-less tab's key
   return actions.map((a) => {
-    const app = a.app ?? '';
-    if (a.url) { const u = cleanUrl(a.url); if (u) site.set(app, u.site); }
+    const app = a.app ?? '', title = a.target ?? a.window;
+    if (a.url) { const u = cleanUrl(a.url); if (u) { site.set(app, u.site); tab.delete(app); } }
+    else if (BROWSERS.test(app) && title && TAB_CHANGE.test(a.action ?? '')) {
+      // the tab changed, without an address, to a web app that lives somewhere else (github.com, then a Messenger tab):
+      // the old site no longer applies (Messenger on facebook.com keeps it)
+      const w = webAppOf(title);
+      if (site.has(app) && w && !livesOn(w, site.get(app))) site.delete(app);
+      if (!site.has(app)) { const tail = titleTail(title); tab.set(app, w ? `title:${w}` : tail ? `title:${tail.toLowerCase()}` : null); }
+    }
     if (BROWSERS.test(app) || a.url) {
       const s = site.get(app);
       if (s) return s;
-      const tail = titleTail(a.target ?? a.window);
+      if (tab.get(app)) return tab.get(app);  // typing or clicking in that tab: its key, not the field's label
+      const w = webAppOf(title);
+      if (w) return `title:${w}`;
+      const tail = titleTail(title);
       return tail ? `title:${tail.toLowerCase()}` : null;
     }
     return app ? `app:${app.toLowerCase()}` : null;
   });
 }
+// Virtual machines and remote desktops: the host sees one window; what happened inside is only on screen.
+export const VM_APPS = /\b(hyper-?v|virtual machine connection|virtualbox(vm)?|vmware|vmconnect|vmplayer|qemu|kvm|remote desktop|parallels|citrix|vnc|novnc|guacamole|kasm|proxmox|vsphere|mstsc|msrdc|virt-viewer|remote-viewer)\b/i;
+export const isVmAction = (a) => !!(a?.vm || a?.in_vm || VM_APPS.test(a?.app ?? ''));
 const keyName = (k) => (k.startsWith('app:') || k.startsWith('title:') ? k.slice(k.indexOf(':') + 1) : k);
 
 // ---------------------------------------------------------------- people
@@ -143,6 +168,11 @@ export function namesCompatible(p, q) {
 }
 
 // ---------------------------------------------------------------- analyst edits
+// Split by the analyst: some identity of p and some identity of q are a kept-apart pair.
+export function keptApart(st, p, q) {
+  const a = new Set(p.identities.map(idKey)), b = new Set(q.identities.map(idKey));
+  return (st.engage.keep_apart ?? []).some(([x, y]) => (a.has(x) && b.has(y)) || (a.has(y) && b.has(x)));
+}
 export function mergePeople(st, keepId, otherId) {
   const keep = st.people.find((p) => p.id === keepId), other = st.people.find((p) => p.id === otherId);
   if (!keep || !other || keep === other) throw Object.assign(new Error('no such people'), { status: 404 });
@@ -301,7 +331,8 @@ export function createEngager(host) {
       st.engage.cursor = end;
     }
     if (!todo.length && actions.length) st.engage.cursor = actions[actions.length - 1].time;
-    if (!todo.length && (final || rescan)) added += await fromScreens(st, range, { source, sessionId }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
+    // nothing social in the actions, or part of the session was inside a VM (its chats exist only on screen)
+    if ((final || rescan) && (!todo.length || actions.some(isVmAction))) added += await fromScreens(st, range, { source, sessionId }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
     if (final) await suggest(st).catch((e) => log.warn(`engagements: matching people failed: ${e.message}`));
     await avatars(st, { sessionId }).catch((e) => log.warn(`engagements: profile pictures failed: ${e.message}`));
     return added;
@@ -389,6 +420,7 @@ export function createEngager(host) {
     for (const m of Array.isArray(j.matches) ? j.matches : []) {
       if (!ids.has(m.a) || !ids.has(m.b) || m.a === m.b || dismissed.has(`${m.a}|${m.b}`) || dismissed.has(`${m.b}|${m.a}`)) continue;
       const p = st.people.find((x) => x.id === m.a), q = st.people.find((x) => x.id === m.b);
+      if (keptApart(st, p, q)) continue;                      // the analyst split them: never suggest them again
       if (!namesCompatible(p, q)) continue;                    // the model's guess must at least share a name, initial or handle
       p.suggested_matches = (p.suggested_matches ?? []).filter((x) => x.person !== m.b);
       p.suggested_matches.push({ person: m.b, reason: str(m.reason, 200) ?? '', confidence: typeof m.confidence === 'number' ? m.confidence : null });
@@ -441,12 +473,13 @@ export function createEngager(host) {
 
   async function summarise(st, actions, { range = null } = {}) {
     if (!host.ai) throw Object.assign(new Error('No AI model is connected.'), { status: 409 });
-    const lines = actions.slice(-400).map((a) => `${a.time} ${a.app ?? ''}: ${a.summary}${a.seen ? ' (seen on screen)' : ''}`);
+    const lines = actions.slice(-400).map((a) => `${a.time} ${a.app ?? ''}: ${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}`);
     const eng = engagementLine(st);
     // few or no real (non-Activity-Log) actions: what was on screen fills in
     const ownAction = (a) => /\bactivity log\b/i.test(`${a.target ?? ''} ${a.window ?? ''} ${a.summary ?? ''}`) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(a.url ?? '');
     const realActions = actions.filter((a) => !ownAction(a) && a.action !== 'switched_app');
-    const screens = realActions.length < 3 && host.screens && range?.start && range?.end
+    // (and a VM in the session: the host only logged "Used VMware"; what was done inside is on screen)
+    const screens = (realActions.length < 3 || actions.some(isVmAction)) && host.screens && range?.start && range?.end
       ? pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true }) : [];
     const j = await host.ai.json(SUMMARY_PROMPT, `ACTIONS:\n${lines.join('\n') || '(nothing recorded)'}${eng ? `\n\nENGAGEMENTS: ${eng}` : ''}` +
       (screens.length ? `\n\nSCREEN TEXT (time [app — window] what was on screen):\n${screens.join('\n---\n')}` : ''));

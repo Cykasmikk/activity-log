@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { emptyState, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys, pickScreens, isOwnScreen, jpegSize } from '../../engage.mjs';
+import { emptyState, stateOf, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys, pickScreens, isOwnScreen, jpegSize, isVmAction } from '../../engage.mjs';
 import { sanitize, toText, withoutAvatars } from '../../session-format.mjs';
 import { createAiClient } from '../../ai-client.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
@@ -250,4 +250,127 @@ try {
     `profile pictures: frames are asked for with the session id (${JSON.stringify(frameAsks[0] ?? null)})`);
   ok(crops.length === 1 && crops[0].l === 0.80 && crops[0].r === 0.86 && id?.avatar?.frame === 11 && id.avatar_candidates.length === 1,
     `profile pictures: several boxes for one person crop once, from the biggest square one (${JSON.stringify(crops)})`);
+}
+
+// ---- Slice 2A: shared export file, analyst decisions round trip, VM and browser-tab visibility
+{
+  const { shareable, sanitize: clean, toText: text } = await import('../../session-format.mjs');
+  const { keptApart } = await import('../../engage.mjs');
+  const { toActions } = await import('../../actions.mjs');
+  const { actionLines, screenHits } = await import('../../ask-agent.mjs');
+  const raw2 = JSON.parse(fs.readFileSync(path.join(HERE, '../fixtures/parity-session-v2.json'), 'utf8'));
+  const ids = raw2.people.map((p) => p.id);
+  const full = { ...raw2, captures: [{ time: raw2.started_at, frame: 1, file: '1.jpg' }], captures_bytes: 1234, captures_until: raw2.started_at, finalized: true,
+    engage: { cursor: '2026-12-10T01:00:00.000Z', avatar_tries: { x: 1 }, dismissed: [[ids[0], ids[1]]], keep_apart: [['facebook.com|bob smith', 'linkedin.com|bob smith']] } };
+
+  // DD-05: one export shape for every flavour
+  const a = shareable(full), b = shareable(full, { avatars: false });
+  const banned = ['captures', 'captures_bytes', 'captures_until', 'finalized'];
+  ok(banned.every((k) => !(k in a) && !(k in b)) && !('cursor' in a.engage) && !('avatar_tries' in a.engage),
+    'DD-05 shareable(): no screenshots, finalized flag or internal engage state in the shared file');
+  ok(JSON.stringify(Object.keys(a)) === JSON.stringify(Object.keys(b)) && !JSON.stringify(b).includes('jpeg_base64') && JSON.stringify(a).includes('jpeg_base64'),
+    'DD-05 shareable(): same keys with and without profile pictures; avatars: false strips every picture');
+  ok(!('engage' in shareable({ ...raw2, engage: { cursor: 'x', dismissed: [], keep_apart: [] } })), 'DD-05 shareable(): no engage key when the analyst made no decisions');
+  ok(full.captures.length === 1 && full.engage.cursor, 'DD-05 shareable(): the session itself is not modified');
+
+  // DD-10: dismissed / keep_apart survive export -> import, invalid entries dropped
+  const back = clean(JSON.parse(JSON.stringify({ ...a, engage: { ...a.engage,
+    dismissed: [...a.engage.dismissed, [ids[0], 'p-not-in-file'], ['x'], 'junk', [ids[0], 42]],
+    keep_apart: [...a.engage.keep_apart, ['no-pipe', 'linkedin.com|x'], ['a|'.repeat(200), 'b|c']] } })));
+  ok(JSON.stringify(back.engage?.dismissed) === JSON.stringify([[ids[0], ids[1]]]) && JSON.stringify(back.engage?.keep_apart) === JSON.stringify([['facebook.com|bob smith', 'linkedin.com|bob smith']]),
+    `DD-10: dismissed and keep_apart round trip; invalid pairs dropped (${JSON.stringify(back.engage)})`);
+  const many = clean({ ...a, engage: { keep_apart: Array.from({ length: 5000 }, (_, i) => [`x.com|${i}`, `y.com|${i}`]) } });
+  ok(many.engage.keep_apart.length === 2000, `DD-10: decisions capped (${many.engage.keep_apart.length})`);
+  const st10 = stateOf(back);
+  ok(Array.isArray(st10.engage.keep_apart) && st10.engage.keep_apart.length === 1 && Array.isArray(st10.engage.dismissed), 'DD-10: an imported session\'s decisions load into the engagement state');
+
+  // suggest() skips a split pair even when the model proposes it again
+  const stS = emptyState();
+  applyExtraction(stS, { engagements: [
+    { time: '2026-12-10T01:00:00Z', platform: 'facebook.com', kind: 'message_sent', person: 'Alice', text: 'hi' },
+    { time: '2026-12-10T01:05:00Z', platform: 'linkedin.com', kind: 'connect', person: 'Alice Nguyen' },
+  ] }, { source: 'ai_final', kindOf: () => 'social' });
+  const [pa, pb] = stS.people;
+  const keyOf = (p) => `${p.identities[0].platform}|${p.identities[0].display_name.toLowerCase()}`;
+  stS.engage.keep_apart.push([keyOf(pa), keyOf(pb)]);
+  ok(keptApart(stS, pa, pb) && keptApart(stS, pb, pa), 'DD-10 keptApart(): a split pair is recognised either way round');
+  const fakeM = await startFakeAi();
+  try {
+    const ai = createAiClient({ baseUrl: fakeM.url, model: 'fake-model' });
+    const plat = { 'facebook.com': { key: 'facebook.com', name: 'Facebook', social: true, kind: 'social' }, 'linkedin.com': { key: 'linkedin.com', name: 'LinkedIn', social: true, kind: 'social' } };
+    const e = createEngager({ ai, platforms: { get: (k) => plat[k], set: async (k, v) => { plat[k] = v; }, all: () => Object.values(plat) }, log: { warn() {} } });
+    await e.pass(stS, [], { source: 'ai_final', final: true });
+    ok(stS.people.every((p) => !(p.suggested_matches ?? []).length), 'DD-10 suggest(): people the analyst split are not suggested again');
+    const stT = emptyState();
+    applyExtraction(stT, { engagements: [
+      { time: '2026-12-10T01:00:00Z', platform: 'facebook.com', kind: 'message_sent', person: 'Alice', text: 'hi' },
+      { time: '2026-12-10T01:05:00Z', platform: 'linkedin.com', kind: 'connect', person: 'Alice Nguyen' },
+    ] }, { source: 'ai_final', kindOf: () => 'social' });
+    await e.pass(stT, [], { source: 'ai_final', final: true });
+    ok(stT.people.some((p) => (p.suggested_matches ?? []).length), 'DD-10 suggest(): the same pair is still suggested when not split (control)');
+  } finally { fakeM.close(); }
+
+  // VM-3: a URL-less tab change drops the sticky site; title-based web apps are recognised
+  const k3 = platformKeys([
+    { app: 'Chrome', action: 'navigate', url: 'https://github.com/pulls', target: 'Pull requests · GitHub' },
+    { app: 'Chrome', action: 'viewed', target: 'Messenger | Emily Mettrick' },
+    { app: 'Chrome', action: 'typed', target: 'Message' },
+    { app: 'Chrome', action: 'viewed', target: 'Pull requests · GitHub' },
+    { app: 'Chrome', action: 'viewed', target: '#general - Acme - Slack' },
+    { app: 'Chrome', action: 'navigate', url: 'https://www.facebook.com/messages/t/9', target: 'Messenger | Bob' },
+    { app: 'Chrome', action: 'viewed', target: 'Messenger | Bob Smith' },
+  ]);
+  ok(k3[0] === 'github.com' && k3[1] === 'title:messenger' && k3[2] === 'title:messenger' && k3[3] === 'title:github' && k3[4] === 'title:slack' && k3[5] === 'facebook.com' && k3[6] === 'facebook.com',
+    `VM-3 platformKeys(): a new tab without an address isn't the previous site; Messenger on facebook.com stays facebook.com (${JSON.stringify(k3)})`);
+  ok(isVmAction({ app: 'VMware Workstation' }) && isVmAction({ app: 'Firefox', in_vm: 'Lab' }) && isVmAction({ app: 'vmconnect' }) && !isVmAction({ app: 'Chrome' }),
+    'VM-3 isVmAction(): VM host apps and actions done inside a VM are recognised');
+
+  // VM-3: with VM actions, pass() and summarise() still read the screens even when there are actions
+  const T3 = (s) => new Date(Date.UTC(2026, 11, 11, 3, 0, s)).toISOString();
+  const vmActs = [0, 1, 2, 3].map((i) => ({ time: T3(i * 5), app: 'VMware Workstation', action: 'viewed', target: 'Win11-Lab - VMware Workstation', summary: 'Looked at Win11-Lab', in_vm: 'Win11-Lab' }));
+  const plainActs = vmActs.map(({ in_vm, ...x }) => ({ ...x, app: 'Notepad', target: 'notes.txt', summary: 'Looked at notes' }));
+  const screenCalls = [], prompts = [];
+  const scripted3 = { model: 's', async json(system, content) {
+    prompts.push({ system, content: String(content) });
+    // every app counts as social here, so both passes have actions to read (todo is not empty)
+    if (/^Classify each app/.test(system)) return { platforms: [...String(content).matchAll(/key: (\S+)/g)].map((m) => ({ key: m[1], name: m[1], social: true, kind: 'social' })) };
+    if (/^Write a short/.test(system)) return { text: 'ok', bullets: [] };
+    return { engagements: [] };
+  } };
+  const plat3 = {};
+  const host3 = { ai: scripted3, platforms: { get: (k) => plat3[k], set: async (k, v) => { plat3[k] = v; }, all: () => Object.values(plat3) }, log: { warn() {} },
+    screens: async (s, e2, o) => { screenCalls.push(o?.limit ?? 0); return [{ time: T3(3), app: 'Firefox', window: 'Teams - Chat with Dana', in_vm: 'Win11-Lab', text: 'Dana: can you check the alert? You: on it' }]; } };
+  const e3 = createEngager(host3);
+  const range3 = { start: T3(0), end: T3(30) };
+  await e3.pass(emptyState(), vmActs, { source: 'ai_final', final: true, range: range3 });
+  ok(screenCalls.includes(240), 'VM-3 pass(): a final pass with VM actions also reads the screen text (the guest is only on screen)');
+  screenCalls.length = 0;
+  await e3.pass(emptyState(), plainActs, { source: 'ai_final', final: true, range: range3 });
+  ok(!screenCalls.includes(240), 'VM-3 pass(): without VM actions and with actions to read, the screens are not re-read (control)');
+  prompts.length = 0;
+  await e3.summarise(emptyState(), vmActs, { range: range3 });
+  const sumVm = prompts.find((p) => /^Write a short/.test(p.system))?.content ?? '';
+  prompts.length = 0;
+  await e3.summarise(emptyState(), plainActs, { range: range3 });
+  const sumPlain = prompts.find((p) => /^Write a short/.test(p.system))?.content ?? '';
+  ok(/SCREEN TEXT/.test(sumVm) && /Chat with Dana/.test(sumVm) && /\[VM: Win11-Lab\]/.test(sumVm) && !/SCREEN TEXT/.test(sumPlain),
+    'VM-3 summarise(): with VM actions the summary is given the screen text and the VM name; without, it is not');
+
+  // VM-4: in_vm survives toActions -> sanitize -> toText and reaches Ask AI
+  const evs = [
+    { time: T3(0), app: 'Firefox', kind: 'ui', action: 'window_focus', window: 'Jira - Board', url: 'https://jira.example/board', seen: true, in_vm: '  Win11-Lab  ' },
+    { time: T3(2), app: 'Firefox', kind: 'ui', action: 'text', element: 'Comment', text: 'triaged', entered: true, seen: true, in_vm: 'Win11-Lab' },
+    { time: T3(4), app: 'Excel', kind: 'ui', action: 'window_focus', window: 'Budget.xlsx', seen: true },
+  ];
+  const acts4 = toActions(evs);
+  ok(acts4.some((x) => x.in_vm === 'Win11-Lab') && acts4.filter((x) => x.app === 'Excel').every((x) => !('in_vm' in x)), `VM-4 toActions(): in_vm kept (trimmed) only on actions done in the VM (${acts4.map((x) => x.in_vm ?? '-').join(', ')})`);
+  const long = 'V'.repeat(200);
+  const s4 = clean({ format: raw2.format, version: 2, id: raw2.id, started_at: T3(0), ended_at: T3(9), actions: [...acts4, { ...acts4[0], time: T3(5), in_vm: long }, { ...acts4[0], time: T3(6), in_vm: 42 }] });
+  ok(s4.actions.some((x) => x.in_vm === 'Win11-Lab') && s4.actions.some((x) => x.in_vm === 'V'.repeat(80)) && !s4.actions.some((x) => typeof x.in_vm !== 'string' && 'in_vm' in x),
+    'VM-4 sanitize(): in_vm kept as a trimmed string of at most 80 characters, anything else dropped');
+  ok(/\[VM: Win11-Lab\]/.test(text(s4)) && !/Budget\.xlsx[^\n]*\[VM:/.test(text(s4)), 'VM-4 toText(): actions done in a VM are marked [VM: name]');
+  const lines = actionLines(acts4).actions;
+  ok(lines.some((l) => /\[VM: Win11-Lab\]/.test(l)) && !lines.some((l) => /Excel[^\n]*\[VM:/.test(l)), 'VM-4 Ask AI actionLines(): VM actions are marked');
+  const hits = screenHits([{ time: T3(1), kind: 'screen', app: 'Firefox', window: 'Jira', text: 'Board TODO triage', in_vm: ' Win11-Lab ' }, { time: T3(2), kind: 'screen', app: 'Excel', window: 'Budget', text: 'Totals Q3' }]).hits;
+  ok(hits[0]?.in_vm === 'Win11-Lab' && !('in_vm' in (hits[1] ?? {})), 'VM-4 Ask AI screenHits(): screen text from inside a VM says which VM');
 }

@@ -41,6 +41,9 @@ export function vmOf(app, title = '') {
   return null;
 }
 
+// a VM's name as the screen reader gave it: short, trimmed, or nothing
+export const vmName = (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, 80) : undefined);
+
 export function appName(a) {
   if (!a) return null;
   return APP_NAMES[a.toLowerCase()] ?? a.replace(/\.exe$/i, '').replace(/^./, (c) => c.toUpperCase());
@@ -115,7 +118,8 @@ export function toActions(events) {
   const last = () => out[out.length - 1];
   const emit = (ev, action, extra = {}) => {
     const a = { time: ev.time, app: ev.kind === 'audio' ? null : appName(ev.app), action, ...extra,
-      seen: ev.seen === true || undefined };                 // read off the screen by a model, not recorded input
+      seen: ev.seen === true || undefined,                   // read off the screen by a model, not recorded input
+      in_vm: vmName(ev.in_vm) };                             // done inside this virtual machine (read off the screen)
     for (const k of Object.keys(a)) if (a[k] == null || a[k] === '') delete a[k];
     out.push(a);
     return a;
