@@ -296,6 +296,34 @@ try {
     ok(errors.length + consoleErrors.length === before, `8. reloads: no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
   }
 
+  // ======================================================================= 9. Sweep #2 UI regressions (UI-3 rename guard, UI-4 Ask AI Enter while busy, UI-8 broken-image fallback)
+  {
+    // UI-3: periodic loadSessions() must not destroy an active inline rename input
+    await view('sessions');
+    await p.waitForSelector('.sess .nm', { timeout: 10000 });
+    await p.locator('.sess button[aria-label^="Rename "]').first().click();
+    await p.waitForSelector('.s-name-input', { timeout: 5000 });
+    await p.fill('.s-name-input', 'Half Typed');
+    const renamingProtected = await p.evaluate(() => SS.renaming === true);
+    await p.keyboard.press('Escape');
+    await p.waitForFunction(() => !document.querySelector('.s-name-input'), null, { timeout: 5000 });
+    ok(renamingProtected && await p.evaluate(() => SS.renaming === false), '9. UI-3: inline Rename sets SS.renaming so 10 s poll cannot wipe input, and clears on Escape');
+
+    // UI-4: pressing Enter in Ask AI while a question is streaming must not clear the follow-up input
+    await p.evaluate(() => { asking = true; $('#askInput').value = 'Follow-up question'; $('#askForm').dispatchEvent(new Event('submit', { cancelable: true })); });
+    const kept = await p.evaluate(() => { const v = $('#askInput').value; asking = false; $('#askInput').value = ''; return v; });
+    ok(kept === 'Follow-up question', `9. UI-4: Ask AI Enter while busy preserves follow-up text ("${kept}")`);
+
+    // UI-8: broken capture image in #detail drawer hides #dImgLink and shows #dImgMissing cleanly
+    await p.evaluate(() => {
+      S.captures = [{ id: 'missing-1', time: new Date().toISOString(), app: 'Chrome', window: 'Test', text: 'hello', frameUrl: 'data:image/jpeg;base64,AA==' }];
+      S.detailIdx = 0; showDetail(); openDrawer('#detail');
+    });
+    const fallbackShown = await p.waitForFunction(() => $('#dImgLink').hidden && !$('#dImgMissing').hidden, null, { timeout: 8000 }).then(() => true, () => false);
+    await p.evaluate(() => closeDetail());
+    ok(fallbackShown, '9. UI-8: missing screenshot in capture drawer shows clean fallback note instead of broken image');
+  }
+
   ok(!errors.length, `no page errors over every journey (${errors.join(' | ')})`);
   ok(!consoleErrors.length, `no console errors over every journey (${consoleErrors.join(' | ')})`);
 } catch (e) {

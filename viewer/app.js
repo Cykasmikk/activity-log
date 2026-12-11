@@ -147,8 +147,7 @@ const feedApi = async (path) => {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
   const more = r.headers.get('X-Feed-More-Before');
-  S.cursor = more ? new Date(more) : null;
-  return j;
+  return { list: j, cursor: more ? new Date(more) : null };
 };
 const post = (path, body) => net(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify(body) });
 
@@ -214,6 +213,7 @@ const S = {
   canLoadMore: true,
   pending: 0,              // live events buffered while scrolled down
   collapsed: new Set(), expanded: new Set(),
+  openQuotes: new Set(), openDetails: new Set(),
   status: null,
   captures: [],            // visible screen captures, chronological (for drawer prev/next)
   detailIdx: -1,
@@ -236,9 +236,11 @@ function ingest(list) {
   return added;
 }
 
+let feedGen = 0;
 function resetData() {
-  S.events.clear(); S.newest = S.oldest = null; S.canLoadMore = true; S.pending = 0;
-  S.collapsed.clear(); S.expanded.clear(); $('#newPill').hidden = true;
+  feedGen++;
+  S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0;
+  S.collapsed.clear(); S.expanded.clear(); S.openQuotes.clear(); $('#newPill').hidden = true;
   closeDetail();                     // its screenshot belongs to what was showing
 }
 // A new session or recording starts unfiltered: an app filter left from another one could hide everything in it.
@@ -246,8 +248,8 @@ function clearAppFilter() { S.app = null; localStorage.removeItem('sp.app'); }
 // Actions, Engagement and Summary were read for what was showing. When that changes (another session, day or
 // search, a new recording) drop them, and any answer still on its way, so the old ones never flash up again.
 function flushViews({ actions = true, reload = true } = {}) {
-  if (actions) { S.actions = null; S.jumpTo = null; actionsReq++; if (S.view === 'actions') renderActions(); }
-  EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.req++;
+  if (actions) { S.actions = null; S.jumpTo = null; S.openDetails.clear(); actionsReq++; if (S.view === 'actions') renderActions(); }
+  EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.sig = null; EG.req++;
   if (S.view === 'engagement' || S.view === 'summary') { renderEngagement(); renderSummary(); if (reload) loadEngagement(); }
 }
 // Live shows the recording going on, from its start (Load earlier activity reaches back); with none, the last hour.
@@ -264,17 +266,20 @@ function dayBounds(d) {
 
 async function loadInitial() {
   if (S.mode === 'session') return loadSessionTimeline();
-  resetData(); S.loading = true; renderSkeleton();
+  resetData(); const gen = feedGen; S.loading = true; renderSkeleton();
   let qs;
   if (S.mode === 'live') { S.rangeStart = liveStart(); qs = `start=${S.rangeStart.toISOString()}`; }
   else if (S.mode === 'day') { const [a, b] = dayBounds(S.day); S.rangeStart = a; qs = `start=${a.toISOString()}&end=${b.toISOString()}`; }
   else { S.rangeStart = new Date(Date.now() - 7 * 864e5); qs = `start=${S.rangeStart.toISOString()}&q=${encodeURIComponent(S.query)}`; }
   try {
-    const list = await feedApi(`/api/feed?${qs}&limit=${PAGE}`);
+    const { list, cursor } = await feedApi(`/api/feed?${qs}&limit=${PAGE}`);
+    if (gen !== feedGen) return;
+    S.cursor = cursor;
     ingest(list);
     S.canLoadMore = S.mode === 'live' || !!S.cursor;
     setBanner(null);
-  } catch (e) { setBanner(e.message, true); }
+  } catch (e) { if (gen !== feedGen) return; setBanner(e.message, true); }
+  if (gen !== feedGen) return;
   S.loading = false; $('#timeline').setAttribute('aria-busy', 'false'); render();
   if (S.view === 'actions') loadActions();
 }
@@ -282,25 +287,29 @@ async function loadInitial() {
 async function loadEarlier() {
   const from = S.mode === 'live' && S.rangeStart ? +S.rangeStart : Infinity;     // a recording just started: nothing in it yet
   if (!S.oldest && !S.cursor && from === Infinity) return;
-  const btn = $('#moreBtn'); btn.disabled = true; btn.textContent = 'Loading…';
+  const gen = feedGen, btn = $('#moreBtn'); btn.disabled = true; btn.textContent = 'Loading…';
   const end = new Date(Math.min(S.oldest ? ms(S.oldest) : Infinity, S.cursor ? +S.cursor : Infinity, from) - 1);
   const floor = S.mode === 'day' ? S.rangeStart : S.mode === 'search' ? S.rangeStart : new Date(end - 6 * 3600_000);
   try {
     const q = S.mode === 'search' ? `&q=${encodeURIComponent(S.query)}` : '';
-    const list = await feedApi(`/api/feed?start=${floor.toISOString()}&end=${end.toISOString()}&limit=${PAGE}${q}`);
+    const { list, cursor } = await feedApi(`/api/feed?start=${floor.toISOString()}&end=${end.toISOString()}&limit=${PAGE}${q}`);
+    if (gen !== feedGen) { btn.disabled = false; return; }
+    S.cursor = cursor;
     const added = ingest(list);
     const serverHasMore = !!S.cursor;
     if (S.mode === 'live') { S.rangeStart = floor; if (!S.cursor) S.cursor = floor; }   // next click: the 6 h before
     S.canLoadMore = serverHasMore || (S.mode === 'live' && added > 0);
     if (!added) toast(S.mode === 'live' ? 'Nothing earlier in the 6 hours before that.' : 'That’s everything in this range.');
-  } catch (e) { toast(e.message); }
-  btn.disabled = false; render();
+  } catch (e) { if (gen !== feedGen) { btn.disabled = false; return; } toast(e.message); }
+  btn.disabled = false; if (gen === feedGen) render();
 }
 
 async function poll() {
   if (S.mode !== 'live' || S.loading || document.hidden) return;
+  const gen = feedGen;
   try {
     const list = await api(`/api/feed?${S.newest ? `since=${encodeURIComponent(S.newest)}` : `start=${S.rangeStart.toISOString()}`}&limit=${PAGE}`);
+    if (gen !== feedGen || S.mode !== 'live') return;
     const added = ingest(list);
     if (!added) return;
     if (window.scrollY > 250) { S.pending += added; $('#newCount').textContent = S.pending; $('#newPill').hidden = false; return; }
@@ -444,7 +453,7 @@ async function setRecording(action, mode, apps) {
     S.pendingName = null;
     const screenshots = $('#shotsOpt').checked;
     if (action === 'start') localStorage.setItem('sp.shots', screenshots ? '1' : '');
-    if (action === 'start' && sharesScreen()) await startShare();      // throws if the share dialog is cancelled
+    if (action === 'start' && sharesScreen()) { SHARE.endedDuringStart = false; await startShare(); }      // throws if the share dialog is cancelled
     const r = await post('/api/recording', { action, mode, ...(action === 'restart' ? {} : { typing }), ...(action === 'start' ? { screenshots } : {}),
       ...(apps ? { apps } : {}), ...(name ? { name } : {}) });
     if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); }
@@ -460,6 +469,7 @@ async function setRecording(action, mode, apps) {
       if (action === 'start') {        // show the new recording only: leave any session, day or search, drop what was read for them
         goLive();
         if (S.view === 'sessions') loadSessions();
+        if (SHARE.endedDuringStart) { SHARE.endedDuringStart = false; return setRecording('stop'); }
       }
     } else { stopShare(); toast('Recording stopped — session saved (see Sessions)'); if (S.view === 'sessions') loadSessions(); }
   } catch (e) {
@@ -476,7 +486,7 @@ async function setRecording(action, mode, apps) {
 // has changed (or the shared window's title has), sends a full frame to /api/capture. The server
 // reads its text and keeps the picture only if "Keep screenshots" is on. A heartbeat every 15 s
 // tells the server the share is still live; without it the server ends the session.
-const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false };
+const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false };
 const sharesScreen = () => S.status?.features?.capture === 'screen-share';
 async function startShare() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser can’t share its screen');
@@ -489,7 +499,13 @@ async function startShare() {
   await video.play().catch(() => {});
   Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0 });
   if (S.status?.recording && S.status.session?.id) sessionStorage.setItem('sp.shareSession', S.status.session.id);   // (a new one: renderRecControl)
-  track.addEventListener('ended', () => { if (SHARE.stream === stream && S.status?.recording) setRecording('stop'); });
+  track.addEventListener('ended', () => {
+    if (SHARE.stream !== stream) return;
+    stopShare();
+    if (recAction === 'start') { SHARE.endedDuringStart = true; return; }
+    if (S.status?.recording) setRecording('stop');
+    else renderRecControl();
+  });
   SHARE.timer = setInterval(shareTick, 2000);
   setTimeout(shareTick, 600);
 }
@@ -520,6 +536,7 @@ function shareLabel(track) {
 }
 async function shareTick() {
   const v = SHARE.video, track = SHARE.stream?.getVideoTracks()[0];
+  if (track && track.readyState === 'ended') { stopShare(); renderRecControl(); return; }
   if (!v || !track || SHARE.sending || !v.videoWidth) return;
   const { surface, title } = shareLabel(track);
   // a 96x54 grey copy is enough to tell whether anything visible changed: a few words typed
@@ -807,9 +824,14 @@ const vmTag = (vm) => h('span', { class: 'vm-tag', title: `Done inside the virtu
 function rowEl(r, needle) {
   const ev = r.ev;
   const time = h('span', { class: 't', title: new Date(r.t).toLocaleString() }, fmtTimeS(r.t));
-  const toggle = (el) => el.setAttribute('aria-expanded', String(el.classList.toggle('open')));
-  const quote = (txt, opts = {}) => h('span', { class: 'q', title: 'Click to expand',
-    ...(opts.onclick === null ? {} : { role: 'button', tabindex: '0', 'aria-expanded': 'false',
+  const toggle = (el) => {
+    const open = el.classList.toggle('open');
+    el.setAttribute('aria-expanded', String(open));
+    if (ev?.id) { open ? S.openQuotes.add(ev.id) : S.openQuotes.delete(ev.id); }
+  };
+  const isOpen = !!ev?.id && S.openQuotes.has(ev.id);
+  const quote = (txt, opts = {}) => h('span', { class: 'q' + (opts.onclick !== null && isOpen ? ' open' : ''), title: 'Click to expand',
+    ...(opts.onclick === null ? {} : { role: 'button', tabindex: '0', 'aria-expanded': String(isOpen),
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggle(e.currentTarget); } } }),
     onclick: (e) => { e.stopPropagation(); toggle(e.currentTarget); }, ...opts }, hl(txt, needle));
   let ic, body, cls = r.type;
@@ -886,7 +908,7 @@ function sessionEl(s, rows, needle, isNow) {
     if (uniq.length) {
       body.append(h('div', { class: 'strip' }, uniq.slice(-24).reverse().map((f) =>
         h('img', { src: frameSrc(f), loading: 'lazy', alt: `Capture at ${fmtTimeS(f.time)}`, title: `${fmtTimeS(f.time)} · ${winName(f.window, f.app) || name}`,
-          role: 'button', tabindex: '0', onclick: () => openDetail(f.id),
+          role: 'button', tabindex: '0', onclick: () => openDetail(f.id), onerror: (e) => e.currentTarget.classList.add('broken'),
           onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(f.id); } } }))));
     }
   }
@@ -1091,7 +1113,8 @@ function renderActions() {
         x.in_vm ? vmTag(x.in_vm) : '',
         x.url && x.action === 'navigated' ? h('span', { class: 'x' }, hl(x.url, needle)) : '',
         (x.action === 'ai_reply' || x.action === 'sent_message') && x.text && x.text.length > 240
-          ? h('details', { class: 'act-more' }, h('summary', {}, 'Show full message'), h('div', { class: 'act-full' }, hl(x.text, needle))) : ''),
+          ? (() => { const dk = `${x.time}|${x.action}`; return h('details', { class: 'act-more', open: S.openDetails.has(dk) || undefined,
+              ontoggle: (e) => { e.currentTarget.open ? S.openDetails.add(dk) : S.openDetails.delete(dk); } }, h('summary', {}, 'Show full message'), h('div', { class: 'act-full' }, hl(x.text, needle))); })() : ''),
       x.app ? h('span', { class: 'act-app', style: `--app:${appColor(x.app)}` }, monogram(x.app, appColor(x.app)), x.app,
         x._session && S.openSessions?.length > 1 ? h('span', { class: 'act-sess', title: 'Session' }, x._session) : '') : h('span')));
   }
@@ -1214,11 +1237,12 @@ async function saveSessionShots(s, btn) {
   loadSessions();
 }
 function renameSession(s, nm) {
+  SS.renaming = true;
   const input = h('input', { class: 's-name-input', value: s.name || '', maxlength: 80, placeholder: 'Session name', 'aria-label': 'Session name' });
   nm.replaceWith(input); input.focus(); input.select();
   let done = false;
   const finish = async (save) => {
-    if (done) return; done = true;
+    if (done) return; done = true; SS.renaming = false;
     if (save && input.value.trim() !== (s.name || '')) {
       const r = await post(`/api/sessions/${s.id}`, { name: input.value }), j = await r.json().catch(() => ({}));
       if (!r.ok) toast(`Couldn’t rename: ${j.error || r.status}`);
@@ -1292,14 +1316,13 @@ function actionToEvent(a, s, i) {
   if (a.text) ev.text = a.text;
   return ev;
 }
-let sessionReq = 0;
 async function loadSessionTimeline() {
-  const ids = S.openSessions, req = ++sessionReq;
-  resetData(); S.loading = true; S.canLoadMore = false; renderSkeleton();
+  const ids = S.openSessions;
+  resetData(); const gen = feedGen; S.loading = true; S.canLoadMore = false; renderSkeleton();
   let list;
   try { list = await Promise.all(ids.map((id) => api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`))); }
-  catch (e) { if (req === sessionReq) { S.loading = false; setBanner(e.message, true); render(); } return; }
-  if (req !== sessionReq) return;
+  catch (e) { if (gen === feedGen) { S.loading = false; setBanner(e.message, true); render(); } return; }
+  if (gen !== feedGen) return;
   S.sessionMeta = list; setBanner();
   // Prefer the original captures (screenshots, screen text) while screenpipe is running and still
   // has them, limited to the apps that session recorded. Otherwise rebuild from the saved actions.
@@ -1318,14 +1341,16 @@ async function loadSessionTimeline() {
     const only = encodeURIComponent(JSON.stringify(s.scope?.only_apps ?? []));
     let end = s.ended_at || new Date().toISOString();
     for (let page = 0; page < 8; page++) {                  // up to 8 × 500 events per session
-      let evs;
-      try { evs = await feedApi(`/api/feed?start=${s.started_at}&end=${end}&limit=500&only=${only}`); } catch { break; }
-      if (req !== sessionReq) return;
-      raw += ingest(evs);
+      let res;
+      try { res = await feedApi(`/api/feed?start=${s.started_at}&end=${end}&limit=500&only=${only}`); } catch { break; }
+      if (gen !== feedGen) return;
+      S.cursor = res.cursor;
+      raw += ingest(res.list);
       if (!S.cursor || +S.cursor <= Date.parse(s.started_at)) break;
       end = new Date(+S.cursor - 1).toISOString();
     }
   }
+  if (gen !== feedGen) return;
   S.cursor = null;
   S.sessionSource = raw ? 'captures' : 'actions';
   if (!raw) for (const s of list) ingest(s.actions.map((a, i) => actionToEvent(a, s, i)));
@@ -1410,8 +1435,12 @@ function showDetail() {
   if (!c) return;
   $('#dApp').textContent = appName(c.app);
   $('#dTime').textContent = `${new Date(ms(c.time)).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' })} · ${ago(c.time)}`;
-  $('#dImg').src = frameSrc(c);
-  $('#dImgLink').href = frameSrc(c);
+  const img = $('#dImg'), link = $('#dImgLink'), miss = $('#dImgMissing'), src = frameSrc(c);
+  link.hidden = false; miss.hidden = true;
+  img.onerror = () => { link.hidden = true; miss.hidden = false; };
+  img.removeAttribute('src');
+  img.src = src;
+  link.href = src;
   $('#dWindow').textContent = winName(c.window, c.app) || appName(c.app);
   const u = $('#dUrl'); $('#dUrlLabel').hidden = $('#dUrlRow').hidden = !c.url; u.href = c.url || '#'; u.textContent = c.url || '';
   $('#dText').textContent = c.text || '(no text detected)';
@@ -1668,7 +1697,13 @@ $('#startMenu').addEventListener('keydown', (e) => {
 document.addEventListener('click', (e) => { if (!e.target.closest('.rec-ctl')) closeMenu(); });
 $('#askBtn').addEventListener('click', () => openDrawer('#ask'));
 $('#suggest').addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON') ask(e.target.textContent); });
-$('#askForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#askInput').value; $('#askInput').value = ''; ask(v); });
+$('#askForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (asking) return;
+  const v = $('#askInput').value.trim();
+  if (!v) return;
+  $('#askInput').value = ''; ask(v);
+});
 $('#askInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askForm').requestSubmit(); } });
 $('#dPrev').addEventListener('click', () => stepDetail(-1));
 $('#dNext').addEventListener('click', () => stepDetail(1));
@@ -1862,7 +1897,7 @@ function renderCapabilities() {
 // ------------------------------------------------------------------ Engagement + AI summary
 // Both read /api/engagement for one session: the one open (first, if several), else the one
 // recording, else the newest. Everything in them is found by the AI, so it's marked as such.
-const EG = { data: null, id: null, req: 0, pick: null };
+const EG = { data: null, id: null, req: 0, pick: null, sig: null };
 const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
   connect: 'Connection request', profile_view: 'Viewed profile' };
 async function engSessionId() {
@@ -1872,12 +1907,17 @@ async function engSessionId() {
 }
 async function loadEngagement() {
   const req = ++EG.req;
+  let changed = true;
   try {
     const id = await engSessionId();
     const d = await api(`/api/engagement${id ? `?session=${encodeURIComponent(id)}` : ''}`);
     if (req !== EG.req) return;
-    EG.id = id; EG.data = d;
-  } catch (e) { if (req === EG.req) EG.data = { error: e.message }; }
+    const sig = JSON.stringify(d);
+    changed = EG.id !== id || EG.sig !== sig;
+    EG.id = id; EG.data = d; EG.sig = sig;
+  } catch (e) { if (req === EG.req) { EG.data = { error: e.message }; EG.sig = null; } }
+  if (!changed && $('#engBody').getAttribute('aria-busy') !== 'true' && $('#sumBody').getAttribute('aria-busy') !== 'true') return;
+  if (document.activeElement?.closest('#engBody select') && EG.id && !EG.data?.error) return;
   renderEngagement(); renderSummary();
 }
 const initials = (n) => (n.match(/\p{L}[\p{L}'’-]*/gu) ?? ['?']).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
@@ -2185,11 +2225,20 @@ async function loadPlatforms() {
   try {
     const { platforms } = await api('/api/platforms');
     $('#platList').hidden = !platforms.length; $('#platEmpty').hidden = !!platforms.length;
-    $('#platList').replaceChildren(...platforms.map((p) => h('li', {},
-      h('span', { class: 'nm', title: p.key }, p.name),
-      h('span', { class: 'src' }, p.source === 'analyst' ? 'set by you' : 'AI'),
-      h('label', { class: 'set-check' }, h('input', { type: 'checkbox', checked: p.social || undefined, 'aria-label': `${p.name} is social`,
-        onchange: async (e) => { const r = await post('/api/platforms', { key: p.key, social: e.target.checked }); if (!r.ok) toast('Couldn’t save'); loadPlatforms(); } }), ' Social'))));
+    $('#platList').replaceChildren(...platforms.map((p) => {
+      const srcEl = h('span', { class: 'src' }, p.source === 'analyst' ? 'set by you' : 'AI');
+      const cb = h('input', { type: 'checkbox', checked: p.social || undefined, 'aria-label': `${p.name} is social`,
+        onchange: async () => {
+          const want = cb.checked; cb.disabled = true;
+          try {
+            const r = await post('/api/platforms', { key: p.key, social: want });
+            if (!r.ok) throw new Error();
+            srcEl.textContent = 'set by you';
+          } catch { cb.checked = !want; toast('Couldn’t save'); }
+          finally { cb.disabled = false; }
+        } });
+      return h('li', {}, h('span', { class: 'nm', title: p.key }, p.name), srcEl, h('label', { class: 'set-check' }, cb, ' Social'));
+    }));
   } catch { $('#platList').hidden = true; $('#platEmpty').hidden = false; }
 }
 
@@ -2212,7 +2261,7 @@ refreshStatus().then(() => {
   if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
 });
 setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSessions && !document.hidden) loadActions(); }, 5000);
-setInterval(() => { if (S.view === 'sessions' && !document.hidden) loadSessions(); }, 10_000);
+setInterval(() => { if (S.view === 'sessions' && !SS.renaming && !document.hidden) loadSessions(); }, 10_000);
 setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !document.hidden && (EG.data?.building || EG.data?.recording)) loadEngagement(); }, 5000);
 setInterval(poll, 3000);
 setInterval(refreshStatus, 4000);

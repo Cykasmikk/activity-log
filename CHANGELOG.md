@@ -232,6 +232,28 @@ No runtime npm dependencies were added.
 
 ### Fixed
 
+- **Sweep #2 security, platform, VM, and UI race fixes:**
+  - *Settings › AI model:* changing the endpoint address with an empty key box no longer sends the stored
+    API key to the new address on **Test** or **Save**; saving Settings against the deployment's default
+    address no longer freezes `AI_API_KEY` in SQLite (ExternalSecret key rotation keeps working); non-JSON
+    replies and body-read timeouts now report friendly error messages.
+  - *AI egress & auth hardening:* blocked IPv4-mapped IPv6 link-local (`::ffff:169.254/112`, NAT64
+    `64:ff9b::169.254/112`), AWS IMDSv6 (`fd00:ec2::254`), and cloud metadata hostnames (`*.ec2.internal`,
+    `metadata.google.internal`); applied basic-mode lockout to `Authorization: Basic` API calls; bounded
+    `ai-service` `chains`/`building` maps and returned 404 on `/build` for missing sessions; guarded
+    `X-AL-Title` decoding against malformed percent-encoding; awaited `events.finished()` on shutdown.
+  - *Windows, extension, PWA & VM coverage:* normalised raw `.exe` app names in `platformKeys()`, added
+    full `frames()` + time-sliced `screens()` parity + locked screenshot merge + 3-miss health probe in
+    `sp-support.mjs`/`sp-viewer.mjs`; detected browser-hosted VM consoles (noVNC, Guacamole, Kasm, Proxmox,
+    vSphere) and VNC/Citrix/VMRC clients; added extension iframe (`all_frames`) + canvas VM heartbeat +
+    startup alarm recovery; fixed `Ask AI` `my_actions` newest-first window & `in_vm`/`app`/`url` screen
+    search; shifted edge avatar squares in `crop.mjs`; excluded `/auth/*` and `no-store` responses from the
+    PWA offline cache (`activity-log-shell-v9`).
+  - *Viewer UI races & polish:* unified `feedGen` request generation token across Timeline/Session/Poll/Load
+    Earlier; paused 10 s Sessions refresh during inline Rename; preserved Ask AI follow-up input while
+    streaming, expanded Timeline quotes / Actions `<details>`, and Engagement focus across live refreshes;
+    updated Settings › Sites & apps Social toggles in place; handled browser share stop during Start; added
+    a clean fallback note when a screenshot is unavailable in the capture detail drawer.
 - **Reloading mid-recording no longer loses the screen share** (web container): a **Share again** button
   appears in the recording control when the page is recording but no longer sharing. It shares again
   into the same session before the server's 45 s timeout ends it. The button shows only when the

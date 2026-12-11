@@ -561,6 +561,8 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 .vm-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 0 6px; border: 1px solid var(--border-2); border-radius: 4px;
   font-size: 11px; line-height: 17px; color: var(--text-2); vertical-align: 1px; white-space: nowrap; }
 .vm-tag .ic { width: 11px; height: 11px }
+.d-img-missing { padding: 18px 14px; border: 1px dashed var(--border-2); border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: 13px; text-align: center }
+.strip img.broken { opacity: .45 }
 
 /* ---- Engagement + AI summary --------------------------------------------- */
 .main.view-engagement #timeline, .main.view-engagement .more, .main.view-engagement #newPill,
