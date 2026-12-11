@@ -103,7 +103,7 @@ try {
   await p.fill('#sessionName', 'Audit run');
   await p.check('#shotsOpt');
   await p.click('#startMenu [data-mode="all"]');
-  await p.waitForFunction(() => S.status?.recording, null, { timeout: 10000 });
+  await p.waitForFunction(() => S.status?.recording && !recAction, null, { timeout: 10000 });   // Start has finished (not still “Starting recorder…”)
   ok(/Audit run/.test(await p.textContent('#recText')) && await p.isVisible('#stopBtn'), `recording: pill names the session (${await p.textContent('#recText')})`);
   const shots = async (n) => { for (let i = 0; i < 30; i++) { const f = await api(p, '/api/feed?start=2000-01-01T00:00:00Z&limit=500'); if ((f.j ?? []).filter((e) => e.kind === 'screen').length >= n) return true; await sleep(400); } return false; };
   ok(await shots(1), 'recording: the shared screen arrives as a picture');
@@ -355,7 +355,7 @@ try {
   ok(/Using/.test(meter.text) && (!meter.bar || (meter.role === 'meter' && meter.now !== null)), `Storage: usage card (${meter.text}${meter.bar ? `, meter ${meter.now}%` : ''})`);
   await p.keyboard.press('End');
   ok(JSON.stringify((await tabs()).selected) === '["tabLook"]' && await focused(p) === '#tabLook', 'Settings tabs: End goes to Appearance');
-  ok(await p.locator('#paneLook input[name=lookPalette]').count() === 4 && await p.isChecked('#paneLook input[name=lookPalette][value=teal]') && await p.isChecked('#paneLook input[name=lookMode][value=system]'),
+  ok(await p.locator('#paneLook input[name=lookPalette]').count() === 5 && await p.isChecked('#paneLook input[name=lookPalette][value=teal]') && await p.isChecked('#paneLook input[name=lookMode][value=system]'),
     'Appearance: four Patina palettes (Teal chosen) and the mode set to match the system');
   await p.keyboard.press('ArrowUp');
   ok(JSON.stringify((await tabs()).selected) === '["tabCaps"]' && await focused(p) === '#tabCaps', 'Settings tabs: ArrowUp goes back to Capabilities');
@@ -600,9 +600,9 @@ try {
     const nProps = (paper.match(/(?:^|;)--/g) ?? []).length;
     ok(nProps >= 50 && paper === osLight, `theme: the chosen Paper theme and the OS-light fallback use identical tokens (${nProps} properties)`);
     const themes = [...css.matchAll(/^(?::root, )?\[data-theme="([\w-]+)"\] ?\{/gm)].map((m) => m[1]);
-    ok(JSON.stringify(themes) === '["dark","light","black","black-light","burgundy","burgundy-light","ink","ink-light"]', `theme: all eight Patina themes are defined (${themes.join(', ')})`);
+    ok(JSON.stringify(themes) === '["dark","light","black","black-light","burgundy","burgundy-light","ink","ink-light","neon","neon-light"]', `theme: all ten Patina themes are defined (${themes.join(', ')})`);
     ok(!/999px|@import|https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(css), 'theme: no pill radii, no @import, no external URL in the stylesheet');
-    // WCAG AA for every text colour on every surface it sits on, in all eight themes
+    // WCAG AA for every text colour on every surface it sits on, in all ten themes
     const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
     const lowAA = [];
@@ -612,7 +612,16 @@ try {
         .concat([['--on-primary', '--primary'], ['--on-secondary', '--secondary'], ['--on-seaglass', '--seaglass'], ['--on-accent', '--accent'], ['--on-danger', '--danger'], ['--on-warning', '--warning'], ['--ink', '--seaglass-wash'], ['--ink', '--danger-wash'], ['--ink', '--warning-wash'], ['--danger-ink', '--danger-wash'], ['--seaglass-ink', '--seaglass-wash'], ['--warning-ink', '--warning-wash']]);
       for (const [f, b] of pairs) if (!tk[f] || !tk[b] || ratio(tk[f], tk[b]) < 4.5) lowAA.push(`${m[1]} ${f}/${b} ${tk[f] && tk[b] ? ratio(tk[f], tk[b]).toFixed(2) : 'missing'}`);
     }
-    ok(!lowAA.length, `theme: every text colour is WCAG AA (4.5:1) on its surfaces in all eight themes (${lowAA.join(', ') || 'ok'})`);
+    ok(!lowAA.length, `theme: every text colour is WCAG AA (4.5:1) on its surfaces in all ten themes (${lowAA.join(', ') || 'ok'})`);
+    // Neon's magenta focus ring is its own token; a focus ring (non-text) needs 3:1 on the surfaces it is drawn over
+    const neonRing = [];
+    for (const m of css.matchAll(/^\[data-theme="(neon(?:-light)?)"\] ?\{([\s\S]*?)\}/gm)) {
+      const tk = Object.fromEntries([...m[2].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((x) => [x[1], x[2].trim()]));
+      if (tk['--focus-ring'] !== 'var(--accent)') neonRing.push(`${m[1]} --focus-ring is ${tk['--focus-ring']}`);
+      for (const b of ['--ground', '--surface-1', '--surface-2', '--surface-3', '--well']) if (ratio(tk['--accent'], tk[b]) < 3) neonRing.push(`${m[1]} --accent/${b} ${ratio(tk['--accent'], tk[b]).toFixed(2)}`);
+    }
+    ok(!neonRing.length && /\[data-theme="neon"\] \{[\s\S]*?--accent: #e04fce/.test(css) && /\[data-theme="neon-light"\] \{[\s\S]*?--accent: #9f0f8e/.test(css),
+      `theme: Neon and Neon Paper draw a magenta focus ring (the accent) at 3:1 or better on every surface (${neonRing.join(', ') || 'ok'})`);
 
     const t = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'dark' });
     const tp = t.page;
@@ -680,6 +689,28 @@ try {
     await tp.screenshot({ path: path.join(OUT, 'palette-ink.png') });
     bad = await overflowIn();
     ok(!bad.length, `palette: Ink, no horizontal overflow in any view or Settings (${bad.join(', ') || 'none'})`);
+    // ---- Neon (Patina e26cb54): Deep navy with a magenta accent and focus ring; the app bar button flips to Neon Paper
+    const neon = () => tp.evaluate(() => { const cs = getComputedStyle(document.documentElement); return { attr: document.documentElement.dataset.theme ?? null, palette: localStorage.getItem('sp.palette'),
+      ring: cs.getPropertyValue('--focus-ring').trim(), accent: cs.getPropertyValue('--accent').trim(), bg: getComputedStyle(document.body).backgroundColor,
+      meta: document.querySelector('meta[name="theme-color"]')?.content ?? null, checked: document.querySelector('input[name=lookPalette]:checked')?.value, said: $('#announcer')?.textContent ?? '',
+      modeRule: getComputedStyle(document.querySelector('#paneLook label.look-mode:has(input:checked)')).boxShadow }; });
+    await tp.evaluate(() => openSettings('look')); await tp.waitForTimeout(200);
+    await tp.click('#paneLook label.look-opt:has(input[value=neon])'); await settled('rgb(0, 8, 18)'); await tp.waitForTimeout(150);
+    let n1 = await neon();
+    ok(n1.attr === 'neon' && n1.palette === 'neon' && n1.checked === 'neon' && n1.bg === 'rgb(0, 8, 18)' && n1.ring === '#e04fce' && n1.accent === '#e04fce' && /Neon palette/.test(n1.said),
+      `palette: Settings › Appearance › Neon applies Deep Neon at once, magenta --focus-ring, announced (${JSON.stringify(n1)})`);
+    ok(/rgb\(224, 79, 206\)/.test(n1.modeRule), `palette: Neon marks the chosen mode with a magenta rule (${n1.modeRule})`);
+    await tp.keyboard.press('Tab');
+    const ringOn = await tp.evaluate(() => { const a = document.activeElement, el = a?.closest('.look-mode, .look-opt') ?? a; const s = getComputedStyle(el); return { style: s.outlineStyle, color: s.outlineColor, what: el?.className || el?.id || a?.tagName }; });
+    ok(ringOn.style === 'solid' && ringOn.color === 'rgb(224, 79, 206)', `palette: in Neon the keyboard focus ring is magenta (${JSON.stringify(ringOn)})`);
+    await tp.screenshot({ path: path.join(OUT, 'palette-neon-settings.png') });
+    await tp.keyboard.press('Escape');
+    await tp.click('#themeBtn'); await settled('rgb(255, 255, 255)'); await tp.waitForTimeout(150);
+    n1 = await neon();
+    ok(n1.attr === 'neon-light' && n1.palette === 'neon' && n1.bg === 'rgb(255, 255, 255)' && n1.ring === '#9f0f8e' && n1.meta === '#ffffff',
+      `palette: the app bar button flips to Neon Paper, its own magenta focus ring, title bar colour follows (${JSON.stringify(n1)})`);
+    await tp.evaluate(() => { setView('timeline'); goLive(); }); await tp.waitForTimeout(400);
+    await tp.screenshot({ path: path.join(OUT, 'palette-neon-light.png') });
     await tp.evaluate(() => openSettings('look')); await tp.waitForTimeout(200);
     await tp.click('#paneLook label.look-mode:has(input[value=system])'); await tp.click('#paneLook label.look-opt:has(input[value=teal])'); await settled('rgb(0, 36, 36)');
     p1 = await pal();
@@ -694,6 +725,78 @@ try {
     const su = await u.page.evaluate(() => ({ attr: document.documentElement.dataset.theme ?? null, label: $('#themeBtn').getAttribute('aria-label'), bg: getComputedStyle(document.body).backgroundColor }));
     ok(su.attr === null && su.label === 'Switch to dark theme' && su.bg === 'rgb(244, 240, 231)', `theme: an OS set to light gets the light theme until you choose (${JSON.stringify(su)})`);
     await u.ctx.close();
+  }
+
+  // ---- what's shown is flushed: switching sessions, starting a recording from an open session, reloading mid-view
+  {
+    const fx = await newPage(browser, A.url, { width: 1360, height: 900, scheme: 'dark' });
+    const fp = fx.page;
+    await fp.goto(A.url); await ready(fp);
+    // the shared session file (with people) again: the one imported above was deleted
+    const imp = await api(fp, '/api/sessions/import', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: fs.readFileSync(FIXTURE, 'utf8') });
+    ok(imp.status < 300, `flush: the shared session file is imported again (${imp.status})`);
+    const list = (await api(fp, '/api/sessions')).j.sessions ?? [];
+    const names = {};
+    for (const s of list) names[s.id] = ((await api(fp, `/api/engagement?session=${encodeURIComponent(s.id)}`)).j.people ?? []).map((x) => x.name);
+    // two sessions where the first has people the second doesn't
+    let sA = null, sB = null, only = [];
+    for (const a of list) for (const b of list) {
+      if (sA || a.id === b.id) continue;
+      const diff = names[a.id].filter((n) => !names[b.id].includes(n));
+      if (diff.length) { sA = a.id; sB = b.id; only = diff; }
+    }
+    ok(sA && sB && only.length, `flush: two saved sessions with different people to switch between (${only.join(', ')})`);
+    const shown = (sel) => fp.evaluate((sel) => $(sel).textContent, sel);
+    await fp.evaluate((a) => { setView('engagement'); openSessions([a]); }, sA);
+    await fp.waitForFunction((a) => EG.data?.session === a && $('#engBody').getAttribute('aria-busy') === 'false', sA, { timeout: 10000 });
+    ok(only.some((n) => names[sA].includes(n)) && (await shown('#engBody')).includes(only[0]), `flush: session A's people show in Engagement (${only[0]})`);
+    const at = await fp.evaluate((b) => { openSessions([b]); return { data: EG.data, id: EG.id, pick: EG.pick, actions: S.actions, busy: $('#engBody').getAttribute('aria-busy'), text: $('#engBody').textContent }; }, sB);
+    ok(at.data === null && at.id === null && at.pick === null && at.actions === null && at.busy === 'true' && !only.some((n) => at.text.includes(n)),
+      `flush: opening session B drops A's Engagement and Actions at once, a skeleton in their place (${JSON.stringify({ ...at, text: at.text.slice(0, 60) })})`);
+    await fp.waitForFunction((b) => EG.data?.session === b && $('#engBody').getAttribute('aria-busy') === 'false', sB, { timeout: 10000 });
+    let txt = await shown('#engBody');
+    ok(!only.some((n) => txt.includes(n)), `flush: session B's Engagement never shows A's people (${only.join(', ')})`);
+    await fp.evaluate(() => setView('summary'));
+    await fp.waitForFunction((b) => EG.data?.session === b, sB, { timeout: 10000 });
+    const sum = await fp.evaluate((a) => { openSessions([a]); return { data: EG.data, busy: $('#sumBody').getAttribute('aria-busy') }; }, sA);
+    await fp.waitForFunction((a) => EG.data?.session === a && $('#sumBody').getAttribute('aria-busy') === 'false', sA, { timeout: 10000 });
+    ok(sum.data === null && sum.busy === 'true', `flush: Summary switching sessions shows a skeleton, never the previous session's summary (${JSON.stringify(sum)})`);
+
+    // an older session open on Engagement, then Start recording: back to live, only the new recording, nothing of the old one
+    await fp.evaluate((a) => { setView('engagement'); openSessions([a]); }, sA);
+    await fp.waitForFunction((a) => EG.data?.session === a, sA, { timeout: 10000 });
+    await fp.click('#startBtn'); await fp.click('#startMenu [data-mode="all"]');
+    await fp.waitForFunction(() => S.status?.recording && S.mode === 'live' && !S.openSessions && EG.data?.session === S.status.session?.id, null, { timeout: 20000 });
+    const live = await fp.evaluate(() => ({ mode: S.mode, open: S.openSessions, live: $('#liveBtn').getAttribute('aria-pressed'), from: S.rangeStart?.toISOString(), started: S.status.session.started_at,
+      session: EG.data.session, current: S.status.session.id, recording: EG.data.recording, text: $('#engBody').textContent,
+      older: [...S.events.values()].filter((e) => Date.parse(e.time) < Date.parse(S.status.session.started_at)).length }));
+    ok(live.mode === 'live' && live.open === null && live.live === 'true' && live.session === live.current && live.recording === true && !only.some((n) => live.text.includes(n)),
+      `flush: Start recording leaves the open session for live, Engagement shows the new recording only (${JSON.stringify({ ...live, text: live.text.slice(0, 60) })})`);
+    ok(Date.parse(live.from) === Date.parse(live.started) && live.older === 0, `flush: the live Timeline starts at the new recording, nothing earlier mixed in (${live.from} / ${live.started}, ${live.older} older)`);
+    await fp.evaluate(() => setView('actions'));
+    await fp.waitForFunction(() => S.actions && !S.actions.error, null, { timeout: 10000 });
+    ok(await fp.evaluate(() => +actionsRange()[0] === Date.parse(S.status.session.started_at)), 'flush: live Actions are scoped to the new recording');
+    // reload mid-recording: the views wait for the status before loading, then show the current recording
+    const order = [];
+    fp.on('request', (r) => { const u = new URL(r.url()); if (/^\/api\/(status|engagement|actions|feed|sessions)$/.test(u.pathname)) order.push(`req ${u.pathname}`); });
+    fp.on('requestfinished', (r) => { if (new URL(r.url()).pathname === '/api/status') order.push('done /api/status'); });
+    const early = () => order.slice(0, Math.max(0, order.indexOf('done /api/status'))).filter((x) => x !== 'req /api/status');
+    await fp.reload(); await ready(fp);
+    await fp.waitForFunction(() => S.actions && !S.actions.error, null, { timeout: 10000 });
+    let r1 = await fp.evaluate(() => ({ view: S.view, from: +actionsRange()[0], started: Date.parse(S.status.session?.started_at ?? ''), busy: $('#actionList').getAttribute('aria-busy') }));
+    ok(order.includes('done /api/status') && !early().length && r1.view === 'actions' && r1.from === r1.started && r1.busy === 'false',
+      `flush: reload on Actions waits for /api/status, then loads the current recording (${JSON.stringify({ early: early(), ...r1 })})`);
+    await fp.evaluate(() => setView('engagement'));
+    order.length = 0;
+    await fp.reload(); await ready(fp);
+    await fp.waitForFunction(() => EG.data && $('#engBody').getAttribute('aria-busy') === 'false', null, { timeout: 10000 });
+    r1 = await fp.evaluate(() => ({ view: S.view, session: EG.data.session, current: S.status.session?.id, error: EG.data.error ?? null }));
+    ok(order.includes('done /api/status') && !early().length && r1.view === 'engagement' && r1.session === r1.current && !r1.error,
+      `flush: reload on Engagement waits for /api/status, then shows the recording session (${JSON.stringify({ early: early(), ...r1 })})`);
+    await fp.click('#stopBtn');
+    await fp.waitForFunction(() => S.status && !S.status.recording, null, { timeout: 15000 });
+    ok(fx.errors.length === 0 && fx.consoleErrors.length === 0, `flush: no page or console errors (${[...fx.errors, ...fx.consoleErrors].join(' | ')})`);
+    await fx.ctx.close();
   }
 
   // ======================================================================= B. production: OIDC + egress policy
@@ -724,6 +827,27 @@ try {
     ok(!(await sp.page.evaluate(() => document.documentElement.scrollWidth > innerWidth)), `sign-in screen (${scheme}): no horizontal overflow at 375px`);
     ok(sp.errors.length === 0 && sp.consoleErrors.length === 0 && !csp.length, `sign-in screen (${scheme}): no page, console or CSP errors (${[...sp.errors, ...sp.consoleErrors, ...csp].join(' | ')})`);
     await sp.ctx.close();
+  }
+
+  // the sign-in screen in Neon: chosen in the app (same origin), applied by /auth/living.js; other names are ignored
+  for (const [palette, mode, want] of [['neon', 'dark', 'neon'], ['neon', 'light', 'neon-light'], ['<b>', 'dark', null], ['burgundy', 'dark', null]]) {
+    const np = await newPage(browser, B.url, { width: 1360, height: 900, scheme: 'dark' });
+    const csp = [];
+    np.page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) csp.push(m.text()); });
+    await np.ctx.addInitScript(([p, m]) => { try { localStorage.setItem('sp.palette', p); localStorage.setItem('sp.theme', m); } catch {} }, [palette, mode]);
+    await np.page.goto(`${B.url}auth/signin`);
+    await np.page.waitForSelector('a.cta');
+    await np.page.waitForFunction(() => document.readyState === 'complete');
+    const nl = await np.page.evaluate(() => { const h = document.querySelector('.pt-living'), hs = getComputedStyle(h), rs = getComputedStyle(document.documentElement);
+      return { attr: document.documentElement.dataset.theme ?? null, bg: getComputedStyle(document.body).backgroundColor, paper: h.classList.contains('pt-hide--paper'),
+        teal: hs.getPropertyValue('--pt-living-teal').trim(), glass: hs.getPropertyValue('--pt-living-glass').trim(), ring: rs.getPropertyValue('--focus-ring').trim(), scripts: document.scripts.length }; });
+    const good = want === 'neon' ? nl.attr === 'neon' && nl.bg === 'rgb(0, 8, 18)' && !nl.paper && nl.teal === '#9a3fc8' && nl.glass === '#e04fce' && nl.ring === '#e04fce'
+      : want === 'neon-light' ? nl.attr === 'neon-light' && nl.bg === 'rgb(255, 255, 255)' && nl.paper && nl.teal === '#ecd3f1' && nl.glass === '#9f0f8e' && nl.ring === '#9f0f8e'
+        : nl.attr === null && nl.bg === 'rgb(0, 36, 36)';
+    ok(good && nl.scripts === 1 && !csp.length && !np.errors.length && !np.consoleErrors.length,
+      `sign-in screen: palette “${palette}” ${mode} → ${want ? `Neon Living backdrop (violet field, magenta glass and focus ring)` : 'the Teal screen'} (${JSON.stringify(nl)})`);
+    if (want) await np.page.screenshot({ path: path.join(OUT, `signin-${want}.png`) });
+    await np.ctx.close();
   }
 
   for (const [state, scheme, want] of [['forbidden', 'dark', /not in an authorized group/], ['failed', 'light', /Sign-in didn’t work/]]) {

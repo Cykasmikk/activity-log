@@ -10,13 +10,27 @@
 //     returnTo same-site path to come back to (already checked with safeReturn)
 //     csrf     basic mode: the token for the password form
 //   SIGNIN_CSP  the Content-Security-Policy this page is served with
-//   LIVING_JS   standalone Patina pt-living WebGL2 engine served at GET /auth/living.js
+//   LIVING_JS   standalone Patina pt-living WebGL2 engine served at GET /auth/living.js. It also applies the Neon
+//               palette when it is the one chosen in the app (sp.palette / sp.theme, same origin), before WebGL2 starts,
+//               so the CSS Backdrop fallback is Neon too. Other palettes keep the Teal sign-in screen.
 
 export const SIGNIN_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 export const LIVING_JS = `(() => {
   const host = document.querySelector('.pt-living');
   const cv = host && host.querySelector('.pt-living__gl');
+  // the palette chosen in the app: only names this page has tokens for are used
+  const PALETTES = ['neon'];
+  const palette = () => {
+    let pal = null, mode = null;
+    try { pal = localStorage.getItem('sp.palette'); mode = localStorage.getItem('sp.theme'); } catch { return; }
+    if (!PALETTES.includes(pal)) return;
+    const light = mode === 'light' || (mode !== 'dark' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+    document.documentElement.dataset.theme = light ? pal + '-light' : pal;
+    if (host) host.classList.toggle('pt-hide--paper', light);
+  };
+  palette();
+  if (window.matchMedia) window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', palette);
   if (!host || !cv) return;
   let gl = null;
   try { gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'low-power' }); } catch { gl = null; }
@@ -211,7 +225,7 @@ export function renderSignin({ mode = 'oidc', region = 'local', returnTo = '/', 
   --shadow-float: 0 14px 32px rgba(0, 8, 8, 0.55), 0 2px 6px rgba(0, 8, 8, 0.4);
   --sheen-hi: rgba(241, 235, 222, 0.14); --plate-lo: rgba(0, 10, 10, 0.3); --plate-sheen: rgba(255, 255, 255, 0.5); --plate-drop: drop-shadow(0 1px 1px rgba(0, 10, 10, 0.35));
   --mark: #f3eee3; --mark-contour: 0.09; --mark-arcs: 0.07; --pool: color-mix(in oklab, #69bbba 28%, transparent); --vignette: rgba(0, 14, 14, 0.38);
-  --logo-plate: #94dbca; --logo-fold: #69bbba; --logo-crease: #012020; --label-ink: var(--seaglass-ink);
+  --logo-plate: #94dbca; --logo-fold: #69bbba; --logo-crease: #012020; --label-ink: var(--seaglass-ink); --focus-ring: var(--seaglass-ink);
   --pt-living-well: var(--teal-900); --pt-living-ground: var(--teal-800); --pt-living-surf: var(--teal-700);
   --pt-living-teal: var(--teal-500); --pt-living-line: var(--teal-400); --pt-living-glass: var(--seaglass); --pt-living-light: 0;
   --font-display: Grenze, Georgia, "Times New Roman", serif; --font-sans: "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --font-mono: "Sometype Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -227,9 +241,39 @@ export function renderSignin({ mode = 'oidc', region = 'local', returnTo = '/', 
   --shadow-float: 0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
   --sheen-hi: rgba(255, 255, 255, 0.22); --plate-lo: rgba(2, 40, 40, 0.25); --plate-sheen: rgba(255, 255, 255, 0.16); --plate-drop: drop-shadow(0 1px 1px rgba(2, 40, 40, 0.25));
   --mark: #014747; --mark-contour: 0.1; --mark-arcs: 0.08; --pool: color-mix(in oklab, #69bbba 16%, transparent); --vignette: rgba(2, 40, 40, 0.06);
-  --logo-plate: #013e3e; --logo-fold: #3b9d9d; --logo-crease: #f9f5ec; --label-ink: var(--ink);
+  --logo-plate: #013e3e; --logo-fold: #3b9d9d; --logo-crease: #f9f5ec; --label-ink: var(--ink); --focus-ring: var(--seaglass-ink);
   --pt-living-well: var(--bone-300); --pt-living-ground: var(--bone-100); --pt-living-surf: var(--bone-50);
   --pt-living-teal: var(--teal-200); --pt-living-line: var(--teal-400); --pt-living-glass: var(--seaglass); --pt-living-light: 1; } }
+/* Neon (Patina e26cb54), set by /auth/living.js when it is the palette chosen in the app: midnight navy or white, magenta accent and focus ring */
+:root[data-theme="neon"] { color-scheme: dark;
+  --ground: #000812; --surface-1: #04142a; --surface-2: #0a1f3a; --surface-3: #10294a; --well: #00050c; --line: #627794; --line-strong: #8fa3bf;
+  --ink: #ffffff; --ink-muted: #d6e4f3; --primary: #ffffff; --on-primary: #072e57; --seaglass: #6fb3ec; --on-seaglass: #00101f; --seaglass-ink: #a9d4f7; --seaglass-wash: #0d3560; --accent: #e04fce; --on-accent: #000812;
+  --danger-ink: #ff9f9f; --danger-wash: #4a0f14; --warning: #ffd23f; --on-warning: #2a2000; --warning-ink: #ffe08a; --warning-wash: #3d3200; --focus-ring: var(--accent);
+  --teal-200: #b3d1ee; --teal-300: #84b3e0; --teal-400: #4f8fcc; --teal-500: #1a65a8; --teal-700: #072e57; --teal-800: #031d3a; --teal-900: #000f22;
+  --bone-50: #ffffff; --bone-100: #f5f9fd; --bone-300: #d9e6f2;
+  --shadow-emboss: inset 0 1px 0 rgba(241, 235, 222, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 2px rgba(0, 10, 10, 0.5);
+  --shadow-float: 0 14px 32px rgba(0, 8, 8, 0.55), 0 2px 6px rgba(0, 8, 8, 0.4);
+  --sheen-hi: rgba(241, 235, 222, 0.14); --plate-lo: rgba(0, 10, 10, 0.3); --plate-sheen: rgba(255, 255, 255, 0.5); --plate-drop: drop-shadow(0 1px 1px rgba(0, 10, 10, 0.35));
+  --mark: #f5f9fd; --mark-contour: 0.09; --mark-arcs: 0.07; --pool: color-mix(in oklab, #84b3e0 28%, transparent); --vignette: rgba(0, 8, 18, 0.38);
+  --logo-plate: #6fb3ec; --logo-fold: #84b3e0; --logo-crease: #00101f; --label-ink: var(--seaglass-ink);
+  --pt-living-well: var(--teal-900); --pt-living-ground: var(--teal-800); --pt-living-surf: var(--teal-700);
+  --pt-living-teal: var(--teal-500); --pt-living-line: var(--teal-400); --pt-living-glass: var(--seaglass); --pt-living-light: 0; }
+:root[data-theme="neon-light"] { color-scheme: light;
+  --ground: #ffffff; --surface-1: #f5f9fd; --surface-2: #e8f4fc; --surface-3: #ffffff; --well: #e4f0f9; --line: #7a8799; --line-strong: #56627a;
+  --ink: #232429; --ink-muted: #3a3a43; --primary: #072e57; --on-primary: #ffffff; --seaglass: #9cc9ef; --on-seaglass: #001d3e; --seaglass-ink: #015692; --seaglass-wash: #e8f4fc; --accent: #9f0f8e; --on-accent: #ffffff;
+  --danger-ink: #b01c1c; --danger-wash: #fdecec; --warning: #ffd23f; --on-warning: #2a2000; --warning-ink: #806204; --warning-wash: #fff6d6; --focus-ring: var(--accent);
+  --teal-200: #b3d1ee; --teal-300: #84b3e0; --teal-400: #4f8fcc; --teal-500: #1a65a8; --teal-700: #072e57; --teal-800: #031d3a; --teal-900: #000f22;
+  --bone-50: #ffffff; --bone-100: #f5f9fd; --bone-300: #d9e6f2;
+  --shadow-emboss: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(2, 40, 40, 0.12), 0 1px 2px rgba(2, 40, 40, 0.18);
+  --shadow-float: 0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
+  --sheen-hi: rgba(255, 255, 255, 0.22); --plate-lo: rgba(0, 8, 18, 0.25); --plate-sheen: rgba(255, 255, 255, 0.16); --plate-drop: drop-shadow(0 1px 1px rgba(0, 8, 18, 0.25));
+  --mark: #072e57; --mark-contour: 0.1; --mark-arcs: 0.08; --pool: color-mix(in oklab, #84b3e0 16%, transparent); --vignette: rgba(0, 8, 18, 0.06);
+  --logo-plate: #072e57; --logo-fold: #4f8fcc; --logo-crease: #ffffff; --label-ink: var(--ink);
+  --pt-living-well: var(--bone-300); --pt-living-ground: var(--bone-100); --pt-living-surf: var(--bone-50);
+  --pt-living-teal: var(--teal-200); --pt-living-line: var(--teal-400); --pt-living-glass: var(--seaglass); --pt-living-light: 1; }
+/* Neon Living (Patina 6393ddf): the field's highs and contours drift violet; pointer light, ripples and working glints glow magenta */
+[data-theme='neon'] .pt-living:not(.pt-hide--paper) { --pt-living-teal: #9a3fc8; --pt-living-line: #6f5bb4; --pt-living-glass: var(--accent); }
+[data-theme='neon-light'] .pt-living.pt-hide--paper { --pt-living-teal: #ecd3f1; --pt-living-glass: var(--accent); }
 * { box-sizing: border-box }
 html, body { height: 100% }
 body { position: relative; margin: 0; display: grid; place-items: center; padding: 24px 16px; overflow-x: hidden; background: var(--ground); color: var(--ink);
@@ -285,7 +329,7 @@ h1 { margin: 0 0 8px; font: 500 34px/1.08 var(--font-display); letter-spacing: -
 .cta:active { transform: translateY(1px); filter: none }
 .cta .go { margin-left: auto } .cta span { flex: none }
 .cta:focus-visible { outline: none }
-.cta:focus-visible::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--seaglass-ink) }
+.cta:focus-visible::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; background: var(--focus-ring) }
 .form { display: grid; gap: 6px }
 label { font-size: 12.5px; font-weight: 600; color: var(--label-ink) }
 /* the password: the dissolve, a soft well rising from a crisp bottom rule that turns 2px sea glass on focus */

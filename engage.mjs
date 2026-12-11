@@ -303,7 +303,7 @@ export function createEngager(host) {
     if (!todo.length && actions.length) st.engage.cursor = actions[actions.length - 1].time;
     if (!todo.length && (final || rescan)) added += await fromScreens(st, range, { source, sessionId }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
     if (final) await suggest(st).catch((e) => log.warn(`engagements: matching people failed: ${e.message}`));
-    await avatars(st).catch((e) => log.warn(`engagements: profile pictures failed: ${e.message}`));
+    await avatars(st, { sessionId }).catch((e) => log.warn(`engagements: profile pictures failed: ${e.message}`));
     return added;
   }
 
@@ -396,7 +396,7 @@ export function createEngager(host) {
   }
 
   // Profile pictures for identities that have none yet (a few per pass; each identity tried at most 3 times).
-  async function avatars(st, { max = 3 } = {}) {
+  async function avatars(st, { max = 3, sessionId = null } = {}) {
     if (!host.ai || !host.frames || !host.crop) return;
     const want = [];
     for (const p of st.people) for (const i of p.identities) {
@@ -409,13 +409,16 @@ export function createEngager(host) {
     for (const [platform, ws] of byPlatform) {
       if (calls >= max) break;
       const last = st.engagements.filter((e) => e.platform === platform).at(-1);
-      const frames = await host.frames({ platform, thread: last?.thread, names: ws.map((w) => w.i.display_name), time: last?.time }).catch(() => []);
+      const frames = await host.frames({ platform, thread: last?.thread, names: ws.map((w) => w.i.display_name), time: last?.time, sessionId }).catch(() => []);
       if (!frames?.length) continue;
       const f = frames[0];
       calls++;
       for (const w of ws) st.engage.avatar_tries[w.k] = (st.engage.avatar_tries[w.k] ?? 0) + 1;
       const prompt = AVATAR_PROMPT.replace('{platform}', platform).replace('{names}', ws.map((w) => `“${w.i.display_name}”`).join(', '));
       const j = await host.ai.json(prompt, [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(f.buf)}` } }], { vision: true });
+      // A person often shows several times on one screen (chat header, chat list, beside each bubble, side panel):
+      // crop them once, from their best box: a roughly square one first, then the biggest (the sharpest picture).
+      const size = jpegSize(f.buf), best = new Map();
       for (const a of Array.isArray(j.avatars) ? j.avatars : []) {
         const w = ws.find((x) => norm(x.i.display_name) === norm(a.name));
         const box = Array.isArray(a.box) && a.box.length === 4 ? a.box.map(Number) : null;
@@ -423,6 +426,10 @@ export function createEngager(host) {
         const frac = box.some((v) => v > 1) ? box.map((v) => v / 1000) : box;      // some models answer 0-1000
         const [l, t, r, b] = frac;
         if (r - l < 0.005 || b - t < 0.005 || r - l > 0.3 || b - t > 0.4) continue;    // not a profile picture
+        const area = (r - l) * (b - t), square = squareish({ l, t, r, b }, size), cur = best.get(w);
+        if (!cur || (square && !cur.square) || (square === cur.square && area > cur.area)) best.set(w, { l, t, r, b, area, square });
+      }
+      for (const [w, { l, t, r, b }] of best) {
         const jpeg = await host.crop(f.buf, { l, t, r, b }).catch(() => null);
         if (!jpeg) continue;
         const cand = { jpeg_base64: b64(jpeg), time: f.time, ...(f.frame != null ? { frame: f.frame } : {}), source: 'ai' };
@@ -486,7 +493,7 @@ function nearlySame(a, b) {
   for (const w of a) if (b.has(w)) both++;
   return both / (a.size + b.size - both) >= 0.85;
 }
-const OWN_CHROME = /\b(Start recording|Recording everything|Not recording|Filter activity|Load earlier activity|AI summary|Event types|Screen content)\b/;
+const OWN_CHROME = /\b(Start recording|Recording everything|Recording now|Not recording|Filter activity|Load earlier activity|AI summary|Event types|Screen content|Active time|Ask AI)\b/;
 const EXT_HINT = /\b(facebook\.com|messenger\.com|search messenger|active now|linkedin\.com|instagram\.com|whatsapp|teams\.microsoft\.com|slack\.com)\b/i;
 export const isOwnScreen = (s) => {
   const txt = String(s.text ?? '');
@@ -523,6 +530,24 @@ function siteKey(v) {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host.slice(0, 100) : `app:${t.slice(0, 60)}`;
 }
 
+// Width and height of a JPEG (from its frame header), or null.
+export function jpegSize(bytes) {
+  const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes ?? []);
+  if (u[0] !== 0xff || u[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 < u.length;) {
+    if (u[i] !== 0xff) { i++; continue; }
+    const m = u[i + 1];
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7) || m === 0xff) { i += m === 0xff ? 1 : 2; continue; }
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: (u[i + 5] << 8) | u[i + 6], w: (u[i + 7] << 8) | u[i + 8] };
+    i += 2 + ((u[i + 2] << 8) | u[i + 3]);
+  }
+  return null;
+}
+// A profile picture is about square on screen (box in fractions of the picture; without its size, of the box itself).
+const squareish = ({ l, t, r, b }, size) => {
+  const ratio = ((r - l) * (size?.w || 1)) / ((b - t) * (size?.h || 1));
+  return ratio >= 0.6 && ratio <= 1.67;
+};
 const b64 = (bytes) => {
   let s = ''; const u = new Uint8Array(bytes);
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));

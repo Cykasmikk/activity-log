@@ -53,10 +53,10 @@ const motionOK = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ------------------------------------------------------------------ theme
 // Two choices, kept apart: the mode (sp.theme: "dark" = Deep, "light" = Paper; unset = follow the operating
-// system) flipped by the app bar button, and the Patina palette (sp.palette: teal, black, burgundy, ink) picked in
+// system) flipped by the app bar button, and the Patina palette (sp.palette: teal, black, burgundy, ink, neon) picked in
 // Settings › Appearance. data-theme on <html> names the theme: teal is "dark" | "light", the others are
 // "<palette>" | "<palette>-light". Teal with no saved mode leaves data-theme unset so the stylesheet follows the OS.
-const THEME_KEY = 'sp.theme', PALETTE_KEY = 'sp.palette', PALETTES = ['teal', 'black', 'burgundy', 'ink'];
+const THEME_KEY = 'sp.theme', PALETTE_KEY = 'sp.palette', PALETTES = ['teal', 'black', 'burgundy', 'ink', 'neon'];
 const lightMQ = matchMedia('(prefers-color-scheme: light)');
 const stored = (k, ok) => { try { const v = localStorage.getItem(k); return ok.includes(v) ? v : null; } catch { return null; } };
 const savedTheme = () => stored(THEME_KEY, ['dark', 'light']);
@@ -87,7 +87,7 @@ function themeSwitch(fn) {
   if (motionOK()) { root.classList.add('theme-switching'); setTimeout(() => root.classList.remove('theme-switching'), 320); }
   fn(); applyTheme();
 }
-const PALETTE_NAMES = { teal: 'Teal', black: 'Black', burgundy: 'Burgundy', ink: 'Ink' };
+const PALETTE_NAMES = { teal: 'Teal', black: 'Black', burgundy: 'Burgundy', ink: 'Ink', neon: 'Neon' };
 applyTheme();
 lightMQ.addEventListener('change', () => applyTheme());
 $('#themeBtn').addEventListener('click', () => {
@@ -240,6 +240,18 @@ function resetData() {
   S.events.clear(); S.newest = S.oldest = null; S.canLoadMore = true; S.pending = 0;
   S.collapsed.clear(); S.expanded.clear(); $('#newPill').hidden = true;
 }
+// Actions, Engagement and Summary were read for what was showing. When that changes (another session, day or
+// search, a new recording) drop them, and any answer still on its way, so the old ones never flash up again.
+function flushViews({ actions = true, reload = true } = {}) {
+  if (actions) { S.actions = null; actionsReq++; if (S.view === 'actions') renderActions(); }
+  EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.req++;
+  if (S.view === 'engagement' || S.view === 'summary') { renderEngagement(); renderSummary(); if (reload) loadEngagement(); }
+}
+// Live shows the recording going on, from its start (Load earlier activity reaches back); with none, the last hour.
+function liveStart() {
+  const t = S.status?.recording ? Date.parse(S.status.session?.started_at ?? '') : NaN;
+  return Number.isNaN(t) ? new Date(Date.now() - 60 * 60_000) : new Date(t);
+}
 
 function dayBounds(d) {
   const start = new Date(`${d}T00:00:00`), end = new Date(start.getTime() + 864e5);
@@ -250,7 +262,7 @@ async function loadInitial() {
   if (S.mode === 'session') return loadSessionTimeline();
   resetData(); S.loading = true; renderSkeleton();
   let qs;
-  if (S.mode === 'live') { S.rangeStart = new Date(Date.now() - 60 * 60_000); qs = `start=${S.rangeStart.toISOString()}`; }
+  if (S.mode === 'live') { S.rangeStart = liveStart(); qs = `start=${S.rangeStart.toISOString()}`; }
   else if (S.mode === 'day') { const [a, b] = dayBounds(S.day); S.rangeStart = a; qs = `start=${a.toISOString()}&end=${b.toISOString()}`; }
   else { S.rangeStart = new Date(Date.now() - 7 * 864e5); qs = `start=${S.rangeStart.toISOString()}&q=${encodeURIComponent(S.query)}`; }
   try {
@@ -264,9 +276,10 @@ async function loadInitial() {
 }
 
 async function loadEarlier() {
-  if (!S.oldest && !S.cursor) return;
+  const from = S.mode === 'live' && S.rangeStart ? +S.rangeStart : Infinity;     // a recording just started: nothing in it yet
+  if (!S.oldest && !S.cursor && from === Infinity) return;
   const btn = $('#moreBtn'); btn.disabled = true; btn.textContent = 'Loading…';
-  const end = new Date(Math.min(S.oldest ? ms(S.oldest) : Infinity, S.cursor ? +S.cursor : Infinity) - 1);
+  const end = new Date(Math.min(S.oldest ? ms(S.oldest) : Infinity, S.cursor ? +S.cursor : Infinity, from) - 1);
   const floor = S.mode === 'day' ? S.rangeStart : S.mode === 'search' ? S.rangeStart : new Date(end - 6 * 3600_000);
   try {
     const q = S.mode === 'search' ? `&q=${encodeURIComponent(S.query)}` : '';
@@ -307,7 +320,17 @@ async function refreshStatus() {
     : `Answers come from ${st.ai.model} at ${st.ai.where}: your question and the activity it looks up are sent there.`;
   renderModelBar();
   if (!S.events.size && !S.loading) render();      // refresh empty-state wording
+  if (!st.viewerDown && !recAction) {               // (this tab's own Start handles its switch itself)
+    const now = { rec: !!st.recording, id: st.session?.id ?? null }, was = statusSeen;
+    statusSeen = now;
+    if (was && (was.rec !== now.rec || was.id !== now.id)) {
+      // recording started or stopped elsewhere (another tab, the tray, the server ending it): what's shown is stale
+      if (now.rec && S.mode === 'live' && !S.openSessions) { flushViews(); loadInitial(); }
+      else flushViews({ actions: false });
+    }
+  }
 }
+let statusSeen = null;                               // { rec, id } last seen by refreshStatus
 
 // ---- signed-in person ---------------------------------------------------------
 // Only a server that signs people in sends status.account ({ name, signOut, signIn }); every other
@@ -421,7 +444,13 @@ async function setRecording(action, mode, apps) {
       for (let i = 0; i < 40 && !ok; i++) { await new Promise((res) => setTimeout(res, 1500)); recAction = action; await refreshStatus(); ok = S.status?.recording; }
       if (!ok) throw new Error('the recorder didn’t report in within a minute — check %USERPROFILE%\\.screenpipe\\recorder.log.err');
       const only = S.status.active?.only || [];
+      if (action === 'start') statusSeen = { rec: true, id: S.status.session?.id ?? null };
+      recAction = null; renderRecControl();       // it's recording: say so, and offer Stop, now (not after one more status round trip)
       toast(action === 'restart' ? `Now recording ${onlyLabel(only)}` : only.length ? `Recording ${onlyLabel(only)} only — other apps and audio are ignored` : 'Recording everything');
+      if (action === 'start') {        // show the new recording only: leave any session, day or search, drop what was read for them
+        goLive();
+        if (S.view === 'sessions') loadSessions();
+      }
     } else { stopShare(); toast('Recording stopped — session saved (see Sessions)'); if (S.view === 'sessions') loadSessions(); }
   } catch (e) {
     if (action === 'start') stopShare();
@@ -968,7 +997,7 @@ let actionsReq = 0;
 
 function actionsRange() {
   if (S.mode === 'day') { const [a, b] = dayBounds(S.day); return [a, b]; }
-  return [S.rangeStart ?? new Date(Date.now() - 3600_000), new Date()];
+  return [S.rangeStart ?? (S.mode === 'live' ? liveStart() : new Date(Date.now() - 3600_000)), new Date()];
 }
 async function loadActions() {
   const id = ++actionsReq;
@@ -1039,7 +1068,7 @@ function renderActions() {
   }
   box.replaceChildren(...rows);
 }
-function setView(v) {
+function setView(v, { load = true } = {}) {
   S.view = v; localStorage.setItem('sp.view', v);
   document.querySelectorAll('#viewSeg [data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
   $('#viewTitle').textContent = document.querySelector(`#viewSeg [data-view="${v}"] .nav-label`)?.textContent ?? 'Timeline';
@@ -1053,9 +1082,9 @@ function setView(v) {
   $('#summaryView').hidden = v !== 'summary';
   const filters = document.querySelector('.side-filters');
   if (filters) filters.hidden = v !== 'timeline' && v !== 'actions';
-  if (v === 'actions') { renderActions(); loadActions(); }
-  if (v === 'sessions') loadSessions();
-  if (v === 'engagement' || v === 'summary') { renderEngagement(); renderSummary(); loadEngagement(); }
+  if (v === 'actions') { renderActions(); if (load) loadActions(); }
+  if (v === 'sessions' && load) loadSessions();
+  if (v === 'engagement' || v === 'summary') { renderEngagement(); renderSummary(); if (load) loadEngagement(); }
   if (S.mode === 'session') setBanner();
 }
 
@@ -1165,6 +1194,7 @@ async function deleteSession(s) {
 // Opening sessions scopes the whole viewer to them: Timeline, stats, Applications and Actions.
 function openSessions(ids) {
   S.openSessions = ids; S.sessionMeta = null;
+  flushViews({ reload: false });     // loaded for these sessions just below
   S.mode = 'session'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = '';
   $('#liveBtn').setAttribute('aria-pressed', 'false');
   if (S.view === 'sessions') setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
@@ -1269,7 +1299,7 @@ function renderSessionBanner() {
     : list.length === 1 ? `Viewing session “${sessLabel(list[0])}” · ${fmtDay(list[0].started_at)}${list[0].imported ? ' · imported' : ''}`
     : `Viewing ${list.length} sessions together, in time order`;
 }
-function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
+function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }   // goLive reloads Engagement and Summary
 $('#sessionBack').addEventListener('click', closeSessions);
 $('#openSelBtn').addEventListener('click', () => openSessions([...SS.sel].sort()));
 $('#openAllBtn').addEventListener('click', () => openSessions(SS.list.map((s) => s.id).sort()));
@@ -1474,9 +1504,9 @@ async function ask(question) {
 }
 
 // ------------------------------------------------------------------ modes & filters
-function goLive() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
-function goDay(d) { if (!d) return goLive(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
-function goSearch(q) { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
+function goLive() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
+function goDay(d) { if (!d) return goLive(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
+function goSearch(q) { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function clearFilters() {
   S.filter = ''; $('#search').value = ''; S.app = null; S.kinds = new Set(['saw', 'voice', 'typed', 'nav', 'act']);
   document.querySelectorAll('#kinds input').forEach((c) => (c.checked = true));
@@ -2101,8 +2131,12 @@ if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
 // ------------------------------------------------------------------ boot
 { const q = new URLSearchParams(location.search).get('view'); if (q) localStorage.setItem('sp.view', q); }
 S.view = ['actions', 'sessions', 'engagement', 'summary'].includes(localStorage.getItem('sp.view')) ? localStorage.getItem('sp.view') : 'timeline';
-setView(S.view);
-refreshStatus().then(loadInitial);
+setView(S.view, { load: false });       // what shows now; what's in it once the status says what's recording
+refreshStatus().then(() => {
+  loadInitial();                         // (loads Actions too)
+  if (S.view === 'sessions') loadSessions();
+  if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
+});
 setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSessions && !document.hidden) loadActions(); }, 5000);
 setInterval(() => { if (S.view === 'sessions' && !document.hidden) loadSessions(); }, 10_000);
 setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !document.hidden && (EG.data?.building || EG.data?.recording)) loadEngagement(); }, 5000);

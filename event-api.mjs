@@ -20,7 +20,7 @@ import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, withoutAvatars } from './session-format.mjs';
 import { createAiService } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
-import { platformKeys } from './engage.mjs';
+import { platformKeys, isOwnScreen } from './engage.mjs';
 
 export const STATE_DEFAULTS = { recording: false, only: [], saved: [], typing: false, screenshots: false, current: null };
 
@@ -31,6 +31,14 @@ const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 export const json = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR, ...headers } });
 const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : fb);
 const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
+
+// Activity Log's own screens (its window, chrome, or served from this machine): never a picture of someone else's chat.
+const OWN_URL = /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i;
+const OWN_PLATFORM = /^(localhost|127\.0\.0\.1)(:\d+)?$|\bactivity log\b/i;
+export const isOwnFrame = (f) => isOwnScreen(f ?? {}) || OWN_URL.test(String(f?.url ?? '').trim());
+// Share titles that name no app or page (same list as the web container's relabelScreens).
+const GENERIC_WINDOW = /^(shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+const genericWindow = (w) => !w || w === 'Shared screen' || GENERIC_WINDOW.test(String(w).trim());
 
 export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console }) {
   const getState = () => state.get();
@@ -161,10 +169,13 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // Recent pictures (not kept unless "Keep screenshots" is on), for profile pictures.
   const recent = [];
   // Pictures for the AI to look at (profile pictures, sent messages read off chat bubbles):
-  // - with a time and a session (reading sent messages): the pictures closest to it (within 30 s, a picture just after preferred), from the recent ones
-  //   in memory and the session's saved screenshots (so it works after a restart and on finished sessions);
+  // - with a time and a session: the pictures closest to it (within 30 s, a picture just after preferred), from the
+  //   session's saved screenshots and the recent ones in memory (saved wins for the same moment: it was relabelled
+  //   after the screen reader caught up). Pictures of that platform (or thread) come first; with none of it in the
+  //   window, the newest picture of the platform anywhere, and only then the nearest pictures of anything.
   // - otherwise: the newest recent picture of that platform (by the same site/app key the engagements use),
-  //   or of the session's saved screenshots if there are no recent ones.
+  //   then the session's saved screenshots.
+  // Activity Log's own screens never count (unless the platform asked for is Activity Log itself).
   // Picture bytes are a plain Uint8Array: this module also runs in the browser extension.
   const keyOf = (f) => platformKeys([{ app: f.app, url: f.url, target: f.window, window: f.window }])[0];
   async function saved(sessionId) {
@@ -173,34 +184,59 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   }
   async function load(c) {
     const fr = c.frame != null ? await db.get('frames', c.frame) : null;
-    return fr?.blob ? { buf: new Uint8Array(await fr.blob.arrayBuffer()), time: c.time, app: c.app, window: c.window, url: c.url, frame: c.frame } : null;
+    return fr?.blob ? { buf: new Uint8Array(await fr.blob.arrayBuffer()), time: c.time, app: c.app, window: c.window, url: c.url, text: c.text, frame: c.frame } : null;
+  }
+  async function newestOf({ platform, thread, sessionId, ownOk }) {
+    if (!platform && !thread) return null;
+    const hit = (x) => (ownOk || !isOwnFrame(x)) && ((platform && keyOf(x) === platform) || (thread && x.window?.includes(thread)));
+    for (let i = recent.length - 1; i >= 0; i--) if (hit(recent[i])) return recent[i];
+    const caps = await saved(sessionId);
+    for (let i = caps.length - 1; i >= 0; i--) if (hit(caps[i])) { const f = await load(caps[i]); if (f) return f; }
+    return null;
   }
   async function frames({ platform = null, thread = null, time = null, sessionId = null, max = 2 } = {}) {
+    const ownOk = OWN_PLATFORM.test(String(platform ?? ''));
     if (time && sessionId && !Number.isNaN(Date.parse(time))) {
       const t = Date.parse(time), near = (x) => Math.abs(Date.parse(x.time) - t) <= 30_000;
       const score = (x) => { const d = Date.parse(x.time) - t; return Math.abs(d) + (d < 0 ? 1000 : 0); };   // just after: the bubble is there
-      const cands = [...recent.filter(near).map((f) => ({ f })), ...(await saved(sessionId)).filter(near).map((c) => ({ c, time: c.time }))]
-        .map((x) => ({ ...x, time: x.f?.time ?? x.time })).sort((a, b) => score(a) - score(b));
-      const out = [], had = new Set();
-      for (const x of cands) {
-        if (out.length >= max) break;
-        const f = x.f ?? await load(x.c);
-        if (!f || had.has(f.time)) continue;
-        had.add(f.time); out.push(f);
-      }
-      return out;
+      const caps = (await saved(sessionId)).filter(near), had = new Set(caps.map((c) => c.time));
+      const cands = [...caps.map((c) => ({ c, m: c })), ...recent.filter((f) => near(f) && !had.has(f.time)).map((f) => ({ f, m: f }))]
+        .filter((x) => ownOk || !isOwnFrame(x.m)).sort((a, b) => score(a.m) - score(b.m));
+      const take = async (list) => {
+        const out = [], seen = new Set();
+        for (const x of list) {
+          if (out.length >= max) break;
+          const f = x.f ?? await load(x.c);
+          if (!f || seen.has(f.time)) continue;
+          seen.add(f.time); out.push(f);
+        }
+        return out;
+      };
+      if (!platform && !thread) return take(cands);
+      const same = await take(cands.filter((x) => (platform && keyOf(x.m) === platform) || (thread && x.m.window?.includes(thread))));
+      if (same.length) return same;
+      const newest = await newestOf({ platform, thread, sessionId, ownOk });
+      return newest ? [newest] : take(cands);
     }
-    for (let i = recent.length - 1; i >= 0; i--) {
-      const f = recent[i];
-      if (keyOf(f) === platform || (thread && f.window?.includes(thread))) return [f];
+    const newest = await newestOf({ platform, thread, sessionId, ownOk });
+    return newest ? [newest] : [];
+  }
+  // The screen reader names the app only after it looked: recent pictures taken before then get the app it
+  // named (and its address, where they have only the share's generic title), like relabelScreens does for rows.
+  function relabelFrames(from, to, { app, window, url } = {}) {
+    if (!app || !to) return 0;
+    const lo = from ?? new Date(Date.parse(to) - 30_000).toISOString();
+    let n = 0;
+    for (const f of recent) {
+      if (f.time < lo || f.time > to) continue;
+      const w = window && genericWindow(f.window) && f.window !== window, u = url && !f.url;
+      if (f.app === app && !w && !u) continue;
+      f.app = app;
+      if (w) f.window = window;
+      if (u) f.url = url;
+      n++;
     }
-    if (recent.length) return [];
-    const caps = await saved(sessionId);
-    for (let i = caps.length - 1; i >= 0; i--) {
-      const c = caps[i];
-      if (keyOf(c) === platform || (thread && c.window?.includes(thread))) { const f = await load(c); if (f) return [f]; }
-    }
-    return [];
+    return n;
   }
   const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
   const svc = createAiService({
@@ -335,5 +371,5 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     return json(404, { error: 'not found' });
   }
 
-  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, ai: () => svc.ai(), finished: () => finishing, frames };
+  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames };
 }

@@ -338,6 +338,50 @@ try {
       'frames(): nothing without a session, outside 30 s, or for an invalid session id');
   }
 
+  // ---------------------------------------------------------------- pictures for profile pictures: never Activity Log, the platform's own first
+  {
+    const db = openDb(path.join(TMP, 'frames-own.db'));
+    cleanups.push(() => db.close());
+    const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+    const recorder = { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 'x' }; } };
+    const ev = createEventApi({ db, state, flavour: 'web', kv: db.kv, recorder, log: { warn() {}, error() {}, info() {}, log() {} }, featureOpts: () => ({ screenReader: true }) });
+    const post = (p, b) => ev.api(new Request(`http://local${p}`, { method: 'POST', body: JSON.stringify(b) }));
+    await post('/api/recording', { action: 'start', screenshots: true });
+    const id = (await state.get()).current, s0 = await db.get('sessions', id);
+    const at = (ms) => new Date(Date.parse(s0.started_at) + ms).toISOString();
+    const jpg = (n) => new Blob([new Uint8Array([0xff, 0xd8, n])], { type: 'image/jpeg' });
+    const shot = async (frame, ms, e) => { await db.put('frames', { id: frame, blob: jpg(frame % 256), size: 3, time: at(ms) }); await db.put('events', { id: newEventId(), time: at(ms), kind: 'screen', frame, ...e }); };
+    await shot(601, 40, { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42', text: 'Bob Smith Active now' });
+    await shot(602, 42, { app: 'Chrome', window: 'Activity Log', url: 'http://localhost:8080/', text: 'Activity Log Start recording' });
+    await shot(603, 44, { app: 'Outlook', window: 'Inbox - Outlook', text: 'Quarterly report' });
+    await new Promise((r) => setTimeout(r, 120));
+    await post('/api/recording', { action: 'stop' });
+    await ev.finished();
+    const mem = (ms, e) => ev.noteFrame({ buf: new Uint8Array([0xff, 0xd8, 0]), time: at(ms), ...e });
+    mem(40, { app: 'Shared screen', window: 'Shared window', text: 'Bob Smith Active now' });         // same moment as 601, not relabelled
+    mem(41, { app: 'Shared screen', window: 'Shared window', text: 'Activity Log Load earlier activity' });
+    mem(41.5, { app: 'Chrome', window: 'Shared window', url: 'localhost:3050', text: 'Timeline' });   // scheme-less localhost from vision
+    mem(43, { app: 'Shared screen', window: 'Shared window', text: 'Activity Log  x  Messenger\nSearch Messenger\nBob Smith\nActive now' });
+    let f = await ev.frames({ time: at(42), sessionId: id, max: 5 });
+    ok(f.length && !f.some((x) => x.time === at(41) || x.time === at(41.5) || x.frame === 602),
+      `frames(): Activity Log's own screens (including scheme-less localhost) are never sent to the AI (${f.map((x) => x.frame ?? x.time.slice(20, 23)).join(', ')})`);
+    ok(f.some((x) => x.time === at(43)), 'frames(): a Messenger screenshot whose browser tab bar mentions Activity Log is kept');
+    ok(f.filter((x) => x.time === at(40)).length === 1 && f.find((x) => x.time === at(40))?.frame === 601,
+      'frames(): for the same moment the saved (relabelled) screenshot wins over the picture in memory');
+    f = await ev.frames({ platform: 'facebook.com', time: at(43), sessionId: id });
+    ok(f[0]?.frame === 601 && f.every((x) => x.frame === 601 || x.app === 'Chrome'),
+      `frames(): the platform's own screenshot comes before nearer pictures of anything else (${f.map((x) => x.frame ?? x.app).join(', ')})`);
+    f = await ev.frames({ platform: 'facebook.com', sessionId: id });
+    ok(f.length === 1 && f[0].frame === 601, 'frames(): no recent picture of the platform: falls back to the saved screenshots even with pictures in memory');
+    ok((await ev.frames({ platform: 'app:outlook', sessionId: null })).length === 0, 'frames(): no match and no session: nothing');
+    const n = ev.relabelFrames(at(42), at(43), { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42' });
+    f = await ev.frames({ platform: 'facebook.com', sessionId: id });
+    ok(n === 1 && f.length === 1 && f[0].time === at(43) && f[0].window === 'Messenger | Facebook' && f[0].url === 'https://www.facebook.com/messages/t/42',
+      `relabelFrames(): pictures in memory get the app, window and address the screen reader named (${n})`);
+    ok(ev.relabelFrames(at(42), at(43), { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42' }) === 0
+      && ev.relabelFrames(null, null, { app: 'Chrome' }) === 0, 'relabelFrames(): running it again, or without a range, changes nothing');
+  }
+
   // ---------------------------------------------------------------- Stop drains the screen reader, then rebuilds the session
   {
     const db = openDb(path.join(TMP, 'drain.db'));
@@ -404,8 +448,10 @@ try {
     ok(r3.app === 'Chrome' && r3.window === 'Quarterly report.xlsx' && r4.app === 'Shared screen', 'relabel: a specific window title is kept; rows outside the range are untouched');
     ok(await relabelScreens(db, T(0), T(5), { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42' }) === 0, 'relabel: running it again changes nothing');
     const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
-    ok(/relabel: \(from, to, seen\) => relabelScreens\(db, from, to, seen\)/.test(src) && /VISION\.flush\(\)/.test(src) && /DRAIN_MAX_MS = 180_000/.test(src),
-      'web/server.mjs wires relabelScreens into the screen reader; recorder.drain() flushes it within 180 s');
+    ok(/relabel: async \(from, to, seen\) => \{ events\?\.relabelFrames\(from, to, seen\); return relabelScreens\(db, from, to, seen\); \}/.test(src) && /VISION\.flush\(\)/.test(src) && /DRAIN_MAX_MS = 180_000/.test(src),
+      'web/server.mjs wires relabelScreens and relabelFrames into the screen reader; recorder.drain() flushes it within 180 s');
+    ok(/noteFrame\(\{ buf, time: now, app: reader \? APP : ev\.app, window: title, text \}\)/.test(src) && !/reader\?\.url\(\)/.test(src),
+      'web/server.mjs: a new picture is not stamped with the address the screen reader named for an earlier one, and carries its text');
   }
 
   // ---------------------------------------------------------------- /api/ai never leaks the key (ai-service.mjs)

@@ -5,14 +5,14 @@
    Source: the Patina Design System (tokens.css, components/bundle.css). Fonts are named but never fetched:
    the stacks fall back to installed faces, so nothing leaves the machine.
 
-   Theme: data-theme on <html> is one of Patina's eight themes (dark, light, black, black-light, burgundy,
-   burgundy-light, ink, ink-light). The app bar button flips Deep <-> Paper (sp.theme); Settings › Appearance
+   Theme: data-theme on <html> is one of Patina's ten themes (dark, light, black, black-light, burgundy,
+   burgundy-light, ink, ink-light, neon, neon-light). The app bar button flips Deep <-> Paper (sp.theme); Settings › Appearance
    picks the palette (sp.palette, default teal). With neither chosen, the operating system decides: the Paper
    tokens appear twice below ([data-theme="light"] and the OS fallback) and must stay identical
    (test/ui/enterprise-ux.mjs compares them). Every text token is 4.5:1 or better on every surface it sits on. */
 @property --_cut { syntax: "<length>"; initial-value: 8px; inherits: true; }
 
-/* ---- Patina tokens (all eight themes + scale + fonts) come verbatim from /patina-tokens.css and /patina-fonts.css */
+/* ---- Patina tokens (all ten themes + scale + fonts) come verbatim from /patina-tokens.css and /patina-fonts.css */
 
 /* ---- Patina marks (inline SVG masks; no files, no network) and motion */
 :root {
@@ -26,7 +26,7 @@
 :is([data-theme="light"], [data-theme$="-light"]) { --pt-dots: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'><circle cx='9.6' cy='9.6' r='1.3' fill='rgba(255,255,255,.9)'/><circle cx='9' cy='9' r='1.3' fill='rgba(2,40,40,.16)'/></svg>"); }
 
 /* ---- per-material treatment: Deep (dark palettes) and Paper (their -light twins) */
-:root, :is([data-theme="dark"], [data-theme="black"], [data-theme="burgundy"], [data-theme="ink"]) {
+:root, :is([data-theme="dark"], [data-theme="black"], [data-theme="burgundy"], [data-theme="ink"], [data-theme="neon"]) {
   --sheen-hi: rgba(241, 235, 222, 0.14); --plate-lo: rgba(0, 10, 10, 0.3); --plate-drop: drop-shadow(0 1px 1px rgba(0, 10, 10, 0.35)); --plate-sheen: rgba(255, 255, 255, 0.12); --primary-sheen: rgba(255, 255, 255, 0.5);
   --mark: var(--bone-100); --mark-contour: 0.09; --mark-arcs: 0.07; --pool: color-mix(in oklab, var(--teal-300) 22%, transparent); --vignette: rgba(0, 14, 14, 0.38);
   --k-saw: var(--seaglass-ink); --k-voice: var(--teal-200); --k-heard: var(--teal-300); --k-typed: var(--bone-300); --k-nav: var(--teal-400); --k-act: var(--ink-muted);
@@ -60,7 +60,7 @@
   --text: var(--ink); --text-2: var(--ink-muted); --text-3: var(--ink-muted);
   --link-ink: var(--seaglass-ink); --accent-strong: var(--seaglass-ink); --accent-soft: var(--seaglass-wash);
   --accent-solid: var(--primary); --accent-solid-hover: color-mix(in oklab, var(--primary) 90%, var(--ink-muted));
-  --focus: var(--focus-ring); --focus-soft: color-mix(in oklab, var(--seaglass-ink) 28%, transparent);
+  --focus: var(--focus-ring); --focus-soft: color-mix(in oklab, var(--focus-ring) 28%, transparent);
   --rec: var(--danger-ink); --rec-soft: var(--danger-wash); --ok: var(--seaglass-ink); --warn: var(--warning-ink); --warn-soft: var(--warning-wash);
   --rim: var(--sheen-hi); --rim-soft: transparent; --sheen: inset 0 1px 0 var(--sheen-hi);
   --metal: linear-gradient(var(--surface-1), var(--surface-1)); --metal-hi: linear-gradient(var(--surface-2), var(--surface-2)); --metal-hover: linear-gradient(var(--surface-3), var(--surface-3));
@@ -1167,6 +1167,8 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .look-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink) }
 .look-name .ic { width: 14px; height: 14px; color: var(--seaglass-ink); visibility: hidden }
 .look-opt:has(input:checked) .look-name .ic { visibility: visible }
+/* Neon's swatch: deep navy and white grounds, each with a magenta plate */
+.swatch > [data-theme^="neon"]::after { background: linear-gradient(315deg, transparent 3px, var(--accent) 3px) }
 /* each swatch carries its own palette's tokens, so it shows the real ground, surface, plate and glass */
 .swatch { display: grid; grid-template-columns: 1fr 1fr; height: 44px; overflow: hidden; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--line) }
 .swatch > span { position: relative; background: var(--ground) }
@@ -1344,7 +1346,7 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .apps li button, .facet { min-height: 40px }
 }
 /* Dark themes: group labels, field labels, legends and table headers use sea glass so they lead; Paper unchanged */
-:is(:root:not([data-theme]), [data-theme="dark"], [data-theme="black"], [data-theme="burgundy"], [data-theme="ink"])
+:is(:root:not([data-theme]), [data-theme="dark"], [data-theme="black"], [data-theme="burgundy"], [data-theme="ink"], [data-theme="neon"])
   :is(.side-sec > .label, .field > label, .set-group > .set-label, .look-group > legend, .help-table thead th) { color: var(--seaglass-ink) }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) :is(.side-sec > .label, .set-group > .set-label, .look-group > legend, .help-table thead th) { color: var(--ink-muted) }
@@ -1355,3 +1357,13 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .btn, .seg-btn[aria-pressed="true"], .nav-btn[aria-pressed="true"], .kpis, .session, .drawer, .picker, .auth-alert { border: 1px solid CanvasText }
   :focus-visible { outline: 2px solid Highlight }
 }
+
+/* ═══ Neon: magenta touches (Patina e26cb54) ═══
+   The accent carries the selection and working states: the focus ring (its own token), the rule under the open view
+   and Settings tab (already --accent-ink), the chosen segment and mode, checked radios, and the Ask composer's working
+   line. Buttons, text, warnings and errors keep their own colours. */
+:is([data-theme="neon"], [data-theme="neon-light"]) .ask-form.is-working::after {
+  background: linear-gradient(90deg, transparent, var(--accent) 40%, var(--seaglass) 50%, var(--accent) 60%, transparent) 0 0 / 40% 100% no-repeat }
+:is([data-theme="neon"], [data-theme="neon-light"]) :is(.seg-btn[aria-pressed="true"], .look-mode:has(input:checked)) { box-shadow: inset 0 -2px 0 var(--accent) }
+:is([data-theme="neon"], [data-theme="neon-light"]) input[type=radio] { accent-color: var(--accent) }
+:is([data-theme="neon"], [data-theme="neon-light"]) .look-opt:has(input:checked) .look-name .ic { color: var(--accent) }

@@ -14,6 +14,21 @@ No runtime npm dependencies were added.
 
 ### Added
 
+- **Neon palette (Patina e26cb54).** *Settings › Appearance* offers Neon as a fifth palette: midnight navy on
+  Deep, white on Paper (Neon Paper), with a magenta accent and sunglow warnings. `viewer/patina-tokens.css` is
+  copied verbatim from Patina `dist/patina-tokens.css`, which adds `neon` and `neon-light`, a focus ring per
+  theme and bone tokens per theme. Neon's magenta (upstream bb6eb00, 6393ddf, e26cb54) marks the keyboard focus
+  ring, the rule under the open view and Settings tab, the chosen segment and mode, checked radios and the Ask
+  AI composer's working line. Buttons, text, warnings and errors keep their own colours. Deep Neon gets the
+  Deep material and the sea-glass labels. The app cache is now `activity-log-shell-v8`, so installed apps fetch
+  the new files.
+- **Neon on the sign-in screen (web container).** When Neon is the palette chosen in the app, the sign-in
+  screen draws in Neon with the Living backdrop from Patina 6393ddf: a violet field, with magenta pointer
+  light, ripples and focus ring. `/auth/living.js` reads the saved palette (same origin) and applies only
+  names it has tokens for. It does this before WebGL2 starts, so the CSS backdrop fallback is Neon too. The
+  page keeps its strict CSP, one same-origin script and no inline script. Other palettes keep the Teal
+  sign-in screen.
+
 - **Structured logging** (`web/logger.mjs`): one JSON line per event with `ts`, `level`, `service`,
   `region`, `request_id`, `trace_id` and `msg`. Child loggers carry per-request context, and
   secret-looking keys plus inline Bearer/Basic credentials are redacted. The web server no longer
@@ -207,6 +222,27 @@ No runtime npm dependencies were added.
 - The fake AI used by the tests lists four models; the mock PingFederate follows `post_logout_redirect_uri`.
 
 ### Fixed
+
+- **Stop shows as soon as a recording has started.** Once the recorder reported in, the control kept saying
+  "Starting recorder…" without a Stop button for one more status round trip. It now switches as soon as the
+  recording is confirmed. Playwright tests now cover the viewer resets from the previous release: switching
+  sessions, starting a recording from an open session, and reloading on Actions or Engagement.
+
+- **Profile pictures are cropped from the right picture.** Fixes:
+  - Web container: a new picture was stamped with the app and address the screen reader named for an earlier
+    one, so a Messenger profile picture could be looked for on another page. It now keeps the share's labels
+    and its screen text until the reader has looked at it. Pictures in memory are then relabelled with the
+    saved rows (`relabelFrames`, new in `event-api.mjs`).
+  - All versions: `frames()` never hands the AI Activity Log's own screens. It puts the platform's pictures
+    first, and prefers the session's saved screenshot for the same moment. It falls back to saved
+    screenshots even when pictures of other apps are in memory.
+  - Profile pictures are looked for in the session's own pictures. When a person shows several times on one
+    screen (chat header, chat list, side panel), they are cropped once, from the biggest roughly square box.
+    The last box found no longer decides.
+- **The viewer no longer shows another recording's data.** Starting a recording returns to live and shows
+  only that recording (*Load earlier activity* still reaches back). Engagement, Summary and Actions are cleared
+  whenever you open a session, pick a day, search or go back to live, and when a recording starts or stops in
+  another tab. On reload, the views load once the recording status is known.
 
 - **Sent messages are kept word for word.** Seen live: a Messenger message typed as "all good man i was drunk" was
   recorded as "all good man", or not at all. Fixes:

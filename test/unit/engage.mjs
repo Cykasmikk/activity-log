@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { emptyState, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys, pickScreens, isOwnScreen } from '../../engage.mjs';
+import { emptyState, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys, pickScreens, isOwnScreen, jpegSize } from '../../engage.mjs';
 import { sanitize, toText, withoutAvatars } from '../../session-format.mjs';
 import { createAiClient } from '../../ai-client.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
@@ -220,4 +220,34 @@ try {
   const st8 = emptyState();
   await createEngager({ ...host, frames: undefined }).pass(st8, [], { source: 'ai_final', final: true, range: { start: T(0), end: T(30) } });
   ok(st8.engagements.length === 1, 'no saved screenshots: screen text alone, as before');
+}
+
+// ---- profile pictures: asked for the session's pictures, cropped once from the best box
+{
+  const T = (s) => new Date(Date.UTC(2026, 11, 11, 0, 40, s)).toISOString();
+  // a 1600 x 900 JPEG header (APP0, then the frame header with the size)
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x03, 0x84, 0x06, 0x40, 0x03, 0, 0, 0, 0]);
+  const sz = jpegSize(jpeg);
+  ok(sz?.w === 1600 && sz?.h === 900 && jpegSize(new Uint8Array([1, 2, 3])) === null, `jpegSize reads the picture size from its header (${JSON.stringify(sz)})`);
+  const st9 = emptyState();
+  applyExtraction(st9, { engagements: [{ time: T(5), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', thread: 'Bob Smith', text: 'hi' }] }, { source: 'ai_live', kindOf: () => 'messaging' });
+  const frameAsks = [], crops = [];
+  const host = {
+    log: { warn() {} }, platforms: { get: () => undefined, set: async () => {}, all: () => [] },
+    ai: { json: async (sys) => (/profile picture/.test(sys) ? { avatars: [
+      { name: 'Bob Smith', box: [0.30, 0.02, 0.33, 0.0733] },            // chat header, 48 x 48
+      { name: 'Bob Smith', box: [0.80, 0.10, 0.86, 0.2067] },            // side panel, 96 x 96: the sharpest
+      { name: 'Bob Smith', box: [0.50, 0.50, 0.75, 0.60] },              // bigger but a 400 x 90 strip: not a profile picture shape
+      { name: 'Bob Smith', box: [0, 0, 2000, 10] },                      // out of range
+      { name: 'Bob Smith', box: [0.01, 0.10, 0.03, 0.1356] },            // chat list, 32 x 32, last
+    ] } : {}) },
+    frames: async (q) => { frameAsks.push(q); return [{ buf: jpeg, time: T(6), frame: 11 }]; },
+    crop: async (buf, box) => { crops.push(box); return new Uint8Array([0xff, 0xd8, crops.length]); },
+  };
+  await createEngager(host).pass(st9, [], { source: 'ai_live', sessionId: 'sess-9' });
+  const id = st9.people.find((p) => p.name === 'Bob Smith')?.identities[0];
+  ok(frameAsks.length === 1 && frameAsks[0].sessionId === 'sess-9' && frameAsks[0].platform === 'facebook.com' && frameAsks[0].time === T(5),
+    `profile pictures: frames are asked for with the session id (${JSON.stringify(frameAsks[0] ?? null)})`);
+  ok(crops.length === 1 && crops[0].l === 0.80 && crops[0].r === 0.86 && id?.avatar?.frame === 11 && id.avatar_candidates.length === 1,
+    `profile pictures: several boxes for one person crop once, from the biggest square one (${JSON.stringify(crops)})`);
 }

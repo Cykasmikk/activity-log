@@ -152,7 +152,8 @@ export async function startServer(cfg, {
     log: apiLog,
     // pictures taken since the model's previous look show the app it has just named
     // (app, and the window and address too where the row only has the share's generic title)
-    relabel: (from, to, seen) => relabelScreens(db, from, to, seen),
+    // (the recent pictures kept in memory for the AI too, so they agree with the saved rows)
+    relabel: async (from, to, seen) => { events?.relabelFrames(from, to, seen); return relabelScreens(db, from, to, seen); },
   }) : null;
   async function capture(request, st, { noteFrame }) {
     if (!st.recording) return json(409, { error: 'not recording' });
@@ -170,7 +171,9 @@ export async function startServer(cfg, {
     const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
     reader?.frame(buf, now, title, text);
     const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: title, text };
-    noteFrame({ buf, time: now, app: ev.app, window: ev.window, url: reader?.url() ?? undefined });     // for profile pictures
+    // for profile pictures and reading sent messages. With the screen reader on, the app and address it last named
+    // belong to an earlier picture: this one stays the share's until the reader looked at it (relabelFrames).
+    noteFrame({ buf, time: now, app: reader ? APP : ev.app, window: title, text });
     if (st.screenshots) {
       const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
       await db.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
