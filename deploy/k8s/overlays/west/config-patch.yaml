@@ -12,3 +12,6 @@ data:
   OIDC_REDIRECT_URI: https://activity-west.corp.internal/auth/callback
   AI_BASE_URL: https://litellm.west.corp.internal/v1                 # regional LiteLLM (vLLM behind it)
   AI_ALLOWED_HOSTS: litellm.west.corp.internal                       # the only AI endpoint this region may call
+  S3_ENDPOINT: https://objectstorage.west.corp.internal              # Oracle Object Storage S3 Compatibility API (private endpoint)
+  S3_BUCKET: activity-log-west                                        # this region's bucket: data stays in region
+  S3_REGION: us-phoenix-1                                             # OCI region identifier the requests are signed for

@@ -70,7 +70,8 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     `aud`, `exp`/`nbf`/`iat` with 60 s skew, required groups, JWKS refetch on unknown `kid` with a cooldown.
 17. Production regions (`REGION=east|central|west`) require sign-in and enforce the AI egress policy
     (`AI_ALLOWED_HOSTS`; link-local/metadata addresses are always refused). Keep it that way.
-18. `/healthz` (liveness) and `/readyz` (database + OIDC ready + not draining) are the only unauthenticated routes.
+18. `/healthz` (liveness) and `/readyz` (database + OIDC ready + Object Storage bucket when S3 is on + not
+    draining) are the only unauthenticated routes.
 
 ### Network egress
 19. **Zero public egress.** MUST NOT add references to or calls to public SaaS AI (OpenAI, Anthropic API,
@@ -97,13 +98,32 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     ApplicationSet/AppProject, `source.toolkit.fluxcd.io/v1` GitRepository, `kustomize.toolkit.fluxcd.io/v1`
     Kustomization, `route.openshift.io/v1` Route.
 24. **Three regions**: `deploy/k8s/overlays/{east,central,west}`. Region-specific values (REGION, hosts,
-    OIDC client/redirect, LiteLLM endpoint + allow-list, VirtualService host, secret paths, egress CIDRs) live
-    **only** in overlays. Anything in `deploy/k8s/base` must render and validate for all three.
+    OIDC client/redirect, LiteLLM endpoint + allow-list, Object Storage endpoint/bucket/S3_REGION, VirtualService
+    host, secret paths, egress CIDRs) live **only** in overlays. Anything in `deploy/k8s/base` must render and validate for all three.
 25. **GitOps only.** Clusters change through git (Argo CD *or* Flux per region, never both). MUST NOT run
     `kubectl apply`/`oc apply` against clusters, and MUST NOT run `kubectl ... --dry-run` either: it still
     contacts whatever cluster the current kube context points at. Validate offline with `kustomize build`.
     CI pins images with `kustomize edit set image <name>=<name>:<sha>@<digest>`; that rewrites the overlay's
     `kustomization.yaml` and drops its comments, so keep explanations in the patch files or this document.
+
+### Data segregation and durable storage
+26. **Access control lives in the store.** With `OIDC_MODE=oidc|proxy` every request runs as one user through
+    `store.forActor({ sub, name, holdingGroups, admin })` (`web/sqlite-db.mjs`). Sessions are private to their
+    owner; readable by members of the holding groups they are shared with (read-only) and by
+    `OIDC_ADMIN_GROUPS`; written, deleted, rebuilt or re-shared only by the owner or an admin (`403`);
+    unreadable = `undefined`/`404`, never a hint it exists. MUST NOT bypass `forActor` in multi-user paths or
+    read another user's events, frames or recording state. Holding groups come only from
+    `holdingGroupsOf()` / `isAdminUser()` in `web/config.mjs` (`SECURITY_GROUP_PREFIX`, `SECURITY_GROUPS`,
+    `OIDC_ADMIN_GROUPS`): directory-wide groups (All-Staff) must never become data-holding groups. Single-user
+    modes (`none`, `basic`) and the other flavours stay exactly as before (owner `local`, sharing `501`).
+27. **Oracle Object Storage only through `web/s3-store.mjs`** (S3 Compatibility API, our own SigV4 on
+    `node:crypto` + `fetch`; MUST NOT add an AWS/OCI SDK). Every request: path style, RFC 3986 keys, real
+    `x-amz-content-sha256` (never `UNSIGNED-PAYLOAD`), every `x-amz-meta-*` header signed (lowercase keys,
+    ASCII values; Oracle answers 403 otherwise). MUST NOT send `x-amz-tagging` / object tagging (Oracle doesn't
+    support it). Keys go through `ownerPrefix()`: no raw user id, `/` or `..` from user data in a key. Per
+    region: its own `S3_ENDPOINT` (internal / private endpoint, `*.corp.internal` placeholders), bucket,
+    `S3_REGION`, ExternalSecret path `activity-log/<region>/objectstorage` and egress NetworkPolicy
+    `activity-log-egress-objectstorage` (TCP 443 to that CIDR only). S3 credentials only in the ExternalSecret.
 
 ## 3. Layout
 
@@ -115,7 +135,8 @@ session-format.mjs      session file format               sp-viewer.mjs    Windo
 extension/              browser extension recorder        windows/         Windows installer
 web/server.mjs          web container server (probes, auth gate, JSON logs, graceful shutdown)
 web/config.mjs          validated env config              web/logger.mjs   JSON logger + redaction
-web/auth.mjs            none | basic | proxy | oidc        web/sqlite-db.mjs  SQLite store
+web/auth.mjs            none | basic | proxy | oidc        web/sqlite-db.mjs  SQLite store (owners, forActor, S3 sync)
+web/s3-store.mjs        Oracle Object Storage (S3 API, SigV4)
 web/Dockerfile          OpenShift/VKS image               web/compose.yaml   local docker compose
 deploy/k8s/base         StatefulSet, Service, ConfigMap, ExternalSecret, PDB, NetworkPolicies, Istio
 deploy/k8s/components/vks   VKS/VCF securityContext       deploy/k8s/overlays/{east,central,west}
@@ -123,7 +144,8 @@ deploy/gitops/argocd    AppProject + ApplicationSet       deploy/gitops/flux   G
 .gitlab-ci.yml          lint → test → security → build → deploy
 build/build.mjs         builds dist/ and enforces parity  test/              unit, flavour and parity tests
 docs/jira-onboarding.md onboarding epic + stories         .env.example / .npmrc.example  templates (no secrets)
-docs/architecture.md    Mermaid diagrams (flavours, runtime, OIDC, egress, CI/GitOps, regions)   CHANGELOG.md  Keep a Changelog
+docs/architecture.md    Mermaid diagrams (flavours, runtime, OIDC, egress, CI/GitOps, regions, security-group
+                        segregation, SQLite + Object Storage)                                  CHANGELOG.md  Keep a Changelog
 ```
 
 ## 4. Verify before you finish (run all; every one must exit 0)
@@ -134,6 +156,8 @@ node test/unit/engage.mjs                     # engagements, people, AI summary
 node test/unit/web-enterprise.mjs             # web container characterization, logger, config
 node test/unit/auth-and-ai.mjs                # OIDC/proxy/basic, hardened server, AI retry + egress
 node test/unit/deploy-manifests.mjs           # Dockerfile, overlays, Istio/GitOps/CI policy checks
+node test/unit/s3-and-segregation.mjs         # security groups, S3 SigV4 vs a mock Oracle S3, per-user isolation, sharing
+node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a real browser (needs Chromium)
 kustomize build deploy/k8s/overlays/east   > /dev/null
 kustomize build deploy/k8s/overlays/central > /dev/null
 kustomize build deploy/k8s/overlays/west   > /dev/null
@@ -154,4 +178,6 @@ docker run --rm --user 1000680000:0 --read-only --tmpfs /tmp --cap-drop ALL --se
 - No new runtime dependency, no public egress, no secret, no `console.*` in enterprise modules.
 - New behaviour has tests next to the existing ones (`test/unit/*.mjs`, registered in `test/run.mjs`).
 - New settings: `web/config.mjs` + `.env.example` + ConfigMap/ExternalSecret + overlays where regional.
+- Multi-user changes keep the single-user flavours identical (parity) and are covered in
+  `test/unit/s3-and-segregation.mjs` / `test/ui/segregation.mjs`.
 - Report honestly what you ran and what you did not (e.g. no cluster access, no real IdP).

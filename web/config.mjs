@@ -41,7 +41,7 @@
 // Durable storage on Oracle Object Storage through its S3 Compatibility API (all opt-in: with none of these set,
 // S3 is off and SQLite alone is used, exactly as before). S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and
 // S3_SECRET_ACCESS_KEY are needed together:
-//   S3_ENDPOINT           https:// origin, e.g. https://<namespace>.compat.objectstorage.<oci-region>.oraclecloud.com
+//   S3_ENDPOINT           https:// origin, e.g. https://objectstorage.<region>.corp.internal (the region's private S3 Compatibility endpoint)
 //                         (http:// only for localhost). Never a link-local / cloud metadata address.
 //   S3_BUCKET             bucket name (3-63 of a-z 0-9 . -)
 //   S3_REGION             the region requests are signed for (default us-ashburn-1 with REGION=local, else REGION;

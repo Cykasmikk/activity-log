@@ -45,11 +45,15 @@ or a trusted proxy), `/healthz` and `/readyz` probes, JSON logs with request and
 graceful shutdown, and an AI egress policy that keeps activity data on approved LiteLLM endpoints.
 It runs on OpenShift (restricted-v2) or VKS/VCF behind Istio, in three regions, delivered by
 GitLab CI → Harbor → Argo CD or Flux.
+With sign-in, each person's activity and sessions are kept apart: sessions are private to their owner
+and can be shared read-only with PingIdentity security groups (admins and auditors see everything).
+Finished sessions can be kept durably in each region's Oracle Object Storage bucket (S3 Compatibility
+API, signed with SigV4 by the container itself: still no runtime dependencies).
 
 | Document | What's in it |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | Diagrams: the shared core, the web container runtime, sign-in, AI egress, shutdown, CI/GitOps and the regional topology |
-| [web/README.md](web/README.md) | Running the web container, every setting, sign-in modes, probes, building the image, deploying to the regions |
+| [docs/architecture.md](docs/architecture.md) | Diagrams: the shared core, the web container runtime, sign-in, AI egress, shutdown, CI/GitOps, the regional topology, security-group data segregation and hybrid SQLite + Oracle Object Storage |
+| [web/README.md](web/README.md) | Running the web container, every setting, sign-in modes, data segregation and sharing, Oracle Object Storage, probes, building the image, deploying to the regions |
 | [docs/jira-onboarding.md](docs/jira-onboarding.md) | Onboarding epic and stories (Harbor, Artifactory, PingIdentity, clusters, Istio, LiteLLM, GitLab + GitOps, sign-off) |
 | [AGENTS.md](AGENTS.md) | Rules and verification commands for AI coding agents working on this repo |
 | [CHANGELOG.md](CHANGELOG.md) | What changed |

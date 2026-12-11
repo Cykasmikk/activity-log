@@ -11,6 +11,8 @@ link the diagram boxes to the source.
 - [5. Graceful shutdown](#5-graceful-shutdown)
 - [6. Build, delivery and the three regions](#6-build-delivery-and-the-three-regions)
 - [7. Inside one region](#7-inside-one-region)
+- [8. Data segregation: PingIdentity security groups](#8-data-segregation-pingidentity-security-groups)
+- [9. Hybrid storage: SQLite + Oracle Object Storage](#9-hybrid-storage-sqlite--oracle-object-storage)
 
 ## 1. Four flavours, one core
 
@@ -94,7 +96,7 @@ flowchart TB
   subgraph POD["activity-log pod: UID from OpenShift, group 0, read-only root filesystem"]
     direction TB
     P{"/healthz or /readyz?"}
-    PR["probes: no Host or auth check<br/>/healthz: 200 ok + region<br/>/readyz: SQLite SELECT 1 + OIDC ready + not draining"]
+    PR["probes: no Host or auth check<br/>/healthz: 200 ok + region<br/>/readyz: SQLite SELECT 1 + OIDC ready + not draining<br/>+ Object Storage bucket answers (HEAD, cached 5 s) when S3 is on"]
     HG["Host check (AL_HOSTS)<br/>DNS-rebinding guard"]
     AR{"/auth/* ?"}
     AUTHR["web/auth.mjs routes<br/>/auth/login · callback · logout · me"]
@@ -102,6 +104,7 @@ flowchart TB
     DENY["401 or 403<br/>HTML GET → 302 /auth/login"]
     API{"/api/* ?"}
     CSRF["state-changing calls need X-SP-Viewer: 1<br/>body size caps"]
+    RT["per-user runtime (oidc, proxy)<br/>store.forActor(actor): own events, frames,<br/>recording state; sessions by access rules"]
     EAPI["event-api.mjs + ai-service.mjs"]
     DB[("SQLite on the /data PVC")]
     OUT["response<br/>500 → error + requestId only<br/>/api/status adds account for signed-in browsers"]
@@ -112,7 +115,7 @@ flowchart TB
     AR -- no --> AG
     AG -- no --> DENY
     AG -- ok --> API
-    API -- yes --> CSRF --> EAPI
+    API -- yes --> CSRF --> RT --> EAPI
     EAPI --> DB
     EAPI --> OUT
     API -- no --> ST
@@ -122,6 +125,7 @@ flowchart TB
   K --> P
   AUTHR -- "discovery, JWKS, token" --> IDP["PingFederate (on-prem)"]
   EAPI -- "validateUrl + trace headers" --> LL["regional LiteLLM → vLLM"]
+  DB -. "ended / shared sessions (background)" .-> OS[("Oracle Object Storage<br/>S3 Compatibility API")]
 ```
 
 Every line the pod writes is NDJSON on stdout (`ts`, `level`, `service`, `region`, `request_id`,
@@ -216,7 +220,8 @@ sequenceDiagram
   S->>S: server.close(), close idle keep-alive sockets
   S->>S: wait for in-flight requests until AL_SHUTDOWN_GRACE_MS
   S->>S: close remaining sockets, stop OIDC key refresh and timers
-  S->>D: snapshot the active recording session
+  S->>D: snapshot every user's active recording session
+  S->>S: wait for pending Object Storage copies (db.flushS3, within the grace period)
   S->>D: close (WAL checkpointed)
   S-->>K: exit 0, within terminationGracePeriodSeconds 30
 ```
@@ -295,7 +300,7 @@ flowchart TB
     PVC[("PVC /data 20 Gi RWO<br/>SQLite")]
     TMP[("emptyDir /tmp")]
     CM["ConfigMap activity-log-config"]
-    ES["ExternalSecret → Secret activity-log-secrets<br/>OIDC_CLIENT_SECRET, AL_SESSION_SECRET, AI_API_KEY"]
+    ES["ExternalSecret → Secret activity-log-secrets<br/>OIDC_CLIENT_SECRET, AL_SESSION_SECRET, AI_API_KEY,<br/>S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY"]
     CA["ConfigMap corp-ca-bundle (optional)<br/>NODE_EXTRA_CA_CERTS"]
   end
 
@@ -309,11 +314,97 @@ flowchart TB
   STORE[("ClusterSecretStore<br/>corp-secret-store")] --> ES
   SS -- "egress 443/9031" --> IDP["PingFederate"]
   SS -- "egress 4000/443" --> LLM["LiteLLM (ai-platform) → vLLM"]
+  SS -- "egress 443 (SigV4)" --> OSS[("Oracle Object Storage<br/>bucket activity-log-REGION")]
   SS -- "53" --> DNS["cluster DNS"]
 ```
 
 Why `replicas: 1` and a StatefulSet: SQLite is single-writer on a ReadWriteOnce volume. Scaling out
-needs a database change approved by the owner (see [AGENTS.md](../AGENTS.md) rule 22).
+needs a database change approved by the owner (see [AGENTS.md](../AGENTS.md) rule 22). Object Storage
+is a durable copy of finished sessions, not a second writer: it doesn't change that.
+
+## 8. Data segregation: PingIdentity security groups
+
+With sign-in as a person (`OIDC_MODE=oidc` or `proxy`) every row in SQLite has an owner (the user's
+`sub`) and each request runs as that user: `store.forActor(actor)` in `web/sqlite-db.mjs` enforces the
+rules below inside the store, not in the routes. The single-user modes (`none`, `basic`) keep the one
+`local` owner and behave exactly as the other flavours.
+
+```mermaid
+flowchart TB
+  TOK["Signed-in user from PingFederate<br/>sub, name, groups claim (or OIDC_GROUPS_HEADER)"]
+  REQ{"in OIDC_REQUIRED_GROUPS?"}
+  NO["403: not allowed in"]
+  HG["holdingGroupsOf(groups)<br/>groups starting with SECURITY_GROUP_PREFIX (al-holding-)<br/>or listed in SECURITY_GROUPS<br/>All-Staff and other directory-wide groups never qualify"]
+  AD["isAdminUser(groups)<br/>member of OIDC_ADMIN_GROUPS (al-admins)"]
+  ACT["actor = { sub, name, holdingGroups, admin }<br/>worked out again on every request:<br/>group changes in Ping apply at once"]
+  POOL["per-user runtime (LRU past 200 users;<br/>never one still recording)<br/>own recorder state, screen reader, event API"]
+  TOK --> REQ
+  REQ -- no --> NO
+  REQ -- yes --> HG & AD
+  HG --> ACT
+  AD --> ACT
+  ACT --> POOL --> ST["store.forActor(actor)"]
+
+  ST --> OWN["events, frames, recording state:<br/>only the actor's own"]
+  ST --> SESS{"a session"}
+  SESS -- "owner = actor" --> RW["read + write<br/>rename, delete, edit engagements,<br/>rebuild AI, change sharing"]
+  SESS -- "actor is admin" --> RWA["read + write (access: admin)"]
+  SESS -- "visibility group and a shared group<br/>is one of the actor's holding groups" --> RO["read-only (access: shared)<br/>view, export, Ask AI<br/>writes → 403"]
+  SESS -- "anything else" --> HIDE["not found (404)<br/>no hint it exists"]
+```
+
+- **Private by default.** A new session belongs to whoever recorded it and only they (and admins) see it.
+- **Sharing is explicit.** `POST /api/sessions/<id>/sharing {"shared_groups": [...]}` by the owner or an
+  admin; a non-admin can only share with holding groups they are in; `[]` makes it private again. The
+  change is logged as `session_sharing_updated`. Peers get read-only access; screenshots of a shared
+  session are readable through that session only.
+- **Admins** (`OIDC_ADMIN_GROUPS`) read and manage every session, and when it is set only they may change
+  Settings › AI model (`POST /api/ai`).
+- **Exports never carry access data**: the `.json` and `.txt` files are the same as in every other flavour.
+
+## 9. Hybrid storage: SQLite + Oracle Object Storage
+
+SQLite on the pod's volume is the hot store (live recording, every user's raw activity). When
+`S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` are set, ended, finalized or
+shared sessions and the screenshots they keep are copied to the region's Oracle Object Storage bucket
+through its S3 Compatibility API (`web/s3-store.mjs`, `node:crypto` + `fetch`, no SDK).
+
+```mermaid
+sequenceDiagram
+  participant U as owner (browser)
+  participant S as web/server.mjs + sqlite-db.mjs
+  participant D as SQLite (/data)
+  participant O as Oracle Object Storage (S3 API)
+  U->>S: Stop / rename / share
+  S->>D: write session (owner, visibility, shared_groups)
+  S-->>U: 200 at once
+  Note over S,O: background queue, one session at a time, later saves coalesce
+  S->>O: PUT frames/FRAME_ID.jpg (only new ones)
+  S->>O: PUT session.json (envelope: owner, owner_name, visibility, shared_groups, session)
+  Note over S,O: every request AWS SigV4 signed · x-amz-content-sha256 = real SHA-256<br/>x-amz-meta-owner / -visibility / -security-groups / -region all signed (stored as opc-meta-*)<br/>never x-amz-tagging (Oracle does not support object tagging) · ≤ 2 retries on 429/5xx
+  U->>S: Delete
+  S->>D: delete
+  S->>O: DELETE the session's objects
+  Note over S,O: start-up on a fresh volume
+  S->>O: ListObjectsV2 (paginated) + GET session.json
+  S->>D: hydrateFromS3: sessions with owner and sharing restored
+  Note over S,O: /readyz: HEAD bucket, cached 5 s · SIGTERM: flushS3 within the grace period
+```
+
+Object keys never contain a raw user id, a `/` or `..` from user data:
+
+```
+<S3_PREFIX>/<REGION>/users/<slug>-<first 12 hex of sha256(sub)>/sessions/<session id>/session.json
+<S3_PREFIX>/<REGION>/users/<slug>-<first 12 hex of sha256(sub)>/sessions/<session id>/frames/<frame id>.jpg
+```
+
+Who may read a session is decided by `session.json` (and SQLite), not by object metadata: the
+`x-amz-meta-*` values are for operators and audit. A `session.json` whose owner doesn't match its
+folder is skipped when restoring. Each region has its own bucket, credentials (ExternalSecret
+`activity-log/REGION/objectstorage`) and egress rule (`activity-log-egress-objectstorage`, HTTPS only), so
+sessions stay in their region. If Object Storage is unreachable, saves still succeed in SQLite (a warning
+is logged and the copy is retried on the session's next save), while `/readyz` answers 503 with
+`checks.s3: false` so the platform sees the dependency is down.
 
 Related: [web/README.md](../web/README.md) (settings and running it),
 [docs/jira-onboarding.md](jira-onboarding.md) (platform onboarding stories),

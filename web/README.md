@@ -6,8 +6,10 @@ dialog). The page sends a picture whenever the view changes, the container reads
 everything shows up in the same Timeline, Actions and Sessions as the other versions.
 Settings › *What this version can do* lists the differences.
 
-For enterprise use it signs people in with PingIdentity, answers Kubernetes probes, writes JSON
-logs, shuts down cleanly and only sends activity to approved AI endpoints. Diagrams:
+For enterprise use it signs people in with PingIdentity, keeps each person's activity and sessions
+apart (sharing them read-only with PingIdentity security groups), keeps finished sessions durably in
+Oracle Object Storage, answers Kubernetes probes, writes JSON logs, shuts down cleanly and only sends
+activity to approved AI endpoints. Diagrams:
 [docs/architecture.md](../docs/architecture.md).
 
 ## Run it on your machine
@@ -131,6 +133,52 @@ or private-network host), unless `AI_ALLOW_EXTERNAL=1`. Link-local and cloud-met
 AI calls carry the request's trace headers (`x-request-id`, `traceparent`, `b3`, `x-b3-*`, …) and
 are retried at most twice, with backoff and jitter, on 429/502/503/504.
 
+### Data segregation (PingIdentity security groups)
+
+When people sign in as themselves (`OIDC_MODE=oidc` or `proxy`), each person has their own activity,
+screenshots, recording and sessions. Sessions are **private to their owner** until the owner shares them
+with one or more *holding groups*: members of those groups can view, export and Ask AI about them
+(read-only); renaming, deleting, editing engagements, rebuilding the AI summary and changing sharing stay
+with the owner and admins (`403` for anyone else; sessions you can't read answer `404`). With `none` or
+`basic` sign-in there is one shared owner and nothing changes.
+
+| Variable | Default | |
+|---|---|---|
+| `SECURITY_GROUP_PREFIX` | *(empty)* | Ping groups starting with this are holding groups, e.g. `al-holding-` (the overlays' placeholder) |
+| `SECURITY_GROUPS` | *(empty)* | Comma-separated allow-list of holding groups (a group matching either this or the prefix counts). With neither set, every group the user has except `OIDC_REQUIRED_GROUPS` and `OIDC_ADMIN_GROUPS`. Set one of them in production so directory-wide groups such as All-Staff never become holding groups. |
+| `OIDC_ADMIN_GROUPS` | *(empty)* | Comma-separated Ping groups whose members read and manage every session (admins, auditors). When set, only they may change Settings › AI model. |
+
+Share from the Sessions tab (*Share*, then tick groups) or with
+`POST /api/sessions/<id>/sharing {"shared_groups":["al-holding-alpha"]}` (`[]` makes it private again;
+a non-admin can only pick groups they are in). Each change is logged as `session_sharing_updated`.
+Group membership is read from the token (or `OIDC_GROUPS_HEADER`) on every request, so changes in
+PingFederate apply at the next request. Downloaded `.json` / `.txt` files never include owner or sharing
+information.
+
+### Durable storage (Oracle Object Storage)
+
+Optional. With these set, ended, finalized and shared sessions and the screenshots they keep are copied to
+an Oracle Object Storage bucket through its **S3 Compatibility API**, and a fresh volume restores them
+(with owner and sharing) at start-up. SQLite stays the live store. The four marked *required* go
+together: set all or none.
+
+| Variable | Default | |
+|---|---|---|
+| `S3_ENDPOINT` | *(empty)* | *Required.* `https://` origin of the region's S3 Compatibility endpoint (its private endpoint inside the corporate network); no path, user name or password. `http://` only for `localhost`. Link-local and cloud-metadata addresses are refused. |
+| `S3_BUCKET` | *(empty)* | *Required.* Bucket name (3–63 of `a-z 0-9 . -`), one per region |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | *(empty)* | *Required.* An OCI Customer Secret Key, from the secret store (ExternalSecret), never in the ConfigMap. Never logged. |
+| `S3_REGION` | `us-ashburn-1` locally, else `REGION` | The OCI region identifier requests are signed for (e.g. `us-ashburn-1`); a production region without it gets a warning |
+| `S3_PREFIX` | `activity-log` | Key prefix inside the bucket |
+| `S3_FORCE_PATH_STYLE` | `1` | `1` = `https://endpoint/<bucket>/<key>` (what Oracle expects); `0` = virtual-hosted |
+
+How it talks to Oracle: every request is AWS SigV4 signed with a real `x-amz-content-sha256`; metadata
+travels as `x-amz-meta-owner`, `-visibility`, `-security-groups` and `-region` (stored by Oracle as
+`opc-meta-*`), all signed; object tagging (`x-amz-tagging`) is never used because Oracle doesn't support it.
+Keys are `<S3_PREFIX>/<REGION>/users/<name-slug>-<12 hex of sha256(sub)>/sessions/<id>/session.json` and
+`…/frames/<frame>.jpg`: no raw user id. Copies run in the background; if Object Storage is down, saves
+still succeed in SQLite and the copy is retried on the session's next save. Layout and flow:
+[docs/architecture.md §9](../docs/architecture.md#9-hybrid-storage-sqlite--oracle-object-storage).
+
 ## Operating it
 
 **Probes.** Neither needs a host name or sign-in, so kubelet and the mesh can call them by pod IP.
@@ -138,14 +186,15 @@ are retried at most twice, with backoff and jitter, on 429/502/503/504.
 | Path | Meaning | Answer |
 |---|---|---|
 | `GET /healthz` | Liveness: the process is serving | `200 {"ok":true,"region":"east"}` |
-| `GET /readyz` | Readiness: SQLite answers `SELECT 1`, OIDC discovery and keys are loaded, not shutting down | `200 {"ok":true,"region":…,"checks":{"db":true,"auth":true,"draining":false}}`, else `503` |
+| `GET /readyz` | Readiness: SQLite answers `SELECT 1`, OIDC discovery and keys are loaded, not shutting down, and (when S3 is on) the bucket answers a signed `HEAD` (cached 5 s) | `200 {"ok":true,"region":…,"checks":{"db":true,"auth":true,"s3":true,"draining":false}}` (`s3` only when configured), else `503` |
 
 The image's `HEALTHCHECK` calls `/healthz` on `AL_PORT`.
 
 **Logs.** One JSON line per event on stdout: `ts`, `level`, `service` (`activity-log`), `region`,
 `request_id`, `trace_id`, `msg`, then details. One access line per request (polling paths at
 `debug`). Values under keys that look like passwords, secrets, tokens, cookies, authorization
-or API keys are replaced with `[REDACTED]`, and Bearer/Basic credentials inside strings are masked.
+API keys or access keys are replaced with `[REDACTED]`, and Bearer/Basic credentials and SigV4
+`Credential=` / `Signature=` values inside strings are masked.
 Every response carries `X-Request-Id` (the caller's, or a new one).
 
 **Errors.** A failure inside the server answers `500 {"error":"internal server error","requestId":"…"}`;
@@ -153,7 +202,8 @@ the details are only in the log line with that request id.
 
 **Shutdown.** On SIGTERM or SIGINT: `/readyz` turns `503`, new connections stop after a short
 delay (a third of `AL_SHUTDOWN_GRACE_MS`, at most 5 s), in-flight requests finish until
-`AL_SHUTDOWN_GRACE_MS`, the active recording is saved, and SQLite is closed with its WAL checkpointed.
+`AL_SHUTDOWN_GRACE_MS`, every user's active recording is saved, pending Object Storage copies are given
+the rest of the grace period, and SQLite is closed with its WAL checkpointed.
 Keep `AL_SHUTDOWN_GRACE_MS` plus the pod's preStop sleep under `terminationGracePeriodSeconds`.
 
 **Opening it to other machines** (outside Kubernetes): set `AL_HOSTS` and a sign-in mode, change
@@ -189,14 +239,17 @@ SBOM) and pushed to Harbor with an immutable short-commit tag (see `.gitlab-ci.y
 ## Deploy to the three regions
 
 `deploy/k8s/base` holds everything common: ServiceAccount (no token), ConfigMap, ExternalSecret
-(`OIDC_CLIENT_SECRET`, `AL_SESSION_SECRET`, `AI_API_KEY` from the `corp-secret-store`
-ClusterSecretStore), a one-replica StatefulSet with a 20 Gi ReadWriteOnce volume (SQLite has one
+(`OIDC_CLIENT_SECRET`, `AL_SESSION_SECRET`, `AI_API_KEY`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` from
+the `corp-secret-store` ClusterSecretStore), a one-replica StatefulSet with a 20 Gi ReadWriteOnce volume (SQLite has one
 writer), Service, PodDisruptionBudget, default-deny NetworkPolicies, and Istio v1 resources
 (PeerAuthentication STRICT, AuthorizationPolicy, VirtualService, DestinationRule with `ISTIO_MUTUAL`).
 
 `deploy/k8s/overlays/{east,central,west}` set the regional values: `REGION`, `AL_HOSTS`, the OIDC
-client and redirect URI, the regional LiteLLM URL and `AI_ALLOWED_HOSTS`, the VirtualService host,
-secret paths, egress CIDRs and the image tag. Each has an optional OpenShift Route. For VKS/VCF,
+client and redirect URI, the regional LiteLLM URL and `AI_ALLOWED_HOSTS`, the region's Object Storage
+`S3_ENDPOINT`, `S3_BUCKET` and `S3_REGION`, the VirtualService host, secret paths
+(`activity-log/<region>/{oidc,session,litellm,objectstorage}`), egress CIDRs (PingFederate, LiteLLM and
+Object Storage, HTTPS only) and the image tag. The security-group settings (`SECURITY_GROUP_PREFIX`,
+`SECURITY_GROUPS`, `OIDC_ADMIN_GROUPS`) are in the base ConfigMap with placeholder group names. Each has an optional OpenShift Route. For VKS/VCF,
 enable `../../components/vks` in the overlay (it sets UID, GID and fsGroup 1001, which OpenShift
 otherwise assigns).
 
@@ -207,12 +260,14 @@ kustomize build deploy/k8s/overlays/east > /dev/null      # also central, west: 
 Clusters change only through git: `deploy/gitops/argocd` (AppProject + ApplicationSet over the
 three regions) **or** `deploy/gitops/flux` (GitRepository + one Kustomization per region), never
 both for one region. CI's deploy jobs pin the new image (`name:tag@digest`) in an overlay and
-commit it: east automatically, central and west by a manual job. Placeholders such as hosts, CIDRs and
-secret paths need real values first: see [docs/jira-onboarding.md](../docs/jira-onboarding.md).
+commit it: east automatically, central and west by a manual job. Placeholders such as hosts, CIDRs,
+Object Storage endpoints and buckets, group names and secret paths need real values first: see [docs/jira-onboarding.md](../docs/jira-onboarding.md).
 
 ## Privacy
 
-Everything stays in the container's volume. Pictures are read inside the container (tesseract).
+Everything stays in the container's volume, and, when Object Storage is configured, in the region's
+own bucket (finished and shared sessions with their kept screenshots). Pictures are read inside the
+container (tesseract).
 With an AI model connected, the screen reader, Engagement, AI summary and Ask AI send what they
 need (shared pictures, action lines, screen text) to that model, and nothing anywhere else. In a
 production region the egress policy limits that model to the approved endpoints. Anything visible

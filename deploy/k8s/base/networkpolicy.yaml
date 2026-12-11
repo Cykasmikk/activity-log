@@ -1,6 +1,7 @@
 # Zero trust inside the namespace: deny everything, then allow only what Activity Log needs.
 # Kubernetes NetworkPolicies add up, so each allowance is its own object; overlays replace the
-# region-specific CIDRs (PingIdentity, LiteLLM) by patching activity-log-egress-oidc / -egress-ai.
+# region-specific CIDRs (PingIdentity, LiteLLM, Oracle Object Storage) by patching activity-log-egress-oidc,
+# -egress-ai and -egress-objectstorage.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -108,5 +109,24 @@ spec:
     - to:
         - ipBlock:
             cidr: 192.0.2.20/32                # placeholder (TEST-NET-1): replaced by each overlay
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# Oracle Object Storage (S3 Compatibility API) for durable sessions: HTTPS to the regional endpoint only
+# (its private endpoint / FastConnect VIP). CIDR per region (overlay patch).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: activity-log-egress-objectstorage
+  namespace: activity-log
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: activity-log
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.30/32                # placeholder (TEST-NET-1): replaced by each overlay
       ports:
         - { protocol: TCP, port: 443 }

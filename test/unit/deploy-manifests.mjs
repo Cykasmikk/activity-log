@@ -10,10 +10,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, aiHostAllowed } from '../../web/config.mjs';
+import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser } from '../../web/config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REGIONS = ['east', 'central', 'west'];
+// each region's Oracle Cloud region identifier (S3_REGION) and Object Storage egress placeholder CIDR
+const OCI_REGION = { east: 'us-ashburn-1', central: 'us-chicago-1', west: 'us-phoenix-1' };
+const S3_CIDR = { east: '192.0.2.31/32', central: '192.0.2.32/32', west: '192.0.2.33/32' };
+const SECRETS = ['OIDC_CLIENT_SECRET', 'AL_SESSION_SECRET', 'AI_API_KEY', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'];
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
 const skip = (m) => console.log(`SKIP  ${m}`);
@@ -80,30 +84,41 @@ for (const r of REGIONS) {
   rendered[r] = yaml;
   const docs = docsOf(yaml);
   const kinds = docs.map((d) => d.kind).sort().join(',');
-  ok(kinds === 'AuthorizationPolicy,ConfigMap,DestinationRule,ExternalSecret,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,PeerAuthentication,PodDisruptionBudget,Service,Service,ServiceAccount,StatefulSet,VirtualService',
-    `${r}: the expected 16 objects (${docs.length})`);
+  ok(kinds === 'AuthorizationPolicy,ConfigMap,DestinationRule,ExternalSecret,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,PeerAuthentication,PodDisruptionBudget,Service,Service,ServiceAccount,StatefulSet,VirtualService',
+    `${r}: the expected 17 objects (${docs.length})`);
   const API = { AuthorizationPolicy: 'security.istio.io/v1', PeerAuthentication: 'security.istio.io/v1', VirtualService: 'networking.istio.io/v1', DestinationRule: 'networking.istio.io/v1',
     ExternalSecret: 'external-secrets.io/v1beta1', StatefulSet: 'apps/v1', PodDisruptionBudget: 'policy/v1', NetworkPolicy: 'networking.k8s.io/v1', Service: 'v1', ConfigMap: 'v1', ServiceAccount: 'v1' };
   const wrongApi = docs.filter((d) => API[d.kind] !== d.apiVersion).map((d) => `${d.kind}=${d.apiVersion}`);
   ok(!wrongApi.length && !/istio\.io\/v1(alpha|beta)/.test(yaml), `${r}: pinned API versions, Istio v1 only${wrongApi.length ? ` (${wrongApi})` : ''}`);
   ok(docs.every((d) => d.namespace === 'activity-log'), `${r}: everything in namespace activity-log`);
-  ok(!/REGION|0\.0\.0\.0\/0/.test(yaml.replace(/^ {2}REGION: \w+$/m, '')), `${r}: no unreplaced REGION placeholders and no 0.0.0.0/0`);
+  ok(!/\bREGION\b|0\.0\.0\.0\/0/.test(yaml.replace(/^ {2}REGION: \w+$/m, '')), `${r}: no unreplaced REGION placeholders and no 0.0.0.0/0`);
 
   // the ConfigMap must actually start the server (web/config.mjs), as production in this region
   const cm = dataOf(find(docs, 'ConfigMap', 'activity-log-config'));
   ok(!Object.keys(cm).some((k) => /SECRET|PASSWORD|API_KEY|TOKEN/.test(k)), `${r}: no secrets in the ConfigMap (${Object.keys(cm).length} keys)`);
   let cfg = null, err = null;
-  try { cfg = loadConfig({ ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key' }); } catch (e) { err = e; }
+  try { cfg = loadConfig({ ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key', S3_SECRET_ACCESS_KEY: 'test-only-secret-key' }); } catch (e) { err = e; }
   ok(!!cfg, `${r}: ConfigMap + secrets pass web/config.mjs${err ? `: ${err.message}` : ''}`);
   if (cfg) {
     ok(cfg.region === r && cfg.production && cfg.auth.mode === 'oidc' && cfg.port === 8080 && cfg.host === '0.0.0.0' && cfg.dataDir === '/data', `${r}: REGION=${r}, production, OIDC, 0.0.0.0:8080, /data`);
     ok(cfg.hosts.includes(`activity-${r}.corp.internal`) && cfg.auth.redirectUri === `https://activity-${r}.corp.internal/auth/callback` && cfg.auth.clientId === `activity-log-${r}`, `${r}: host, redirect URI and OIDC client are regional`);
     ok(cfg.ai.egress.enforce && !cfg.ai.egress.allowExternal && aiHostAllowed(cfg.ai.defaults.baseUrl, cfg.ai.egress) && cfg.ai.defaults.baseUrl.includes(`.${r}.`), `${r}: regional LiteLLM endpoint inside the enforced egress allow-list`);
     ok(cfg.ai.defaults.local === false && cfg.warnings.length === 0, `${r}: no config warnings (${cfg.warnings.join('; ')})`);
+    // Oracle Object Storage: on, regional, internal, path style; secrets only from the ExternalSecret
+    const s3 = cfg.s3;
+    ok(!!s3 && s3.endpoint === `https://objectstorage.${r}.corp.internal` && s3.bucket === `activity-log-${r}` && s3.region === OCI_REGION[r] && s3.keyRegion === r
+      && s3.prefix === 'activity-log' && s3.forcePathStyle === true, `${r}: S3 storage is the region's endpoint, bucket and OCI region (${s3 ? `${s3.endpoint} ${s3.bucket} ${s3.region}` : 'off'})`);
+    ok(!!s3 && new URL(s3.endpoint).hostname.endsWith('.corp.internal') && !/oraclecloud\.com|amazonaws\.com/.test(yaml), `${r}: Object Storage endpoint is internal (no public cloud hostname in the manifests)`);
+    ok(!('S3_ACCESS_KEY_ID' in cm) && !('S3_SECRET_ACCESS_KEY' in cm), `${r}: S3 credentials are not in the ConfigMap`);
+    // data segregation: holding groups by prefix, admins separate, directory-wide groups never hold data
+    ok(cfg.access.groupPrefix === 'al-holding-' && cfg.access.groups.length === 0 && cfg.access.adminGroups.join() === 'al-admins'
+      && holdingGroupsOf(['All-Staff', 'activity-log-users', 'al-holding-alpha', 'al-admins'], cfg).join() === 'al-holding-alpha'
+      && isAdminUser(['al-admins'], cfg) && !isAdminUser(['al-holding-alpha', 'All-Staff'], cfg), `${r}: security groups: al-holding-* hold data, al-admins administer, All-Staff ignored`);
   }
   const es = find(docs, 'ExternalSecret').text;
-  ok(['OIDC_CLIENT_SECRET', 'AL_SESSION_SECRET', 'AI_API_KEY'].every((k) => es.includes(`secretKey: ${k}`)) && (es.match(new RegExp(`key: activity-log/${r}/`, 'g')) ?? []).length === 3
-    && /kind: ClusterSecretStore/.test(es), `${r}: ExternalSecret pulls the 3 secrets from this region's paths`);
+  ok(SECRETS.every((k) => es.includes(`secretKey: ${k}`)) && (es.match(/secretKey: /g) ?? []).length === SECRETS.length && (es.match(new RegExp(`key: activity-log/${r}/`, 'g')) ?? []).length === SECRETS.length
+    && /kind: ClusterSecretStore/.test(es), `${r}: ExternalSecret pulls the ${SECRETS.length} secrets from this region's paths`);
+  ok((es.match(new RegExp(`key: activity-log/${r}/objectstorage\\n\\s+property: (access_key_id|secret_access_key)`, 'g')) ?? []).length === 2, `${r}: S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY come from activity-log/${r}/objectstorage`);
 
   const ss = find(docs, 'StatefulSet', 'activity-log').text;
   for (const [want, label] of [['replicas: 1', 'one replica (SQLite)'], ['runAsNonRoot: true', 'runAsNonRoot'], ['allowPrivilegeEscalation: false', 'no privilege escalation'],
@@ -130,13 +145,18 @@ for (const r of REGIONS) {
   const np = docs.filter((d) => d.kind === 'NetworkPolicy');
   ok(np.some((d) => d.name === 'default-deny-all' && /podSelector: \{\}/.test(d.text) && /- Ingress/.test(d.text) && /- Egress/.test(d.text)), `${r}: default-deny NetworkPolicy`);
   const cidrs = np.flatMap((d) => [...d.text.matchAll(/cidr: (\S+)/g)].map((m) => m[1]));
-  ok(cidrs.length === 2 && !cidrs.includes('192.0.2.10/32') && !cidrs.includes('192.0.2.20/32'), `${r}: egress CIDRs are the region's (${cidrs.join(', ')})`);
+  ok(cidrs.length === 3 && !cidrs.includes('192.0.2.10/32') && !cidrs.includes('192.0.2.20/32') && !cidrs.includes('192.0.2.30/32'), `${r}: egress CIDRs are the region's (${cidrs.join(', ')})`);
+  const osp = find(docs, 'NetworkPolicy', 'activity-log-egress-objectstorage')?.text ?? '';
+  ok(osp.includes(`cidr: ${S3_CIDR[r]}`) && (osp.match(/port: /g) ?? []).length === 1 && /protocol: TCP\n\s+port: 443|port: 443/.test(osp) && /- Egress/.test(osp),
+    `${r}: Object Storage egress is HTTPS (443) only, to ${S3_CIDR[r]}`);
   ok(/port: 8080/.test(find(docs, 'NetworkPolicy', 'activity-log-ingress').text) && /istio: ingressgateway/.test(find(docs, 'NetworkPolicy', 'activity-log-ingress').text), `${r}: ingress only from the Istio gateway to 8080`);
   ok(/maxUnavailable: 1/.test(find(docs, 'PodDisruptionBudget').text), `${r}: PDB present (doesn't block node drains)`);
 }
 if (Object.keys(rendered).length === 3) {
-  const strip = (y, r) => y.replaceAll(r, 'R').replace(/192\.0\.2\.\d+\/32/g, 'CIDR');
-  ok(strip(rendered.east, 'east') === strip(rendered.central, 'central') && strip(rendered.east, 'east') === strip(rendered.west, 'west'), 'regions differ only in region names and egress CIDRs');
+  const strip = (y, r) => y.replaceAll(OCI_REGION[r], 'OCI').replaceAll(r, 'R').replace(/192\.0\.2\.\d+\/32/g, 'CIDR');
+  ok(strip(rendered.east, 'east') === strip(rendered.central, 'central') && strip(rendered.east, 'east') === strip(rendered.west, 'west'),
+    'regions differ only in region names (incl. S3 endpoint and bucket), OCI region identifiers and egress CIDRs');
+  ok(new Set(Object.values(S3_CIDR)).size === 3, 'each region has its own Object Storage egress CIDR');
 }
 
 // ---------------------------------------------------------------- VKS component + OpenShift Route (temporary kustomizations)

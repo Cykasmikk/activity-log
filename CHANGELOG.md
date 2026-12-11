@@ -14,23 +14,56 @@ No runtime npm dependencies were added.
 
 ### Added
 
-- **Per-user data segregation and Oracle Object Storage persistence (web container, storage layer).**
-  - `web/config.mjs`: `SECURITY_GROUP_PREFIX`, `SECURITY_GROUPS` (data-holding Ping groups; noisy groups such as
-    All-Staff never qualify) and `OIDC_ADMIN_GROUPS` (admin/audit override), with `holdingGroupsOf()` and
-    `isAdminUser()`. Opt-in `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (required
-    together; link-local/metadata hosts and embedded credentials refused), `S3_REGION`, `S3_PREFIX`,
-    `S3_FORCE_PATH_STYLE` (default on). `web/logger.mjs` also redacts access keys and SigV4 `Credential=`/`Signature=`.
-  - `web/s3-store.mjs` (new, `node:crypto` + `fetch` only): AWS SigV4 signer and client for Oracle's S3
-    Compatibility API: path-style RFC 3986 keys, real `x-amz-content-sha256`, every `x-amz-meta-*` signed, never
-    `x-amz-tagging` (unsupported by Oracle), ListObjectsV2 pagination, at most 2 retries on 429/5xx. Sessions and
-    frames live under `<prefix>/<region>/users/<owner-slug>-<sha256-12>/sessions/<id>/`.
-  - `web/sqlite-db.mjs`: existing databases migrate in place (rows become owner `local`; the single-user store
-    behaves as before). `store.forActor(actor)` scopes events, frames, recording state and sessions to one user:
-    sessions are private until shared with holding groups (`updateSharing`), peers get read-only access, writes by
-    anyone but the owner or an admin get 403, unreadable sessions and frames are `undefined` (404). With S3
-    configured, ended/finalized/shared sessions and their kept frames are copied in the background, deletes follow,
-    and `hydrateFromS3()` restores sessions into a fresh database.
-  - Not yet wired into `web/server.mjs` / `event-api.mjs` or the UI (follow-up slices).
+- **Per-user data segregation with PingIdentity security groups, and Oracle Object Storage persistence
+  (web container).** With `OIDC_MODE=oidc|proxy` each person's activity, screenshots, recording and sessions are
+  their own; sessions are private until shared read-only with data-holding Ping groups. The single-user modes and
+  the other three flavours are unchanged (cross-flavour parity still matches).
+  - Settings (`web/config.mjs`): `SECURITY_GROUP_PREFIX`, `SECURITY_GROUPS` (holding groups; directory-wide groups
+    such as All-Staff never qualify) and `OIDC_ADMIN_GROUPS` (admins/auditors), with `holdingGroupsOf()` and
+    `isAdminUser()`. Opt-in `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (all four or
+    none; link-local/metadata hosts and embedded credentials refused, secrets never echoed), `S3_REGION`,
+    `S3_PREFIX`, `S3_FORCE_PATH_STYLE` (default on). `web/logger.mjs` also redacts access keys and SigV4
+    `Credential=` / `Signature=` values.
+  - `web/s3-store.mjs` (new; `node:crypto` + `fetch`, no SDK): SigV4 signer and client for Oracle's S3
+    Compatibility API: path-style RFC 3986 keys, real `x-amz-content-sha256`, every `x-amz-meta-*` header signed,
+    never `x-amz-tagging` (Oracle doesn't support object tagging), ListObjectsV2 pagination, at most 2 retries on
+    429/5xx. Keys: `<prefix>/<region>/users/<slug>-<12 hex of sha256(sub)>/sessions/<id>/{session.json,frames/<frame>.jpg}`.
+  - Store (`web/sqlite-db.mjs`): existing databases migrate in place (old rows become owner `local`).
+    `store.forActor(actor)` enforces access inside the store: owner or admin read/write; members of a shared
+    holding group read-only (writes `403`); anyone else `404` with no hint the session exists. `updateSharing()`,
+    `sessionIdTaken()`, and `pruneAll()` (retention across every user, never deleting a frame a saved session
+    shows). Ended, finalized and shared sessions with their kept screenshots are copied to Object Storage in the
+    background, deletes follow, and `hydrateFromS3()` restores sessions with owner and sharing on a fresh volume.
+  - API: `POST /api/sessions/<id>/sharing {"shared_groups": [...]}` (`501` in single-user installs, the browser
+    extension and the Windows app); `GET /api/sessions/<id>` adds `owner`, `owner_name`, `visibility`,
+    `shared_groups`, `access` only on multi-user installs; downloaded `.json` / `.txt` never include them. Session
+    ids never collide between users. Engagement edits and AI rebuilds of a shared session answer `403`;
+    store errors with a status (400/403/404/409) are answered with it.
+  - Server (`web/server.mjs`): one runtime per signed-in user (own store view, screen reader and recorder state;
+    past 200, the least recently used idle user's runtime is dropped; users still recording never are); groups re-read on every request, so PingFederate changes
+    apply at once. When `OIDC_ADMIN_GROUPS` is set only admins may change Settings › AI model. `/api/status`
+    `account` adds the user's holding groups and admin flag; `/api/settings` adds the bucket and region (never
+    credentials). Sharing changes are logged as `session_sharing_updated`. With S3: sessions restored at start-up,
+    `/readyz` adds `checks.s3` (bucket `HEAD`, cached 5 s; `503` when it fails), pending copies are flushed on SIGTERM
+    within `AL_SHUTDOWN_GRACE_MS`.
+  - UI (data-driven, shown only when the server sends access data): Private / *Shared · group* / *Shared by … ·
+    read-only* / *Owner: …* badges on Sessions; a *Share* panel with the user's holding groups; Rename, Delete,
+    Build, merge, split and picture controls hidden for read-only sessions, with a read-only notice on Engagement
+    and Summary and “· read-only” in the session banner; the account tooltip lists security groups; Settings ›
+    Storage names the Object Storage backup. WCAG AA in all ten themes.
+  - Deployment: the base ConfigMap has `SECURITY_GROUP_PREFIX` (`al-holding-`), `SECURITY_GROUPS`,
+    `OIDC_ADMIN_GROUPS` (`al-admins`), `S3_PREFIX`, `S3_FORCE_PATH_STYLE` and region placeholders for `S3_ENDPOINT`,
+    `S3_BUCKET`, `S3_REGION` that fail validation unless an overlay replaces them. The ExternalSecret adds
+    `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (`activity-log/<region>/objectstorage`; 5 secrets per region). New
+    NetworkPolicy `activity-log-egress-objectstorage`: TCP 443 to the region's Object Storage CIDR only. Overlays set
+    `https://objectstorage.<region>.corp.internal`, bucket `activity-log-<region>`, `S3_REGION`
+    (`us-ashburn-1` / `us-chicago-1` / `us-phoenix-1`) and egress CIDRs `192.0.2.31-33/32` (all placeholders).
+  - Tests: `test/unit/s3-and-segregation.mjs` (config, AWS SigV4 test vectors, a mock Oracle S3 server that verifies
+    every signature and refuses tagging and unsigned metadata, isolation, sharing, admin, hydration, and end-to-end
+    HTTP against `web/server.mjs`), `test/ui/segregation.mjs` (Alice shares, Bob reads only, Charlie sees nothing, in
+    a real browser), and `test/unit/deploy-manifests.mjs` checks the new keys, secrets, egress CIDRs and that regions
+    differ only in regional values. Docs: `docs/architecture.md` §8–9 (security-group segregation; SQLite + Object
+    Storage), `web/README.md`, `README.md`, `AGENTS.md` (rules 26–27).
 - **Group chats and channels apart from 1-on-1 conversations.** A group chat, multi-person thread or channel
   (Slack, Discord, Teams) is no longer filed as a person:
   - Extraction (`engage.mjs`): the extract, screen-extract and screenshot-check prompts ask for

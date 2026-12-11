@@ -34,3 +34,9 @@ patches:
       - op: replace
         path: /spec/data/2/remoteRef/key
         value: activity-log/east/litellm
+      - op: replace
+        path: /spec/data/3/remoteRef/key
+        value: activity-log/east/objectstorage
+      - op: replace
+        path: /spec/data/4/remoteRef/key
+        value: activity-log/east/objectstorage

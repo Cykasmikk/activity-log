@@ -156,8 +156,8 @@ try {
     ok(/SECURITY_GROUP_PREFIX/.test(configError({ ...proxy, SECURITY_GROUP_PREFIX: 'al holding' })?.message ?? ''), 'SECURITY_GROUP_PREFIX with spaces is refused');
     ok(/OIDC_ADMIN_GROUPS/.test(configError({ ...proxy, OIDC_ADMIN_GROUPS: `x${'y'.repeat(300)}` })?.message ?? ''), 'an over-long OIDC_ADMIN_GROUPS entry is refused');
 
-    const s3 = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://ns.compat.objectstorage.us-ashburn-1.oraclecloud.com', S3_PREFIX: '/team/al/' });
-    ok(s3.s3?.endpoint === 'https://ns.compat.objectstorage.us-ashburn-1.oraclecloud.com' && s3.s3.bucket === BUCKET && s3.s3.prefix === 'team/al' && s3.s3.region === 'us-ashburn-1' && s3.s3.forcePathStyle === true && s3.s3.keyRegion === 'local',
+    const s3 = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.east.corp.internal', S3_PREFIX: '/team/al/' });
+    ok(s3.s3?.endpoint === 'https://objectstorage.east.corp.internal' && s3.s3.bucket === BUCKET && s3.s3.prefix === 'team/al' && s3.s3.region === 'us-ashburn-1' && s3.s3.forcePathStyle === true && s3.s3.keyRegion === 'local',
       `S3 settings: origin, bucket, prefix normalised, region us-ashburn-1 locally, path style by default (${JSON.stringify(safeConfig(s3).s3)})`);
     ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'http://localhost:9000' }).s3.prefix === 'activity-log', 'S3_PREFIX defaults to activity-log; http:// allowed for localhost');
     ok(loadConfig({ ...S3_ENV, S3_FORCE_PATH_STYLE: '0' }).s3.forcePathStyle === false, 'S3_FORCE_PATH_STYLE=0 turns path style off');
