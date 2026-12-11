@@ -15,6 +15,11 @@
 //   aiClientOptions?: { traceHeaders, validateUrl }     extra client options (web container: tracing + egress policy)
 //   aiManaged?: boolean                                 the deployment fixes where AI runs (egress policy): never "on this computer"
 //   sessions: { get(id), update(id, fn), currentId() }   update: the host's locked read-modify-write
+//             optional, multi-user hosts only (the web container with sign-in):
+//             canWrite(id) → may this user change it (else POST engagement/build answer 403: shared read-only)
+//             access(id) → { owner, owner_name, visibility, shared_groups, access } added to GET /api/engagement
+//             isOwn(id) → is it this user's own session; a rebuild of someone else's (an admin's) then uses only what
+//                         the session saved, never this user's own screen text or recent pictures
 //   actionsOf(s) → actions                              fresh actions (for the recording session) or s.actions
 //   screens?(start, end), frames?({platform, thread, names, time}), crop?(buf, box)
 //   askSource(ai) → ask-agent source
@@ -81,10 +86,14 @@ export function createAiService(host) {
   };
   const loadPlatforms = async () => { plat ??= (await host.kv.get('platforms')) ?? {}; };
 
-  const engager = async () => {
+  const engager = async (own = true) => {
     await loadPlatforms();
-    return createEngager({ ai: await ai(), platforms, screens: host.screens, frames: host.frames, crop: host.crop, log });
+    const frames = own ? host.frames : host.frames && ((o) => host.frames({ ...o, savedOnly: true }));
+    return createEngager({ ai: await ai(), platforms, screens: own ? host.screens : undefined, frames, crop: host.crop, log });
   };
+  const isOwn = async (id) => (host.sessions.isOwn ? (await host.sessions.isOwn(id)) === true : true);
+  const canWrite = async (id) => (host.sessions.canWrite ? (await host.sessions.canWrite(id)) === true : true);
+  const readOnly = () => json(403, { error: 'This session is shared with you read-only: only its owner can change or rebuild it.' });
 
   // ---------------------------------------------------------------- passes over a session
   // One at a time per session: passes and the analyst's edits never overwrite each other.
@@ -153,7 +162,7 @@ export function createAiService(host) {
     queue(id, async () => {
       try {
         await withState(id, async (st, s) => {
-          const e = await engager();
+          const e = await engager(await isOwn(id));
           const acts = await host.actionsOf(s);
           if (rescan) st.engage.cursor = null;
           if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true, rescan, range: spanOf(s), sessionId: s.id });
@@ -226,14 +235,17 @@ export function createAiService(host) {
       const s = await host.sessions.get(id);
       if (!s) return json(404, { error: 'no such session' });
       const st = stateOf(s);
+      const acc = host.sessions.access ? await host.sessions.access(id) : null;
       return json(200, { session: id, recording: id === await host.sessions.currentId(), ended: !!s.ended_at, ...st,
-        line: engagementLine(st), building: buildingOf(id), ai: !!(await ai()), version: s.engagement_version ?? 0 });
+        line: engagementLine(st), building: buildingOf(id), ai: !!(await ai()), version: s.engagement_version ?? 0,
+        ...(acc ? { access: acc.access, owner_name: acc.owner_name, visibility: acc.visibility, shared_groups: acc.shared_groups } : {}) });
     }
     const m = p.match(/^\/api\/sessions\/([\w-]+)\/(engagement|build)$/);
     if (m && method === 'POST') {
       const id = m[1], b = await request.json().catch(() => ({}));
+      if (!(await host.sessions.get(id))) return json(404, { error: 'no such session' });
+      if (!(await canWrite(id))) return readOnly();
       if (m[2] === 'build') {
-        if (!(await host.sessions.get(id))) return json(404, { error: 'no such session' });
         if (!(await ai())) return json(409, { error: 'Connect an AI model in Settings first.' });
         if (id === await host.sessions.currentId()) return json(409, { error: 'The summary is written when recording stops.' });
         return json(202, { started: build(id, b.what === 'summary' ? 'summary' : 'all', { rescan: b.what !== 'summary' }) });
@@ -274,6 +286,8 @@ export function createAiService(host) {
     return { people: st.people, engagements: st.engagements.filter((e) => e.time >= start) };
   }
 
+  // Settings › AI model was changed elsewhere (another signed-in user's service on the same install): read it again.
+  const reloadAi = () => { cfg = null; client = null; seen = { at: 0, v: null }; };
   // a deleted session: forget its build state
   const forget = (id) => { building.delete(id); reruns.delete(id); };
   // Builds in flight (not failed ones), including a `waiting` one (Stop pressed, the host still draining):
@@ -289,7 +303,7 @@ export function createAiService(host) {
     if (!list.length) return null;
     return Promise.all(list.map(async (x) => ({ id: x.id, name: (await Promise.resolve().then(() => host.sessions.get(x.id)).catch(() => null))?.name || null, stage: x.stage, remaining: x.remaining })));
   }
-  return { api, live, pending, stopped, build, forget, activeBuilds, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+  return { api, live, pending, stopped, build, forget, reloadAi, activeBuilds, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
 }
 
 // engagement.actions = indexes of the session actions at the same moment (for linking back).

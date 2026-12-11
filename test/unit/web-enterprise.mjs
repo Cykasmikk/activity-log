@@ -524,7 +524,7 @@ try {
     ok(r3.app === 'Chrome' && r3.window === 'Quarterly report.xlsx' && r4.app === 'Shared screen', 'relabel: a specific window title is kept; rows outside the range are untouched');
     ok(await relabelScreens(db, T(0), T(5), { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42' }) === 0, 'relabel: running it again changes nothing');
     const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
-    ok(/relabel: async \(from, to, seen\) => \{ events\?\.relabelFrames\(from, to, seen\); return relabelScreens\(db, from, to, seen\); \}/.test(src) && /VISION\.flush\(\)/.test(src) && /DRAIN_MAX_MS = 180_000/.test(src),
+    ok(/relabel: async \(from, to, seen\) => \{ events\?\.relabelFrames\(from, to, seen\); return relabelScreens\((proxyDb|db), from, to, seen\); \}/.test(src) && /(VISION|vision)\.flush\(\)/.test(src) && /DRAIN_MAX_MS = 180_000/.test(src),
       'web/server.mjs wires relabelScreens and relabelFrames into the screen reader; recorder.drain() flushes it within 180 s');
     ok(/noteFrame\(\{ buf, time: now, app: APP, window: title, text \}\)/.test(src) && /const ev = \{ id: newEventId\(\), time: now, app: APP, kind: 'screen'/.test(src) && !/reader\?\.(url|app)\(\)/.test(src),
       'web/server.mjs: a new picture is not stamped with the address the screen reader named for an earlier one, and carries its text');
@@ -575,7 +575,7 @@ try {
     const src = fs.readFileSync(path.join(ROOT, 'event-api.mjs'), 'utf8'), win = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
     ok(/const name = await locked\(async \(\) => \{\s*const s = await db\.get\('sessions', id\);/.test(src) && /const name = await locked\(async \(\) => \{\s*const s = await sessions\.get\(sm\[1\]\);/.test(win),
       'DD-04: event-api.mjs and sp-viewer.mjs both rename inside locked()');
-    ok(/shareable\(s, \{ avatars: /.test(src) && /shareable\(s, \{ avatars: /.test(win) && /const base = fileBase\(s\);/.test(win) && !/withoutAvatars/.test(win.split('/api/sessions/')[0] + src),
+    ok(/shareable\([sf], \{ avatars: /.test(src) && /shareable\(s, \{ avatars: /.test(win) && /const base = fileBase\(s\);/.test(win) && !/withoutAvatars/.test(win.split('/api/sessions/')[0] + src),
       'DD-05: both servers export through session-format shareable() with fileBase() names');
   }
 
@@ -650,7 +650,7 @@ try {
       ok(!logs.some(([, m]) => /screen reader did not finish/.test(m)), 'DD-11: no timeout logged when the reader finishes in time');
     }
     const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
-    ok(/Promise\.race\(\[VISION\.flush\(\)/.test(src) && /queued_pictures: VISION\.stats\(\)\.queued/.test(src) && /Math\.max\(1000, deadline - Date\.now\(\) - 1000\)/.test(src),
+    ok(/Promise\.race\(\[(?:VISION|rt\.vision)\.flush\(\)/.test(src) && /queued_pictures: (?:VISION|rt\.vision)\.stats\(\)\.queued/.test(src) && /Math\.max\((?:500|1000), deadline - Date\.now\(\) - 1000\)/.test(src),
       'DD-11: the flush is bounded by the grace period and logs the pictures left on timeout');
   }
 

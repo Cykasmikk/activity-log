@@ -550,11 +550,14 @@ async function setRecording(action, mode, apps) {
     } else {
       const ended = SHARE.ended; SHARE.ended = false;
       stopShare();
-      await refreshStatus();                       // what the server is still finishing (status.processing)
+      recAction = null;
+      await refreshStatus();                       // single status refresh: shows #rec.proc if finishing, never cancels the Stop announcement
       const st = S.status ?? {}, working = procList().length > 0 || !!st.ai?.up || !!(st.reader?.waiting || st.reader?.draining);
       toast(!working ? `${ended ? 'Screen share ended' : 'Recording stopped'} — session saved (see Sessions)`
         : ended ? 'Screen share ended — finishing final screenshots and engagements…' : 'Recording stopped — finishing final actions and engagements…', working ? 6000 : 2600);
       if (S.view === 'sessions') loadSessions();
+      if (S.mode === 'live') render();
+      return;
     }
   } catch (e) {
     if (action === 'start') stopShare();
@@ -1242,19 +1245,57 @@ function setView(v, { load = true } = {}) {
 // ------------------------------------------------------------------ sessions
 // Saved recordings (one per Start → Stop). Opening sessions shows their saved actions in the
 // Actions view (from the files, so it works for imported sessions and with the recorder off).
-const SS = { list: [], sel: new Set(), current: null, folder: '' };
+const SS = { list: [], sel: new Set(), current: null, folder: '', sharing: null, shareOpen: null };
 const fmtSpan = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const sessLabel = (s) => s.name || `Session ${new Date(s.started_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`;
 async function loadSessions() {
   if (!SS.loaded) { SS.loaded = true; $('#sessionList').setAttribute('aria-busy', 'true'); $('#sessionList').replaceChildren(...skeletons(3, 'li')); }
   try {
     const j = await api('/api/sessions');
-    SS.list = j.sessions || []; SS.current = j.current; SS.folder = j.folder;
+    SS.list = j.sessions || []; SS.current = j.current; SS.folder = j.folder; SS.sharing = j.sharing ?? null;
+    if (S.account?.name && SS.sharing?.groups?.length) $('#accountName').title = `Signed in as ${S.account.name} · Groups: ${SS.sharing.groups.join(', ')}`;
     for (const id of [...SS.sel]) if (!SS.list.some((s) => s.id === id)) SS.sel.delete(id);
+    if (SS.shareOpen && !SS.list.some((s) => s.id === SS.shareOpen)) SS.shareOpen = null;
     renderSessions();
   } catch (e) { $('#sessionList').replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load sessions'), h('p', {}, e.message),
     h('button', { class: 'btn', type: 'button', onclick: loadSessions }, 'Try again'))); }
   $('#sessionList').setAttribute('aria-busy', 'false');
+}
+function accessBadge(s) {
+  if (!s.access) return '';
+  const gs = Array.isArray(s.shared_groups) ? s.shared_groups : [];
+  if (s.access === 'owner') {
+    return s.visibility === 'group' && gs.length
+      ? h('span', { class: 'badge-share', title: `Shared read-only with: ${gs.join(', ')}` }, gs.length === 1 ? `Shared · ${truncate(gs[0], 24)}` : `Shared · ${gs.length} groups`)
+      : h('span', { class: 'badge-priv', title: 'Private — only you can view this session' }, 'Private');
+  }
+  if (s.access === 'shared') return h('span', { class: 'badge-shared-in', title: `Shared read-only via: ${gs.join(', ')}` }, `Shared by ${truncate(s.owner_name || 'colleague', 24)} · read-only`);
+  return h('span', { class: 'badge-shared-in', title: `Owner: ${s.owner_name || s.owner}${gs.length ? ` · Shared with: ${gs.join(', ')}` : ' · Private'}` }, `Owner: ${truncate(s.owner_name || s.owner || 'user', 24)}`);
+}
+function sharePanelEl(s) {
+  const cur = new Set(Array.isArray(s.shared_groups) ? s.shared_groups : []);
+  const choices = SS.sharing?.admin ? [...new Set([...(SS.sharing?.groups ?? []), ...cur])].sort() : (SS.sharing?.groups ?? []);
+  const boxes = choices.map((g) => {
+    const cb = h('input', { type: 'checkbox', value: g, checked: cur.has(g) || undefined });
+    return { g, cb, el: h('label', { class: 'share-opt' }, cb, h('span', {}, g)) };
+  });
+  const save = h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: async () => {
+    save.disabled = true;
+    const picked = boxes.filter((x) => x.cb.checked).map((x) => x.g);
+    try {
+      const r = await post(`/api/sessions/${encodeURIComponent(s.id)}/sharing`, { shared_groups: picked });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      SS.shareOpen = null;
+      toast(picked.length ? `Shared with ${picked.join(', ')} (read-only)` : 'Session is now private');
+      await loadSessions();
+    } catch (e) { toast(`Couldn’t update sharing: ${e.message}`, 6000); save.disabled = false; }
+  } }, 'Save sharing');
+  const cancel = h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { SS.shareOpen = null; renderSessions(); } }, 'Cancel');
+  return h('div', { class: 'share-panel', role: 'region', 'aria-label': `Share ${sessLabel(s)}` },
+    h('p', { class: 'share-note' }, 'Choose which Ping security groups can view this session (read-only). Untick all to keep it private.'),
+    h('div', { class: 'share-opts' }, ...boxes.map((x) => x.el)),
+    h('div', { class: 'share-actions' }, save, cancel));
 }
 function renderSessions() {
   const box = $('#sessionList');
@@ -1268,6 +1309,8 @@ function renderSessions() {
   if (!SS.list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No sessions yet'), h('p', {}, 'Start recording to create one, or import a session file someone shared with you.'))); return; }
   box.replaceChildren(...SS.list.map((s) => {
     const rec = s.id === SS.current;
+    const ro = s.access === 'shared';
+    const canShare = !rec && (s.access === 'owner' || s.access === 'admin') && ((SS.sharing?.groups?.length ?? 0) > 0 || (SS.sharing?.admin && (s.shared_groups?.length ?? 0) > 0));
     const nm = h('span', { class: 'nm' + (s.name ? '' : ' unnamed') }, sessLabel(s));
     const scope = s.scope?.only_apps?.length ? s.scope.only_apps.map((p) => onlyLabel([p])).join(', ') : 'Everything';
     const lbl = sessLabel(s);                // row buttons say which session they act on (screen readers hear only the button)
@@ -1277,22 +1320,26 @@ function renderSessions() {
         onchange: (e) => { e.target.checked ? SS.sel.add(s.id) : SS.sel.delete(s.id); renderSessions(); } }),
       h('div', { class: 'sess-main' },
         h('div', { class: 'sess-title' }, nm, rec ? h('span', { class: 'badge-rec' }, 'Recording') : '', s.imported ? h('span', { class: 'badge-imp' }, 'Imported') : '',
+          accessBadge(s),
           pr ? h('span', { class: 'badge-proc', title: procMessage({ ...pr, name: s.name }) }, PROC_BADGE[pr.stage]) : ''),
         h('div', { class: 'sess-sub', title: s.file },
           `${fmtDay(s.started_at)} ${fmtTime(Date.parse(s.started_at))}${s.ended_at ? ` · ${fmtSpan(s.started_at, s.ended_at)}` : rec ? ` · ${fmtSpan(s.started_at, new Date().toISOString())} so far` : ''}`,
           ` · ${s.count} action${s.count === 1 ? '' : 's'} · ${scope}${s.typing ? ' · typing' : ''}`,
           s.screenshot_count ? ` · ${s.screenshot_count} screenshot${s.screenshot_count === 1 ? '' : 's'}${s.captures_bytes ? ` (${fmtBytes(s.captures_bytes)})` : ''}`
             : s.screenshots && rec ? ' · keeping screenshots' : '',
-          ' · ', h('code', {}, s.id))),
+          ' · ', h('code', {}, s.id)),
+        canShare && SS.shareOpen === s.id ? sharePanelEl(s) : ''),
       h('div', { class: 'sess-tools' },
         h('button', { class: 'btn btn-sm', 'aria-label': `Open ${lbl}`, onclick: () => openSessions([s.id]) }, icon('eye'), 'Open'),
-        h('button', { class: 'btn btn-sm', 'aria-label': `Rename ${lbl}`, onclick: () => renameSession(s, nm) }, 'Rename'),
+        ro ? '' : h('button', { class: 'btn btn-sm', 'aria-label': `Rename ${lbl}`, onclick: () => renameSession(s, nm) }, 'Rename'),
+        canShare ? h('button', { class: 'btn btn-sm', type: 'button', 'aria-expanded': String(SS.shareOpen === s.id), 'aria-label': `Share ${lbl}`,
+          onclick: () => { SS.shareOpen = SS.shareOpen === s.id ? null : s.id; renderSessions(); } }, icon('users'), 'Share') : '',
         !s.imported && can('save_shots_later') && (!s.screenshots || (s.ended_at && Date.parse(s.captures_until ?? 0) < Date.parse(s.ended_at) - 60_000))
           ? h('button', { class: 'btn btn-sm', 'aria-label': `Save screenshots of ${lbl}`, title: 'Copy this session’s screenshots out of the recorder’s database into the session folder, so they stay viewable after recording stops',
             onclick: (e) => saveSessionShots(s, e.currentTarget) }, icon('image'), 'Save screenshots') : '',
         h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.json`, download: '', title: 'Download to share (load it with Import)', 'aria-label': `Download ${lbl} as JSON`, onclick: saveFile }, icon('download'), 'JSON'),
         h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.txt`, download: '', title: 'Plain-text log', 'aria-label': `Download ${lbl} as TXT`, onclick: saveFile }, 'TXT'),
-        rec ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session’s files', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
+        rec || ro ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session’s files', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
   }));
 }
 // Download through fetch: the browser extension answers /api from its worker, and Chrome cancels
@@ -1384,7 +1431,7 @@ const sessionRangeText = () => {
 };
 const sessionBannerText = () => {
   const l = S.sessionMeta;
-  const what = !l ? 'Loading session…' : l.length === 1 ? `Viewing session “${sessLabel(l[0])}”${l[0].imported ? ' · imported' : ''}` : `Viewing ${l.length} sessions together`;
+  const what = !l ? 'Loading session…' : l.length === 1 ? `Viewing session “${sessLabel(l[0])}”${l[0].imported ? ' · imported' : ''}${l[0].access === 'shared' ? ' · shared read-only' : ''}` : `Viewing ${l.length} sessions together`;
   return what + (!l ? '' : S.sessionSource === 'actions' ? ' · rebuilt from the saved actions (no screenshots were kept)'
     : S.sessionSource === 'saved' ? ' · with its saved screenshots' : ' · screenshots from the recorder');
 };
@@ -1468,7 +1515,7 @@ function renderSessionBanner() {
   if (!S.openSessions) return;
   const list = S.actions?.loaded;
   $('#sessionBannerText').textContent = !list ? 'Loading session…'
-    : list.length === 1 ? `Viewing session “${sessLabel(list[0])}” · ${fmtDay(list[0].started_at)}${list[0].imported ? ' · imported' : ''}`
+    : list.length === 1 ? `Viewing session “${sessLabel(list[0])}” · ${fmtDay(list[0].started_at)}${list[0].imported ? ' · imported' : ''}${list[0].access === 'shared' ? ' · shared read-only' : ''}`
     : `Viewing ${list.length} sessions together, in time order`;
 }
 function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }   // goLive reloads Engagement and Summary
@@ -1852,8 +1899,9 @@ async function openSettings(tab) {
     $('#setBrowser').hidden = !browser; $('#setFolder').hidden = browser;
     setFoot();
     if (browser) {
-      const { usage, quota } = ST.cur, known = usage != null;
-      $('#setUsage').textContent = known ? `Using ${fmtBytes(usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity${quota ? ` · ${fmtBytes(Math.max(quota - usage, 0))} free` : ''}.` : '';
+      const { usage, quota, s3 } = ST.cur, known = usage != null;
+      const s3Note = s3 ? ` Durable backup: Oracle Object Storage (${s3.bucket}, ${s3.region}).` : '';
+      $('#setUsage').textContent = (known ? `Using ${fmtBytes(usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity${quota ? ` · ${fmtBytes(Math.max(quota - usage, 0))} free` : ''}.` : '') + s3Note;
       const pct = known && quota ? Math.min(100, Math.max(1, Math.round((usage / quota) * 100))) : null;
       $('#setUsageBar').hidden = pct == null;
       if (pct != null) { $('#setUsageBar').setAttribute('aria-valuenow', String(pct)); $('#setUsageBar').setAttribute('aria-valuetext', `${pct}% used`); $('#setUsageFill').style.width = `${pct}%`; }
@@ -2053,27 +2101,32 @@ function engRow(d, e, showPlatform = true) {
       e.chat_type === 'direct' ? h('span', { class: 'chat-tag', title: 'A private conversation with one person' }, '1-on-1') : ''),
     h('span', { class: 'p' }, showPlatform ? platName(d, e.platform) : ''));
 }
-function personCard(d, p) {
+function roNotice(d) {
+  if (d?.access !== 'shared') return '';
+  const via = d.shared_groups?.length ? ` via ${d.shared_groups.join(', ')}` : '';
+  return h('p', { class: 'ro-notice' }, icon('lock'), `Shared read-only${d.owner_name ? ` by ${d.owner_name}` : ''}${via} — only the owner can edit or rebuild.`);
+}
+function personCard(d, p, ro = false) {
   const evs = d.engagements.filter((e) => e.person === p.id && !isGroupChat(e));
   const main = p.identities.find((i) => i.avatar)?.avatar ?? null;
-  const open = EG.pick === p.id;
+  const open = !ro && EG.pick === p.id;
   const others = d.people.filter((x) => x.id !== p.id);
   const cands = p.identities.flatMap((i, ii) => (i.avatar_candidates ?? []).map((c, ci) => ({ c, ii, ci, on: i.avatar?.jpeg_base64 === c.jpeg_base64 })));
   return h('article', { class: 'person' },
     h('div', { class: 'person-head' },
-      avatarEl(p.name, main, { onclick: () => { EG.pick = open ? null : p.id; renderEngagement(); } }),
+      avatarEl(p.name, main, ro ? {} : { onclick: () => { EG.pick = open ? null : p.id; renderEngagement(); } }),
       h('div', { style: 'min-width:0' },
         h('div', { class: 'person-name' }, p.name),
         h('div', { class: 'person-sub' }, `${evs.length} engagement${evs.length === 1 ? '' : 's'} · ${[...new Set(p.identities.map((i) => platName(d, i.platform)))].join(', ')}`,
           p.merged_by === 'name' ? ' · joined by matching name' : p.merged_by === 'analyst' ? ' · joined by you' : '')),
       h('div', { class: 'person-tools' },
-        others.length ? h('select', { 'aria-label': `Join ${p.name} with another person`, onchange: (e) => e.target.value && engEdit({ op: 'merge', keep: p.id, other: e.target.value }) },
+        !ro && others.length ? h('select', { 'aria-label': `Join ${p.name} with another person`, onchange: (e) => e.target.value && engEdit({ op: 'merge', keep: p.id, other: e.target.value }) },
           h('option', { value: '' }, 'Same person as…'), ...others.map((o) => h('option', { value: o.id }, o.name))) : '')),
     h('div', { class: 'chips' }, ...p.identities.map((i, ii) => h('span', { class: 'chip' },
       avatarEl(i.display_name, i.avatar, { sm: true }),
       i.profile_url ? h('a', { href: i.profile_url, target: '_blank', rel: 'noopener noreferrer' }, platName(d, i.platform)) : platName(d, i.platform),
       i.handle ? ` ${i.handle}` : '', i.display_name !== p.name ? ` (${i.display_name})` : '',
-      p.identities.length > 1 ? h('button', { class: 'chip-x', type: 'button', title: 'Not the same person: split this out', 'aria-label': `Split ${i.display_name} on ${platName(d, i.platform)} out`,
+      !ro && p.identities.length > 1 ? h('button', { class: 'chip-x', type: 'button', title: 'Not the same person: split this out', 'aria-label': `Split ${i.display_name} on ${platName(d, i.platform)} out`,
         onclick: () => engEdit({ op: 'split', person: p.id, identity: ii }) }, '×') : ''))),
     open ? h('div', { class: 'avatar-pick' },
       cands.length ? 'Pick the right picture:' : 'No profile pictures found yet. They are cut from screenshots of the conversation or profile.',
@@ -2123,18 +2176,18 @@ function renderEngagement() {
   const people = d.people ?? [], posts = (d.engagements ?? []).filter((e) => !e.person && !isGroupChat(e)), groups = groupChats(d);
   $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${groups.length ? `${groups.length} group chat${groups.length === 1 ? '' : 's'} · ` : ''}${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
   if (EG.said !== $('#engCount').textContent) { if (EG.said != null) announce(`Engagement updated: ${$('#engCount').textContent}`); EG.said = $('#engCount').textContent; }
-  const built = d.version > 0 || d.summary;
-  if (d.ai && !d.recording && !d.building) { $('#engBuild').hidden = false; $('#engBuild').lastChild.textContent = built ? 'Look again' : 'Build summary and engagements'; }
+  const built = d.version > 0 || d.summary, ro = d.access === 'shared';
+  if (d.ai && !d.recording && !d.building && !ro) { $('#engBuild').hidden = false; $('#engBuild').lastChild.textContent = built ? 'Look again' : 'Build summary and engagements'; }
   if (!people.length && !posts.length && !groups.length) {
-    body.replaceChildren(d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, buildBtn())
+    body.replaceChildren(roNotice(d), d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, ro ? '' : buildBtn())
       : d.building ? engNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
       : d.recording ? engNotice('Nothing yet', 'Engagements appear here every couple of minutes while you record.')
       : built ? engNotice('No engagements in this session', 'The AI found no messages, posts, follows or profile views.')
-      : engNotice('Not built yet', 'This session was recorded or imported before engagements existed, or the AI hasn’t looked at it yet.', d.ai ? buildBtn() : settingsBtn()));
+      : engNotice('Not built yet', ro ? 'This shared session has no engagements built yet.' : 'This session was recorded or imported before engagements existed, or the AI hasn’t looked at it yet.', ro ? '' : d.ai ? buildBtn() : settingsBtn()));
     return;
   }
   const sugg = [];
-  for (const p of people) for (const m of p.suggested_matches ?? []) {
+  if (!ro) for (const p of people) for (const m of p.suggested_matches ?? []) {
     const q = people.find((x) => x.id === m.person);
     if (q) sugg.push(h('div', { class: 'suggestion' }, avatarEl(p.name, p.identities.find((i) => i.avatar)?.avatar, { sm: true }), avatarEl(q.name, q.identities.find((i) => i.avatar)?.avatar, { sm: true }),
       h('div', { style: 'min-width:0;flex:1' }, h('div', {}, h('b', {}, p.name), ' may be the same person as ', h('b', {}, q.name)), m.reason ? h('div', { class: 'why' }, `${m.reason}${m.confidence != null ? ` · ${Math.round(m.confidence * 100)}% sure` : ''}`) : ''),
@@ -2145,13 +2198,14 @@ function renderEngagement() {
   const byPlat = new Map();
   for (const e of posts) { if (!byPlat.has(e.platform)) byPlat.set(e.platform, []); byPlat.get(e.platform).push(e); }
   body.replaceChildren(
+    roNotice(d),
     d.building?.error ? h('p', { class: 'sum-meta' }, `The AI couldn’t finish: ${d.building.error}`)
       : d.building ? h('p', { class: 'proc-inline' }, h('span', { class: 'proc-dot', 'aria-hidden': 'true' }),
         d.building.waiting ? 'Reading the final screenshots of this session — more engagements will appear once its actions are saved.'
           : 'Building engagements and the AI summary from the whole session — new people and posts appear here automatically.') : '',
     sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
     people.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'People'),
-      h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p)))) : '',
+      h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p, ro)))) : '',
     groups.length ? h('section', { class: 'eng-sec', 'aria-label': 'Group chats' }, h('span', { class: 'label' }, 'Group chats'),
       h('div', { class: 'eng-people' }, ...groups.map((g) => groupCard(d, g)))) : '',
     byPlat.size ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Your posts and comments'),
@@ -2169,11 +2223,12 @@ function renderSummary() {
   if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Record a session. Its summary appears here when you stop.')); return; }
   if (d.recording) { body.replaceChildren(engNotice('Still recording', 'The summary is written when recording stops.')); return; }
   if (d.building && !d.building.error) { body.replaceChildren(engNotice('Writing the summary…', 'The AI is reading the session. This takes a minute or two.')); return; }
-  const sm = d.summary;
-  if (!sm) { body.replaceChildren(d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, buildBtn()) : engNotice('No summary yet', 'This session has no summary yet.', d.ai ? buildBtn() : settingsBtn())); return; }
-  $('#sumBuild').hidden = !d.ai;
+  const sm = d.summary, ro = d.access === 'shared';
+  if (!sm) { body.replaceChildren(roNotice(d), d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, ro ? '' : buildBtn()) : engNotice('No summary yet', ro ? 'No summary has been written for this shared session yet.' : 'This session has no summary yet.', ro ? '' : d.ai ? buildBtn() : settingsBtn())); return; }
+  $('#sumBuild').hidden = !d.ai || ro;
   $('#sumCopy').hidden = false;
   body.replaceChildren(
+    roNotice(d),
     h('p', { class: 'sum-text' }, sm.text),
     sm.bullets?.length ? h('ol', { class: 'sum-bullets' }, ...sm.bullets.map((b) => h('li', {}, h('span', { class: 't' }, b.time ? fmtTime(Date.parse(b.time)) : ''), h('span', {}, b.text)))) : '',
     sm.engagements ? h('p', { class: 'sum-eng' }, h('b', {}, 'Engagement: '), sm.engagements) : '',
@@ -2386,7 +2441,7 @@ setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSess
 let sessTick = 0;
 setInterval(() => {
   sessTick++;
-  if (S.view !== 'sessions' || SS.renaming || document.hidden) return;
+  if (S.view !== 'sessions' || SS.renaming || SS.shareOpen || document.hidden) return;
   if (sessTick % 3 === 0 || procList().length || SS.list.some((s) => s.processing)) loadSessions();
 }, 3500);
 setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !document.hidden && (EG.data?.building || EG.data?.recording)) loadEngagement(); }, 5000);

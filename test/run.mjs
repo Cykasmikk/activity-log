@@ -105,6 +105,8 @@ if (only !== 'parity') {
   await suite('ui (web container): enterprise UX click-through, keyboard, OIDC, egress', 'test/ui/enterprise-ux.mjs', []);
   // its own web server + fake AI: reload/Share again, delete/rename the open session, filters, export→import, AI on/off, Show in Actions
   await suite('ui (web container): day-to-day journeys (reload, delete, rename, round trip, AI, jump)', 'test/ui/day-to-day.mjs', []);
+  // its own proxy-mode web server + mock Oracle S3: Ping security-group sharing UI, read-only peer views, cross-holding isolation
+  await suite('ui (web container): multi-user segregation & Ping security-group sharing', 'test/ui/segregation.mjs', []);
 }
 
 // ---------------------------------------------------------------- 3. cross-flavour parity

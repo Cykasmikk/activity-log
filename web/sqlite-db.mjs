@@ -133,6 +133,10 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     sfPut: q('INSERT OR IGNORE INTO session_frames (frame, session) VALUES (?, ?)'),
     kvGet: q('SELECT v FROM kv WHERE k = ?'),
     kvPut: q('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)'),
+    kvStates: q("SELECT k, v FROM kv WHERE k LIKE 'state:%'"),
+    // retention across every user (the root store only)
+    evPruneAll: q('DELETE FROM events WHERE time < ?'),
+    frPruneAll: q('DELETE FROM frames WHERE time < ? AND id NOT IN (SELECT frame FROM session_frames)'),
   };
   const parse = (row) => (row ? JSON.parse(row.data) : undefined);
   const frame = (r) => (r ? { id: r.id, time: r.time, size: r.size, blob: new Blob([r.blob], { type: r.type || 'image/jpeg' }) } : undefined);
@@ -303,9 +307,24 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     return Object.freeze(view);
   }
 
-  const base = scoped(LOCAL_ACTOR, { plain: true });
+  // The single-user store: exactly the interface it always had. Sharing is a multi-user feature, so the
+  // single-user store has no access()/updateSharing() (event-api.mjs then answers as every other flavour does).
+  const { access: _access, updateSharing: _updateSharing, actor: _actor, ...base } = scoped(LOCAL_ACTOR, { plain: true });
   const store = {
     ...base,
+    // Retention for every user at once: raw activity older than `cutoffIso`, and screenshots older than
+    // `framesBeforeIso` (default: two days ago) that no saved session shows. Returns { events, frames } deleted.
+    async pruneAll(cutoffIso, { framesBeforeIso = new Date(Date.now() - 2 * 864e5).toISOString() } = {}) {
+      return tx(() => ({ events: S.evPruneAll.run(String(cutoffIso)).changes, frames: S.frPruneAll.run(String(framesBeforeIso)).changes }));
+    },
+    // Signed-in users whose recording state says they are recording (after a restart nobody is sharing any more).
+    recordingOwners() {
+      const out = [];
+      for (const r of S.kvStates.all()) {
+        try { if (JSON.parse(r.v)?.recording === true) out.push(r.k.slice('state:'.length)); } catch { /* unreadable state: skip */ }
+      }
+      return out;
+    },
     // the same store, seen as one signed-in user
     forActor: (actor) => scoped(actor, { plain: false }),
     // Load durable sessions from object storage into SQLite (sessions already here are kept as they are).

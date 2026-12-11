@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import net from 'node:net';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Writable } from 'node:stream';
@@ -20,6 +21,7 @@ import { loadConfig, safeConfig, ConfigError, holdingGroupsOf, isAdminUser } fro
 import { createLogger, REDACTED } from '../../web/logger.mjs';
 import { createS3Store, signS3Request, ownerPrefix, rfc3986, encodeGroups, decodeGroups, S3Error } from '../../web/s3-store.mjs';
 import { openDb, canReadSession, canWriteSession, LOCAL_OWNER } from '../../web/sqlite-db.mjs';
+import { startServer } from '../../web/server.mjs';
 import { STATE_DEFAULTS } from '../../event-api.mjs';
 
 let failed = 0;
@@ -458,6 +460,120 @@ try {
     broken.close();
   }
   db.close();
+
+  // ========================================================================= 4. end-to-end web/server.mjs (proxy multi-user + Oracle S3)
+  {
+    const mock2 = await startMockS3({ accessKey: ACCESS_KEY, secretKey: SECRET_KEY, bucket: BUCKET });
+    cleanups.push(() => mock2.close());
+    const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
+    const data1 = fs.mkdtempSync(path.join(TMP, 'srv1-'));
+    const mkCfg = async (dir) => loadConfig({
+      AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'info', AI_VISION: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins',
+      S3_ENDPOINT: mock2.endpoint, S3_BUCKET: BUCKET, S3_REGION: 'us-ashburn-1', S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY,
+    });
+    const logs = [];
+    const lg = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, (m, f) => logs.push([k, m, f])]));
+    lg.child = () => lg;
+    const srv1 = await startServer(await mkCfg(data1), { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv1.shutdown('test').catch(() => {}));
+
+    const as = (sub, groups, extra = {}) => ({
+      host: `localhost:${srv1.port}`, 'x-sp-viewer': '1',
+      'x-forwarded-user': sub, 'x-forwarded-groups': groups, ...extra,
+    });
+    const ALICE_H = as('alice', 'al-users,All-Staff,al-holding-alpha');
+    const BOB_H = as('bob', 'al-users,al-holding-alpha');
+    const CHARLIE_H = as('charlie', 'al-users,al-holding-beta');
+    const ADMIN_H = as('audit-admin', 'al-users,al-admins');
+    const call = async (port, p, opts = {}) => {
+      const r = await fetch(`http://127.0.0.1:${port}${p}`, opts);
+      const text = await r.text();
+      let j = null; try { j = JSON.parse(text); } catch {}
+      return { status: r.status, j, text, headers: r.headers };
+    };
+
+    // /readyz checks Oracle S3 headBucket()
+    let r = await call(srv1.port, '/readyz');
+    ok(r.status === 200 && r.j?.ok === true && r.j?.checks?.s3 === true, 'e2e /readyz: 200 with checks.s3 === true');
+
+    // Settings reports S3 bucket & region (never credentials)
+    r = await call(srv1.port, '/api/settings', { headers: ALICE_H });
+    ok(r.status === 200 && r.j?.s3?.bucket === BUCKET && r.j?.s3?.region === 'us-ashburn-1' && !r.text.includes(ACCESS_KEY) && !r.text.includes(SECRET_KEY),
+      'e2e /api/settings: reports Oracle Object Storage bucket/region with zero secrets');
+
+    // Concurrent Alice & Bob recordings: zero session ID collision, isolated live state, feeds, and frames
+    r = await call(srv1.port, '/api/recording', { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start', name: 'Alice Case', screenshots: true }) });
+    const r2 = await call(srv1.port, '/api/recording', { method: 'POST', headers: { ...BOB_H, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start', name: 'Bob Case', screenshots: true }) });
+    ok(r.status === 200 && r2.status === 200, 'e2e concurrent recording: Alice and Bob start simultaneously');
+    const jpgA = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('ALICE-PIC')]);
+    const jpgB = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('BOB-PIC')]);
+    await call(srv1.port, '/api/capture', { method: 'POST', headers: { ...ALICE_H, 'content-type': 'image/jpeg', 'x-al-title': 'Alice%20Window' }, body: jpgA });
+    await call(srv1.port, '/api/capture', { method: 'POST', headers: { ...BOB_H, 'content-type': 'image/jpeg', 'x-al-title': 'Bob%20Window' }, body: jpgB });
+    const stA = (await call(srv1.port, '/api/status', { headers: ALICE_H })).j;
+    const stB = (await call(srv1.port, '/api/status', { headers: BOB_H })).j;
+    ok(stA.recording && stB.recording && stA.session.id !== stB.session.id, `e2e concurrent recording: distinct session IDs (${stA.session.id} vs ${stB.session.id})`);
+    const feedA = (await call(srv1.port, '/api/feed?limit=50', { headers: ALICE_H })).j;
+    const feedB = (await call(srv1.port, '/api/feed?limit=50', { headers: BOB_H })).j;
+    ok(feedA.some((e) => e.window === 'Alice Window') && !feedA.some((e) => e.window === 'Bob Window')
+      && feedB.some((e) => e.window === 'Bob Window') && !feedB.some((e) => e.window === 'Alice Window'), 'e2e /api/feed: strict per-user isolation');
+
+    // Stop both sessions
+    await call(srv1.port, '/api/recording', { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stop' }) });
+    await call(srv1.port, '/api/recording', { method: 'POST', headers: { ...BOB_H, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stop' }) });
+    await new Promise((res) => setTimeout(res, 150));
+
+    const aliceId = stA.session.id, bobId = stB.session.id;
+    const aliceSess = (await call(srv1.port, `/api/sessions/${aliceId}`, { headers: ALICE_H })).j;
+    const aliceFrame = aliceSess?.captures?.[0]?.frame;
+    ok(aliceSess?.access === 'owner' && aliceSess.visibility === 'private' && !!aliceFrame, `e2e private by default: owner sees session and frame (${aliceFrame})`);
+    ok((await call(srv1.port, `/api/sessions/${aliceId}`, { headers: BOB_H })).status === 404, 'e2e private session: Bob gets 404 before sharing');
+    ok((await call(srv1.port, `/api/frame/${aliceFrame}`, { headers: BOB_H })).status === 404, 'e2e private frame: Bob gets 404 before sharing');
+
+    // Sharing API: Ping group filtering & read-only enforcement
+    const sessListA = (await call(srv1.port, '/api/sessions', { headers: ALICE_H })).j;
+    ok(JSON.stringify(sessListA?.sharing?.groups) === '["al-holding-alpha"]', `e2e /api/sessions: sharing.groups filters out All-Staff (${JSON.stringify(sessListA?.sharing)})`);
+    ok((await call(srv1.port, `/api/sessions/${aliceId}/sharing`, { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({ shared_groups: ['All-Staff'] }) })).status === 403,
+      'e2e sharing: sharing with All-Staff is refused (403)');
+    r = await call(srv1.port, `/api/sessions/${aliceId}/sharing`, { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({ shared_groups: ['al-holding-alpha'] }) });
+    ok(r.status === 200 && r.j?.visibility === 'group' && r.j.shared_groups.join() === 'al-holding-alpha', 'e2e sharing: Alice shares with al-holding-alpha (200)');
+    ok(logs.some(([, m, f]) => m === 'session_sharing_updated' && f?.user === 'alice' && f?.session === aliceId), 'e2e audit log: session_sharing_updated recorded');
+
+    // Bob sees shared session read-only, can export & view frame, gets 403 on all mutations
+    const bobRead = await call(srv1.port, `/api/sessions/${aliceId}`, { headers: BOB_H });
+    ok(bobRead.status === 200 && bobRead.j?.access === 'shared' && bobRead.j?.shared_groups?.includes('al-holding-alpha'), 'e2e shared read: Bob sees Alice\'s session with access "shared"');
+    ok((await call(srv1.port, `/api/frame/${aliceFrame}`, { headers: BOB_H })).status === 200, 'e2e shared frame: Bob can view frame of shared session');
+    const expJson = await call(srv1.port, `/api/sessions/${aliceId}.json`, { headers: BOB_H });
+    ok(expJson.status === 200 && expJson.j && !('owner' in expJson.j) && !('access' in expJson.j) && !('shared_groups' in expJson.j), 'e2e shared export: JSON download strips internal owner/access annotations');
+    ok((await call(srv1.port, `/api/sessions/${aliceId}`, { method: 'POST', headers: { ...BOB_H, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Hijacked' }) })).status === 403, 'e2e read-only: Bob cannot rename (403)');
+    ok((await call(srv1.port, `/api/sessions/${aliceId}`, { method: 'DELETE', headers: BOB_H })).status === 403, 'e2e read-only: Bob cannot delete (403)');
+    ok((await call(srv1.port, `/api/sessions/${aliceId}/sharing`, { method: 'POST', headers: { ...BOB_H, 'content-type': 'application/json' }, body: JSON.stringify({ shared_groups: [] }) })).status === 403, 'e2e read-only: Bob cannot change sharing (403)');
+    ok((await call(srv1.port, `/api/sessions/${aliceId}/build`, { method: 'POST', headers: { ...BOB_H, 'content-type': 'application/json' }, body: JSON.stringify({ what: 'all' }) })).status === 403, 'e2e read-only: Bob cannot trigger AI rebuild (403)');
+    ok((await call(srv1.port, `/api/sessions/${aliceId}/engagement`, { method: 'POST', headers: { ...BOB_H, 'content-type': 'application/json' }, body: JSON.stringify({ op: 'dismiss', person: 'a', other: 'b' }) })).status === 403, 'e2e read-only: Bob cannot edit engagements (403)');
+
+    // Charlie (different holding group) still gets 404
+    ok((await call(srv1.port, `/api/sessions/${aliceId}`, { headers: CHARLIE_H })).status === 404 && (await call(srv1.port, `/api/frame/${aliceFrame}`, { headers: CHARLIE_H })).status === 404,
+      'e2e cross-holding isolation: Charlie gets 404 on Alice\'s session and frame');
+
+    // Admin override & admin-only AI settings guard
+    ok((await call(srv1.port, '/api/ai', { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({ baseUrl: '' }) })).status === 403,
+      'e2e admin guard: non-admin cannot change deployment AI settings (403)');
+    ok((await call(srv1.port, '/api/ai', { method: 'POST', headers: { ...ADMIN_H, 'content-type': 'application/json' }, body: JSON.stringify({ baseUrl: '' }) })).status === 200,
+      'e2e admin guard: OIDC_ADMIN_GROUPS member can update AI settings (200)');
+    ok((await call(srv1.port, `/api/sessions/${bobId}`, { headers: ADMIN_H })).status === 200, 'e2e admin: can inspect Bob\'s private session');
+
+    // Graceful shutdown flushes S3, then fresh server on empty dataDir hydrates from Oracle S3!
+    await srv1.shutdown('test');
+    const data2 = fs.mkdtempSync(path.join(TMP, 'srv2-'));
+    const srv2 = await startServer(await mkCfg(data2), { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv2.shutdown('test').catch(() => {}));
+    const reReadBob = await call(srv2.port, `/api/sessions/${aliceId}`, { headers: { ...BOB_H, host: `localhost:${srv2.port}` } });
+    const reFrameBob = await call(srv2.port, `/api/frame/${aliceFrame}`, { headers: { ...BOB_H, host: `localhost:${srv2.port}` } });
+    const reReadCharlie = await call(srv2.port, `/api/sessions/${aliceId}`, { headers: { ...CHARLIE_H, host: `localhost:${srv2.port}` } });
+    ok(reReadBob.status === 200 && reReadBob.j?.access === 'shared' && reFrameBob.status === 200 && reReadCharlie.status === 404,
+      'e2e restart hydration: fresh container restores sessions, sharing tags, and lazy frames from Oracle S3');
+    await srv2.shutdown('test');
+  }
 } catch (e) {
   failed++;
   console.log(`FAIL  crashed: ${e.stack}`);

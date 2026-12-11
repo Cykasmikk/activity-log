@@ -616,6 +616,8 @@ const server = http.createServer(async (req, res) => {
         if (!merged) return send(res, 404, { error: 'no such session' });
         return send(res, 200, { ok: true, added, saved: merged.captures.length, bytes: merged.captures_bytes ?? 0 });
       }
+      const sh = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);
+      if (sh) return send(res, 501, { error: 'sharing requires the enterprise web deployment' });
       const sm = url.pathname.match(/^\/api\/sessions\/([\w-]+)$/);
       if (sm && validId(sm[1])) {                      // rename: { name }
         // read-modify-write under the session lock: an autosave or engagement save in flight would otherwise put the old name back

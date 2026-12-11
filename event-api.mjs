@@ -7,6 +7,10 @@
 // A host supplies:
 //   db        put/get/del/all/count(store, …), range(start, end, {limit, filter, newestFirst}),
 //             deleteBefore(time). Stores: events (by time), frames (screenshots), sessions.
+//             Optional (the web container's per-user store, web/sqlite-db.mjs forActor): sessionIdTaken(id),
+//             access(id) → { owner, owner_name, visibility, shared_groups, access }, updateSharing(id, groups).
+//             Without them (single user, extension) sessions are answered exactly as before and sharing is 501.
+//             Store errors carrying a status (400/403/404/409) are answered with it.
 //   state     async get() / set(partial) of { recording, only, saved, typing, screenshots, current }
 //   flavour   'extension' | 'web' (features.mjs)
 //   kv        { get(name), set(name, value) }: per-install settings (AI model, platform list)
@@ -51,12 +55,22 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // ---------------------------------------------------------------- sessions
   let chain = Promise.resolve();
   const locked = (fn) => (chain = chain.then(fn, fn));
+  // ids are start times: with several people on one store, an id someone else holds (unreadable here) is taken too
+  const taken = async (id) => (db.sessionIdTaken ? db.sessionIdTaken(id) : !!(await db.get('sessions', id)));
   async function freeId(d) {
     const base = idFor(d);
-    if (!(await db.get('sessions', base))) return base;
-    for (let i = 2; i < 1000; i++) if (!(await db.get('sessions', `${base}-${i}`))) return `${base}-${i}`;
+    if (!(await taken(base))) return base;
+    for (let i = 2; i < 1000; i++) if (!(await taken(`${base}-${i}`))) return `${base}-${i}`;
     throw new Error('too many sessions with the same start time');
   }
+  // Who may do what with a session (multi-user store only; otherwise the one user owns everything).
+  const accessOf = async (id) => (db.access ? (await db.access(id)) ?? null : null);
+  const canWrite = async (id) => { if (!db.access) return true; const a = await accessOf(id); return !!a && (a.access === 'owner' || a.access === 'admin'); };
+  // only the owner's own activity may rebuild a session (an admin's events are not the owner's)
+  const isOwn = async (id) => { if (!db.access) return true; return (await accessOf(id))?.access === 'owner'; };
+  const ACCESS_FIELDS = ['owner', 'owner_name', 'visibility', 'shared_groups', 'access'];
+  const unannotated = (s) => { if (!s || !ACCESS_FIELDS.some((k) => k in s)) return s; const c = { ...s }; for (const k of ACCESS_FIELDS) delete c[k]; return c; };
+  const readOnly = () => json(403, { error: 'This session is shared with you read-only: only its owner can change it.' });
   async function beginSession({ name = '', typing = false, apps = [], screenshots = false }) {
     const now = new Date();
     const s = { format: FORMAT, version: 2, id: await freeId(now), name: cleanName(name), started_at: now.toISOString(), ended_at: null,
@@ -106,7 +120,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // finalize: the post-Stop refresh (finishLater) is done, so a later rebuild ("Look again") doesn't refresh it again.
   const refinish = (id, { finalize = false } = {}) => locked(async () => {
     const s = await db.get('sessions', id);
-    if (!s?.ended_at || s.imported) return s ?? null;
+    if (!s?.ended_at || s.imported || !(await isOwn(id))) return s ?? null;
     const fresh = await fill({ started_at: s.started_at, screenshots: s.screenshots, _sizes: new Map() }, s.ended_at);
     if (fresh.actions.length >= (s.actions?.length ?? 0)) { s.actions = fresh.actions; s.count = fresh.actions.length; }
     if (s.screenshots) {
@@ -210,6 +224,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   //   then the session's saved screenshots.
   // Activity Log's own screens never count (unless the platform asked for is Activity Log itself).
   // Picture bytes are a plain Uint8Array: this module also runs in the browser extension.
+  const recentFrames = recent;
   const keyOf = (f) => platformKeys([{ app: f.app, url: f.url, target: f.window, window: f.window }])[0];
   async function saved(sessionId) {
     const s = sessionId && validId(sessionId) ? await db.get('sessions', sessionId) : null;
@@ -219,16 +234,18 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const fr = c.frame != null ? await db.get('frames', c.frame) : null;
     return fr?.blob ? { buf: new Uint8Array(await fr.blob.arrayBuffer()), time: c.time, app: c.app, window: c.window, url: c.url, text: c.text, frame: c.frame } : null;
   }
-  async function newestOf({ platform, thread, sessionId, ownOk }) {
+  async function newestOf({ platform, thread, sessionId, ownOk, savedOnly = false }) {
     if (!platform && !thread) return null;
     const hit = (x) => (ownOk || !isOwnFrame(x)) && ((platform && keyOf(x) === platform) || (thread && x.window?.includes(thread)));
-    for (let i = recent.length - 1; i >= 0; i--) if (hit(recent[i])) return recent[i];
+    if (!savedOnly) for (let i = recent.length - 1; i >= 0; i--) if (hit(recent[i])) return recent[i];
     const caps = await saved(sessionId);
     for (let i = caps.length - 1; i >= 0; i--) if (hit(caps[i])) { const f = await load(caps[i]); if (f) return f; }
     return null;
   }
-  async function frames({ platform = null, thread = null, time = null, sessionId = null, max = 2 } = {}) {
+  // savedOnly: only the session's saved screenshots, never this recorder's recent pictures (rebuilding someone else's session)
+  async function frames({ platform = null, thread = null, time = null, sessionId = null, max = 2, savedOnly = false } = {}) {
     const ownOk = OWN_PLATFORM.test(String(platform ?? ''));
+    const recent = savedOnly ? [] : recentFrames;
     if (time && sessionId && !Number.isNaN(Date.parse(time))) {
       const t = Date.parse(time), near = (x) => Math.abs(Date.parse(x.time) - t) <= 30_000;
       const score = (x) => { const d = Date.parse(x.time) - t; return Math.abs(d) + (d < 0 ? 1000 : 0); };   // just after: the bubble is there
@@ -248,10 +265,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       if (!platform && !thread) return take(cands);
       const same = await take(cands.filter((x) => (platform && keyOf(x.m) === platform) || (thread && x.m.window?.includes(thread))));
       if (same.length) return same;
-      const newest = await newestOf({ platform, thread, sessionId, ownOk });
+      const newest = await newestOf({ platform, thread, sessionId, ownOk, savedOnly });
       return newest ? [newest] : take(cands);
     }
-    const newest = await newestOf({ platform, thread, sessionId, ownOk });
+    const newest = await newestOf({ platform, thread, sessionId, ownOk, savedOnly });
     return newest ? [newest] : [];
   }
   // The screen reader names the app only after it looked: recent pictures taken before then get the app it
@@ -281,6 +298,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       get: (id) => db.get('sessions', id),
       update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s); } }),
       currentId: async () => (await getState()).current,
+      ...(db.access ? { canWrite, isOwn, access: accessOf } : {}),
     },
     async actionsOf(s) {
       if (s.id !== (await getState()).current) return s.actions ?? [];
@@ -320,11 +338,18 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     ? new Response(fr.blob, { headers: { 'Content-Type': fr.blob.type || 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' } })
     : json(404, { error: 'screenshot not found' }));
 
+  // A store error with a status (403 not yours to change, 404, 409 id in use, 400) is the answer; anything else is a 500.
   async function api(request) {
+    try { return await route(request); } catch (e) {
+      if ([400, 403, 404, 409].includes(e?.status)) return json(e.status, { error: e.message });
+      throw e;
+    }
+  }
+  async function route(request) {
     const url = new URL(request.url), p = url.pathname, sp = url.searchParams, method = request.method;
     const bm = method === 'POST' && p.match(/^\/api\/sessions\/([\w-]+)\/build$/);
     // a finalized session was already refreshed after Stop; its activity may since have been pruned
-    if (bm && validId(bm[1]) && bm[1] !== (await getState()).current && !(await db.get('sessions', bm[1]))?.finalized) await refinish(bm[1]).catch((e) => log.warn(`refreshing session ${bm[1]} before rebuilding failed: ${e.message}`));
+    if (bm && validId(bm[1]) && bm[1] !== (await getState()).current && (await canWrite(bm[1])) && !(await db.get('sessions', bm[1]))?.finalized) await refinish(bm[1]).catch((e) => log.warn(`refreshing session ${bm[1]} before rebuilding failed: ${e.message}`));
     if (/^\/api\/(ai|platforms|engagement|ask)$|^\/api\/sessions\/[\w-]+\/(engagement|build)$/.test(p)) {
       const mine = await svc.api(request);
       if (mine) return mine;
@@ -378,6 +403,16 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     const sf = p.match(/^\/api\/sessions\/([\w-]+)\/frame\/(\d+)\.jpg$/);
     if (sf && validId(sf[1])) return frameResponse(await db.get('frames', Number(sf[2])));
+    // Share a session with security groups (multi-user web container only): { shared_groups: [...] }, [] = private
+    const sh = p.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);
+    if (sh && method === 'POST') {
+      if (!validId(sh[1])) return json(404, { error: 'no such session' });
+      if (!db.updateSharing) return json(501, { error: 'sharing requires the enterprise web deployment' });
+      const b = await request.json().catch(() => null);
+      if (!b || !Array.isArray(b.shared_groups)) return json(400, { error: 'shared_groups must be a list of security groups' });
+      const r = await db.updateSharing(sh[1], b.shared_groups);
+      return r ? json(200, { ok: true, ...r }) : json(404, { error: 'no such session' });
+    }
     const ss = p.match(/^\/api\/sessions\/([\w-]+)\/screenshots$/);
     if (ss) return json(409, { error: 'Screenshots are kept only when “Keep screenshots” is ticked before recording starts.' });
     const sg = p.match(/^\/api\/sessions\/([\w-]+)(\.json|\.txt)?$/);
@@ -385,10 +420,12 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       const id = sg[1], st = await getState();
       if (method === 'DELETE') {
         if (id === st.current) return json(409, { error: 'this session is still recording' });
+        if (db.access && (await accessOf(id)) && !(await canWrite(id))) return readOnly();
         return (await removeSession(id)) ? json(200, { ok: true }) : json(404, { error: 'no such session' });
       }
       if (method === 'POST') {
         const b = await request.json().catch(() => ({}));
+        if (db.access && (await accessOf(id)) && !(await canWrite(id))) return readOnly();
         // read-modify-write under the session lock: an autosave or engagement save in flight would otherwise put the old name back
         const name = await locked(async () => {
           const s = await db.get('sessions', id);
@@ -403,15 +440,20 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       const s = await db.get('sessions', id);
       if (!s) return json(404, { error: 'no such session' });
       if (sg[2]) {
-        // the same file in every flavour (session-format.mjs shareable): no screenshots, the analyst's decisions kept
-        return new Response(sg[2] === '.txt' ? toText(s) : JSON.stringify(shareable(s, { avatars: sp.get('avatars') !== '0' }), null, 2), { headers: {
-          'Content-Type': sg[2] === '.txt' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', ...HDR, ...attach(fileBase(s) + sg[2]) } });
+        // the same file in every flavour (session-format.mjs shareable): no screenshots, the analyst's decisions kept,
+        // and never who owns it or who it is shared with
+        const f = unannotated(s);
+        return new Response(sg[2] === '.txt' ? toText(f) : JSON.stringify(shareable(f, { avatars: sp.get('avatars') !== '0' }), null, 2), { headers: {
+          'Content-Type': sg[2] === '.txt' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', ...HDR, ...attach(fileBase(f) + sg[2]) } });
       }
-      return json(200, s);
+      const acc = db.access ? await accessOf(id) : null;
+      return json(200, acc ? { ...s, ...acc } : s);
     }
     if (p === '/api/ollama' || p === '/api/pick-folder') return json(501, { error: 'not available in this version' });
     return json(404, { error: 'not found' });
   }
 
-  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames };
+  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames,
+    // the web container's per-user runtimes: Settings › AI model changed by another user; nothing left to finish
+    reloadAi: () => svc.reloadAi(), idle: () => finishingNow.size === 0 && !svc.activeBuilds().length };
 }

@@ -1012,6 +1012,21 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .group-members .chip { padding: 3px 10px }
 .chat-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line);
   color: var(--ink-muted); font-size: 10.5px; font-weight: 500; vertical-align: 1px; white-space: nowrap }
+/* multi-user data holding & Ping security-group sharing (shown only when status/sessions include access data) */
+.badge-priv { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-muted); background: var(--surface-2); font-size: 11px; font-weight: 600; white-space: nowrap; flex: none }
+.badge-share { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
+  color: var(--seaglass-ink); background: linear-gradient(315deg, transparent 4.2px, var(--seaglass-wash) 4.2px); font-size: 11px; font-weight: 600; white-space: nowrap; flex: none }
+.badge-shared-in { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-xs);
+  color: var(--ink); background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line); font-size: 11px; font-weight: 600; white-space: nowrap; flex: none }
+.share-panel { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--shadow-deboss), inset 3px 0 0 var(--seaglass-ink); display: grid; gap: 8px }
+.share-note { margin: 0; color: var(--ink); font-size: 12px; line-height: 1.45 }
+.share-opts { display: flex; flex-wrap: wrap; gap: 8px 14px }
+.share-opt { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-size: 12.5px; font-weight: 500; cursor: pointer }
+.share-actions { display: flex; gap: 8px; align-items: center }
+.ro-notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--surface-2); box-shadow: inset 3px 0 0 var(--line); color: var(--ink); font-size: 12.5px; font-weight: 500 }
+.ro-notice .ic { width: 14px; height: 14px; flex: none; color: var(--seaglass-ink) }
 .plat-list { border: 0; border-radius: var(--radius-lg); background: var(--well); box-shadow: var(--shadow-deboss) }
 .plat-list li { border-top-color: var(--line) }
 

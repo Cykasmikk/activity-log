@@ -498,7 +498,7 @@ try {
     // HTTP 500: no internal detail leaves the server
     const raw = new DatabaseSync(path.join(s.data, 'activity-log.db'));
     raw.exec('PRAGMA busy_timeout = 2000');
-    raw.prepare('INSERT INTO sessions (id, data) VALUES (?, ?)').run('2026-12-10_00-00-00', '{not json');
+    raw.prepare('INSERT INTO sessions (id, owner, data) VALUES (?, ?, ?)').run('2026-12-10_00-00-00', 'ana', '{not json');
     raw.close();
     r = await req(port, '/api/sessions', { headers: { authorization: `Bearer ${tok}`, 'x-request-id': 'req-500' } });
     ok(r.status === 500 && JSON.stringify(r.j) === '{"error":"internal server error","requestId":"req-500"}' && r.headers['x-request-id'] === 'req-500',

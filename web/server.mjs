@@ -34,12 +34,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './sqlite-db.mjs';
+import { createS3Store } from './s3-store.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
 import { cropJpeg } from '../crop.mjs';
 import { createScreenReader } from './vision.mjs';
-import { loadConfig, aiHostAllowed, ConfigError } from './config.mjs';
+import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser, ConfigError } from './config.mjs';
 import { createLogger, requestContext } from './logger.mjs';
 import { createAuthProvider } from './auth.mjs';
 
@@ -117,10 +118,28 @@ export async function startServer(cfg, {
   const apiLog = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, (m, e) => ctxLog()[k](m, e)]));
 
   fs.mkdirSync(cfg.dataDir, { recursive: true });
-  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'));
-  const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+  const s3 = cfg.s3 ? createS3Store(cfg, { log: apiLog, fetch: fetchImpl }) : null;
+  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog });
+  if (s3) {
+    try {
+      const h = await db.hydrateFromS3();
+      log.info('object storage hydrated', { bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.restored, skipped: h.skipped });
+    } catch (e) {
+      log.warn('object storage hydration failed at startup; continuing with local SQLite', { err: e?.message });
+    }
+  }
+  let s3Probe = { at: 0, ok: false };
+  const s3Ready = async () => {
+    if (!s3) return true;
+    const now = Date.now();
+    if (now - s3Probe.at < 5_000) return s3Probe.ok;
+    const ok = await s3.headBucket();
+    s3Probe = { at: Date.now(), ok };
+    return ok;
+  };
   const auth = createAuthProvider(cfg, { log, fetch: fetchImpl, ...authOptions });
   auth.start();                                              // oidc: discovery + keys; /readyz waits for it
+  const multiUser = auth.mode === 'oidc' || auth.mode === 'proxy';
 
   // ---------------------------------------------------------------- AI egress policy + trace propagation
   const egress = cfg.ai.egress.enforce ? cfg.ai.egress : { allowExternal: true };     // link-local is refused either way
@@ -150,88 +169,159 @@ export async function startServer(cfg, {
     });
   }
 
-  // ---------------------------------------------------------------- the recorder: pictures from the page
+  // ---------------------------------------------------------------- the recorder: pictures from the page (one runtime per user in multi-user mode)
   const APP = 'Shared screen';
   const DRAIN_MAX_MS = 180_000;              // longest Stop waits for the screen reader to catch up
-  let lastBeat = Date.now();                 // after a restart, give an open page a moment to report in
-  let shown = null;                          // title of what's being shared, to notice switches
-  let events = null;                         // the API (below); the screen reader uses its AI model
-  const VISION = cfg.ai.vision ? createScreenReader({
-    ai: () => events.ai(),
-    record: (e) => db.put('events', { id: newEventId(), ...e }),
-    log: apiLog,
-    // pictures taken since the model's previous look show the app it has just named
-    // (app, and the window and address too where the row only has the share's generic title)
-    // (the recent pictures kept in memory for the AI too, so they agree with the saved rows)
-    relabel: async (from, to, seen) => { events?.relabelFrames(from, to, seen); return relabelScreens(db, from, to, seen); },
-  }) : null;
-  async function capture(request, st, { noteFrame }) {
-    if (!st.recording) return json(409, { error: 'not recording' });
-    lastBeat = Date.now();
-    const title = shareTitle(request.headers.get('x-al-title'));
-    const now = new Date().toISOString();
-    const reader = VISION && (await events.ai()) ? VISION : null;
-    if (title !== shown && !reader) {               // (with the screen reader, it names the app itself)
-      await db.put('events', { id: newEventId(), time: now, app: APP, action: shown == null ? 'app_switch' : 'window_focus', window: title });
-      shown = title;
-    }
-    const buf = Buffer.from(await request.arrayBuffer());
-    if (!buf.length) return json(200, { ok: true });            // heartbeat
-    if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
-    const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
-    reader?.frame(buf, now, title, text);
-    // With the screen reader on, the app and address it last named belong to an earlier picture: this row and picture
-    // stay the share's until the reader has looked at them (relabelScreens / relabelFrames). The raw row and the
-    // picture kept for profile pictures and sent messages always agree.
-    const ev = { id: newEventId(), time: now, app: APP, kind: 'screen', window: title, text };
-    noteFrame({ buf, time: now, app: APP, window: title, text });
-    if (st.screenshots) {
-      const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
-      await db.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
-      ev.frame = frame;
-    }
-    await db.put('events', ev);
-    return json(200, { ok: true, text: ev.text.length });
-  }
+  const MAX_TENANTS = 200;
   const dirSize = () => fs.readdirSync(cfg.dataDir).reduce((n, f) => n + (fs.statSync(path.join(cfg.dataDir, f)).size || 0), 0);
   // what the data volume can hold for us: what we use plus what is still free (null if the platform can't say)
   const volumeSize = (usage) => { try { const v = fs.statfsSync(cfg.dataDir); return usage + Number(v.bavail) * Number(v.bsize); } catch { return null; } };
 
-  events = createEventApi({
-    db, state, flavour: 'web', kv: db.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!VISION }), log: apiLog,
-    recorder: {
-      name: 'web-container',
-      async started() { lastBeat = Date.now(); shown = null; VISION?.reset(); },
-      async stopped() { shown = null; },
-      // after Stop: let the screen reader finish the pictures it still has (bounded; a new recording cancels it)
-      // (a new recording resets the reader, which ends the wait at once: what is left belongs to the new session)
-      async drain() {
-        if (!VISION) return;
-        let t;
-        await Promise.race([VISION.flush(), new Promise((r) => { t = setTimeout(r, DRAIN_MAX_MS); t.unref?.(); })]);
-        clearTimeout(t);
+  function createRuntime(initialDb, sub = null) {
+    let curDb = initialDb;
+    const proxyDb = {
+      put: (...a) => curDb.put(...a),
+      get: (...a) => curDb.get(...a),
+      del: (...a) => curDb.del(...a),
+      all: (...a) => curDb.all(...a),
+      count: (...a) => curDb.count(...a),
+      range: (...a) => curDb.range(...a),
+      deleteBefore: (...a) => curDb.deleteBefore(...a),
+      getState: (...a) => curDb.getState(...a),
+      setState: (...a) => curDb.setState(...a),
+      kv: { get: (k) => curDb.kv.get(k), set: (k, v) => curDb.kv.set(k, v) },
+      ping: () => curDb.ping(),
+      sessionIdTaken: (...a) => curDb.sessionIdTaken(...a),
+      ...(sub ? {
+        access: (...a) => curDb.access(...a),
+        updateSharing: (...a) => curDb.updateSharing(...a),
+      } : {}),
+    };
+    const state = { get: async () => proxyDb.getState(STATE_DEFAULTS), set: async (x) => proxyDb.setState(STATE_DEFAULTS, x) };
+    let lastBeat = Date.now();                 // after a restart, give an open page a moment to report in
+    let shown = null;                          // title of what's being shared, to notice switches
+    let events = null;                         // the API (below); the screen reader uses its AI model
+    const vision = cfg.ai.vision ? createScreenReader({
+      ai: () => events.ai(),
+      record: (e) => proxyDb.put('events', { id: newEventId(), ...e }),
+      log: apiLog,
+      // pictures taken since the model's previous look show the app it has just named
+      // (app, and the window and address too where the row only has the share's generic title)
+      // (the recent pictures kept in memory for the AI too, so they agree with the saved rows)
+      relabel: async (from, to, seen) => { events?.relabelFrames(from, to, seen); return relabelScreens(proxyDb, from, to, seen); },
+    }) : null;
+    async function capture(request, st, { noteFrame }) {
+      if (!st.recording) return json(409, { error: 'not recording' });
+      lastBeat = Date.now();
+      const title = shareTitle(request.headers.get('x-al-title'));
+      const now = new Date().toISOString();
+      const reader = vision && (await events.ai()) ? vision : null;
+      if (title !== shown && !reader) {               // (with the screen reader, it names the app itself)
+        await proxyDb.put('events', { id: newEventId(), time: now, app: APP, action: shown == null ? 'app_switch' : 'window_focus', window: title });
+        shown = title;
+      }
+      const buf = Buffer.from(await request.arrayBuffer());
+      if (!buf.length) return json(200, { ok: true });            // heartbeat
+      if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
+      const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
+      reader?.frame(buf, now, title, text);
+      // With the screen reader on, the app and address it last named belong to an earlier picture: this row and picture
+      // stay the share's until the reader has looked at them (relabelScreens / relabelFrames). The raw row and the
+      // picture kept for profile pictures and sent messages always agree.
+      const ev = { id: newEventId(), time: now, app: APP, kind: 'screen', window: title, text };
+      noteFrame({ buf, time: now, app: APP, window: title, text });
+      if (st.screenshots) {
+        const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
+        await proxyDb.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
+        ev.frame = frame;
+      }
+      await proxyDb.put('events', ev);
+      return json(200, { ok: true, text: ev.text.length });
+    }
+    events = createEventApi({
+      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog,
+      recorder: {
+        name: 'web-container',
+        async started() { lastBeat = Date.now(); shown = null; vision?.reset(); },
+        async stopped() { shown = null; },
+        // after Stop: let the screen reader finish the pictures it still has (bounded; a new recording cancels it)
+        // (a new recording resets the reader, which ends the wait at once: what is left belongs to the new session)
+        async drain() {
+          if (!vision) return;
+          let t;
+          await Promise.race([vision.flush(), new Promise((r) => { t = setTimeout(r, DRAIN_MAX_MS); t.unref?.(); })]);
+          clearTimeout(t);
+        },
+        async restarted() {},
+        async windows() { return []; },
+        async storage() { const usage = dirSize(); return { kind: 'server', label: 'the container’s data volume', usage, quota: volumeSize(usage) }; },
+        capture,
+        sharing: () => Date.now() - lastBeat < 20_000,
+        reader: () => vision?.stats() ?? null,
       },
-      async restarted() {},
-      async windows() { return []; },
-      async storage() { const usage = dirSize(); return { kind: 'server', label: 'the container’s data volume', usage, quota: volumeSize(usage) }; },
-      capture,
-      sharing: () => Date.now() - lastBeat < 20_000,
-      reader: () => VISION?.stats() ?? null,
-    },
-  });
-  const { api, snapshot, prune, setRecording } = events;
+    });
+    const rt = {
+      sub,
+      state,
+      vision,
+      events,
+      touchedAt: Date.now(),
+      getLastBeat: () => lastBeat,
+      setActor(actor) { curDb = db.forActor(actor); rt.touchedAt = Date.now(); },
+    };
+    return rt;
+  }
+
+  const localRuntime = multiUser ? null : createRuntime(db, null);
+  const tenants = new Map();
+  if (multiUser) {
+    for (const ownerSub of db.recordingOwners()) {
+      tenants.set(ownerSub, createRuntime(db.forActor({ sub: ownerSub, name: '', holdingGroups: [], admin: false }), ownerSub));
+    }
+  }
+  const activeRuntimes = () => (multiUser ? [...tenants.values()] : [localRuntime]);
+  function runtimeFor(actor) {
+    if (!multiUser) return localRuntime;
+    let rt = tenants.get(actor.sub);
+    if (rt) { rt.setActor(actor); return rt; }
+    if (tenants.size >= MAX_TENANTS) {
+      let oldestKey = null, oldestAt = Infinity;
+      for (const [k, v] of tenants) {
+        if (v.state && !v.events.idle()) continue;
+        const st = db.forActor({ sub: k, name: '', holdingGroups: [], admin: false }).getState(STATE_DEFAULTS);
+        if (st.recording) continue;
+        if (v.touchedAt < oldestAt) { oldestAt = v.touchedAt; oldestKey = k; }
+      }
+      if (oldestKey) tenants.delete(oldestKey);
+    }
+    rt = createRuntime(db.forActor(actor), actor.sub);
+    tenants.set(actor.sub, rt);
+    return rt;
+  }
+  const pruneAll = () => db.pruneAll(new Date(Date.now() - cfg.keepDays * 864e5).toISOString());
+
   const timers = [
     // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
     setInterval(async () => {
-      const st = await state.get();
-      if (st.recording && Date.now() - lastBeat > 45_000) { log.info('screen share stopped reporting: session ended'); await setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e })); }
+      for (const rt of activeRuntimes()) {
+        const st = await rt.state.get();
+        if (st.recording && Date.now() - rt.getLastBeat() > 45_000) {
+          log.info('screen share stopped reporting: session ended', { user: rt.sub ?? undefined });
+          await rt.events.setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e }));
+        }
+      }
     }, 10_000),
-    setInterval(() => state.get().then((st) => st.recording && snapshot()).catch((e) => log.warn('session autosave failed', { err: e })), 30_000),
-    setInterval(() => events.live(), LIVE_EVERY_MS),          // engagements while recording
-    setInterval(() => prune(cfg.keepDays).catch((e) => log.warn('pruning old activity failed', { err: e })), 6 * 3600_000),
+    setInterval(async () => {
+      for (const rt of activeRuntimes()) {
+        const st = await rt.state.get();
+        if (st.recording) await rt.events.snapshot().catch((e) => log.warn('session autosave failed', { err: e }));
+      }
+    }, 30_000),
+    setInterval(() => { for (const rt of activeRuntimes()) rt.events.live(); }, LIVE_EVERY_MS),          // engagements while recording
+    setInterval(() => pruneAll().catch((e) => log.warn('pruning old activity failed', { err: e })), 6 * 3600_000),
   ];
   for (const t of timers) t.unref();
-  prune(cfg.keepDays).catch((e) => log.warn('pruning old activity failed', { err: e }));
+  pruneAll().catch((e) => log.warn('pruning old activity failed', { err: e }));
 
   // ---------------------------------------------------------------- http
   const HOSTS = new Set(cfg.hosts);
@@ -245,7 +335,13 @@ export async function startServer(cfg, {
     return traceOnly(h);
   };
   let draining = false, inflight = 0;
-  const accountOf = (u) => (u && (auth.mode === 'oidc' || auth.mode === 'proxy') && u.via !== 'bearer'
+  const actorOf = (u) => (multiUser && u ? {
+    sub: u.sub,
+    name: String(u.name ?? u.sub).slice(0, 120),
+    holdingGroups: holdingGroupsOf(u.groups, cfg),
+    admin: isAdminUser(u.groups, cfg),
+  } : null);
+  const accountOf = (u) => (u && multiUser && u.via !== 'bearer'
     ? { name: String(u.name ?? u.sub).slice(0, 120), signOut: auth.mode === 'oidc' ? '/auth/logout' : null, signIn: auth.mode === 'oidc' ? '/auth/login' : null }
     : u?.via === 'basic-session' ? { name: 'Shared password', signOut: '/auth/logout', signIn: '/auth/signin' }   // signed in on the password page
     : null);
@@ -259,8 +355,8 @@ export async function startServer(cfg, {
       if (url.pathname === '/healthz' || url.pathname === '/readyz') {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"method not allowed"}');
         if (url.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, region: cfg.region }));
-        const checks = { db: db.ping(), auth: auth.isReady(), draining };
-        const ready = checks.db && checks.auth && !draining;
+        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready() } : {}), draining };
+        const ready = checks.db && checks.auth && (checks.s3 ?? true) && !draining;
         return send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, region: cfg.region, checks }));
       }
       const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
@@ -283,14 +379,29 @@ export async function startServer(cfg, {
       if (url.pathname.startsWith('/api/')) {
         // state-changing calls need the viewer's header: a cross-site page can't send it without a CORS preflight we never grant
         if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-sp-viewer'] !== '1') return send(res, 403, '{"error":"forbidden"}');
+        const actor = actorOf(seen.who);
+        if (multiUser && cfg.access.adminGroups.length > 0 && url.pathname === '/api/ai' && req.method === 'POST' && !actor?.admin) {
+          return send(res, 403, JSON.stringify({ error: 'Only administrators can change deployment AI settings.' }));
+        }
         const chunks = []; let n = 0; const max = MAX_BODY[url.pathname] ?? 64 * 1024;
         for await (const c of req) { n += c.length; if (n > max) return send(res, 413, '{"error":"too large"}'); chunks.push(c); }
         const headers = Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding|keep-alive|upgrade)$/i.test(k));
         const request = new Request(`http://local${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
-        const r = await api(request);
+        const rt = runtimeFor(actor);
+        const r = await rt.events.api(request);
         if (r.status === 500) {                                    // the shared API's own message stays in the log
           rlog.error('api error', { path: url.pathname, detail: (await r.text().catch(() => '')).slice(0, 2000) });
           return internalError(res, ctx.request_id);
+        }
+        if (multiUser && url.pathname === '/api/ai' && req.method === 'POST' && r.status === 200) {
+          for (const other of tenants.values()) if (other !== rt) other.events.reloadAi();
+        }
+        const shareMatch = req.method === 'POST' && r.status === 200 && url.pathname.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);
+        if (shareMatch) {
+          const bodyText = await r.text();
+          let parsed = null; try { parsed = JSON.parse(bodyText); } catch {}
+          rlog.info('session_sharing_updated', { user: actor?.sub, session: shareMatch[1], visibility: parsed?.visibility, shared_groups: parsed?.shared_groups });
+          return send(res, 200, bodyText);
         }
         // The signed-in person, for the viewer's account badge: only where people sign in as themselves
         // (oidc, proxy). Other modes and the other flavours never send it, so their UI is unchanged.
@@ -298,6 +409,14 @@ export async function startServer(cfg, {
         if (account && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
           if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, account }));
+        }
+        if (multiUser && actor && url.pathname === '/api/sessions' && req.method === 'GET' && r.status === 200) {
+          const st = await r.json().catch(() => null);
+          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, sharing: { groups: actor.holdingGroups, admin: actor.admin } }));
+        }
+        if (s3 && url.pathname === '/api/settings' && req.method === 'GET' && r.status === 200) {
+          const st = await r.json().catch(() => null);
+          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, s3: { bucket: cfg.s3.bucket, region: cfg.s3.region } }));
         }
         res.writeHead(r.status, { ...Object.fromEntries(r.headers), ...SECURITY });
         if (!r.body) return res.end();
@@ -343,8 +462,8 @@ export async function startServer(cfg, {
   server.headersTimeout = 66_000;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(cfg.port, cfg.host, () => { server.off('error', reject); resolve(); }); });
   const port = server.address().port;
-  log.info('listening', { url: `http://localhost:${port}/`, bind: cfg.host, port, data: cfg.dataDir, region: cfg.region, auth: auth.mode,
-    ocr: OCR, screen_reader: !!VISION, ai_model: cfg.ai.defaults?.model || null, ai_host: cfg.ai.defaults ? (() => { try { return new URL(cfg.ai.defaults.baseUrl).host; } catch { return null; } })() : null,
+  log.info('listening', { url: `http://localhost:${port}/`, bind: cfg.host, port, data: cfg.dataDir, region: cfg.region, auth: auth.mode, multi_user: multiUser,
+    s3_bucket: cfg.s3?.bucket ?? null, ocr: OCR, screen_reader: !!cfg.ai.vision, ai_model: cfg.ai.defaults?.model || null, ai_host: cfg.ai.defaults ? (() => { try { return new URL(cfg.ai.defaults.baseUrl).host; } catch { return null; } })() : null,
     ai_egress: cfg.ai.egress.enforce ? (cfg.ai.egress.allowExternal ? 'any host' : cfg.ai.egress.allowedHosts.length ? 'allow-list' : 'internal only') : 'not enforced' });
 
   // ---------------------------------------------------------------- graceful shutdown
@@ -363,18 +482,24 @@ export async function startServer(cfg, {
       server.closeAllConnections();
       await Promise.race([closed, sleep(1000)]);
       auth.close();
-      // the screen reader's queued pictures are the last minutes of the recording: let it read them (bounded by the
-      // grace period) before the final snapshot; on timeout, stop it so nothing writes to the closed database
-      if (VISION) {
-        const left = Math.max(1000, deadline - Date.now() - 1000);
-        const done = await Promise.race([VISION.flush().then(() => true, () => true), sleep(left).then(() => false)]);
-        if (!done) { log.warn('shutdown: screen reader did not finish in time', { queued_pictures: VISION.stats().queued, waited_ms: left }); VISION.reset(); }
+      // flush every active user's screen reader and snapshot their open recording within the grace period
+      const rts = activeRuntimes();
+      for (const rt of rts) {
+        if (rt.vision) {
+          const left = Math.max(500, deadline - Date.now() - 1000);
+          const done = await Promise.race([rt.vision.flush().then(() => true, () => true), sleep(left).then(() => false)]);
+          if (!done) { log.warn('shutdown: screen reader did not finish in time', { user: rt.sub ?? undefined, queued_pictures: rt.vision.stats().queued, waited_ms: left }); rt.vision.reset(); }
+        }
+        await rt.state.get().then((st) => st.recording && rt.events.snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
+        const rest = Math.max(0, deadline - Date.now());
+        const finished = await Promise.race([rt.events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
+        if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { user: rt.sub ?? undefined, waited_ms: rest });
       }
-      await state.get().then((st) => st.recording && snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
-      // a session stopped just before: let its post-Stop refresh (drain, refinish, finalize) finish within the grace period
-      const rest = Math.max(0, deadline - Date.now());
-      const finished = await Promise.race([events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
-      if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { waited_ms: rest });
+      if (s3) {
+        const rest = Math.max(0, deadline - Date.now());
+        const synced = await Promise.race([db.flushS3().then(() => true, () => true), sleep(rest).then(() => false)]);
+        if (!synced) log.warn('shutdown: object storage sync did not finish in time', { waited_ms: rest });
+      }
       try { db.close(); } catch (e) { log.error('closing the database failed', { err: e }); }
       log.info('shutdown complete', { signal });
     })();
