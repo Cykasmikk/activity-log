@@ -14,6 +14,23 @@ No runtime npm dependencies were added.
 
 ### Added
 
+- **Per-user data segregation and Oracle Object Storage persistence (web container, storage layer).**
+  - `web/config.mjs`: `SECURITY_GROUP_PREFIX`, `SECURITY_GROUPS` (data-holding Ping groups; noisy groups such as
+    All-Staff never qualify) and `OIDC_ADMIN_GROUPS` (admin/audit override), with `holdingGroupsOf()` and
+    `isAdminUser()`. Opt-in `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (required
+    together; link-local/metadata hosts and embedded credentials refused), `S3_REGION`, `S3_PREFIX`,
+    `S3_FORCE_PATH_STYLE` (default on). `web/logger.mjs` also redacts access keys and SigV4 `Credential=`/`Signature=`.
+  - `web/s3-store.mjs` (new, `node:crypto` + `fetch` only): AWS SigV4 signer and client for Oracle's S3
+    Compatibility API: path-style RFC 3986 keys, real `x-amz-content-sha256`, every `x-amz-meta-*` signed, never
+    `x-amz-tagging` (unsupported by Oracle), ListObjectsV2 pagination, at most 2 retries on 429/5xx. Sessions and
+    frames live under `<prefix>/<region>/users/<owner-slug>-<sha256-12>/sessions/<id>/`.
+  - `web/sqlite-db.mjs`: existing databases migrate in place (rows become owner `local`; the single-user store
+    behaves as before). `store.forActor(actor)` scopes events, frames, recording state and sessions to one user:
+    sessions are private until shared with holding groups (`updateSharing`), peers get read-only access, writes by
+    anyone but the owner or an admin get 403, unreadable sessions and frames are `undefined` (404). With S3
+    configured, ended/finalized/shared sessions and their kept frames are copied in the background, deletes follow,
+    and `hydrateFromS3()` restores sessions into a fresh database.
+  - Not yet wired into `web/server.mjs` / `event-api.mjs` or the UI (follow-up slices).
 - **Group chats and channels apart from 1-on-1 conversations.** A group chat, multi-person thread or channel
   (Slack, Discord, Teams) is no longer filed as a person:
   - Extraction (`engage.mjs`): the extract, screen-extract and screenshot-check prompts ask for

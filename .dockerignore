@@ -12,6 +12,7 @@
 !viewer/
 !web/server.mjs
 !web/sqlite-db.mjs
+!web/s3-store.mjs
 !web/vision.mjs
 !web/logger.mjs
 !web/config.mjs

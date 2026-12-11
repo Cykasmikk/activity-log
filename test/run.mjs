@@ -79,6 +79,7 @@ if (only !== 'parity') {
   await suite('unit: web container characterization, logger and config', 'test/unit/web-enterprise.mjs', []);
   await suite('unit: sign-in (OIDC/proxy/basic), hardened web server, AI retry + egress', 'test/unit/auth-and-ai.mjs', []);
   await suite('unit: deployment (Dockerfile, Kustomize overlays, Istio, GitOps, CI)', 'test/unit/deploy-manifests.mjs', []);
+  await suite('unit: data segregation (security groups) + Oracle Object Storage (S3 SigV4)', 'test/unit/s3-and-segregation.mjs', []);
   const UI = ['shoot', 'actions-test', 'picker', 'sessions-test', 'fallback', 'settings-test', 'sessopen', 'help-test', 'menushot'];
   for (const t of UI) {                                     // UI suites use the demo data, one fresh server each
     const port = await freePort(3141);

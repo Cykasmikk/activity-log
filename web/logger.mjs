@@ -8,7 +8,7 @@
 //   rlog.error('request failed', { err });
 //
 // Every line has: ts, level, service, region, request_id, trace_id, msg, then any extra fields.
-// Values under keys that look like secrets (password, secret, token, authorization, cookie, api key)
+// Values under keys that look like secrets (password, secret, token, authorization, cookie, api key, access key)
 // are replaced with "[REDACTED]" at any depth, and bearer/basic credentials inside strings are masked.
 // The logger also has the warn/error/info(message) shape of `console`, so it can be passed anywhere
 // the shared modules take `log = console`.
@@ -16,11 +16,13 @@ import crypto from 'node:crypto';
 
 export const SERVICE = 'activity-log';
 export const LEVELS = Object.freeze({ debug: 10, info: 20, warn: 30, error: 40 });
-export const REDACT_KEY = /pass|secret|token|authorization|cookie|api_?key/i;
+export const REDACT_KEY = /pass|secret|token|authorization|cookie|api_?key|access_?key/i;
 export const REDACTED = '[REDACTED]';
 
 const CORE = new Set(['ts', 'level', 'service', 'region', 'request_id', 'trace_id', 'msg']);
 const CREDENTIAL_IN_TEXT = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi;
+// AWS SigV4 (Oracle Object Storage S3 API): the access key id in Credential=… and the signature, in headers or query strings
+const SIGV4_IN_TEXT = /\b((?:X-Amz-)?(?:Credential|Signature))=[^,&\s"]+/gi;
 const MAX_DEPTH = 8;
 const MAX_STRING = 8192;
 
@@ -61,7 +63,7 @@ export function redact(value, depth = 0, seen = new WeakSet()) {
 
 function scrubText(s) {
   const t = s.length > MAX_STRING ? `${s.slice(0, MAX_STRING)}…[${s.length - MAX_STRING} more chars]` : s;
-  return t.replace(CREDENTIAL_IN_TEXT, (_, scheme) => `${scheme} ${REDACTED}`);
+  return t.replace(CREDENTIAL_IN_TEXT, (_, scheme) => `${scheme} ${REDACTED}`).replace(SIGV4_IN_TEXT, (_, name) => `${name}=${REDACTED}`);
 }
 
 // ---------------------------------------------------------------- request / trace ids

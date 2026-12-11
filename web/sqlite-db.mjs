@@ -1,83 +1,337 @@
 // SQLite store for the web container, with the same interface as the extension's IndexedDB
 // store (extension/db.js), so event-api.mjs runs on either.
-// Stores: events (by time), frames (screenshots), sessions; plus the recording state.
+// Stores: events (by time), frames (screenshots), sessions; plus recording state.
+//
+// Multi-tenant: every row has an owner. openDb(file) returns the single-user store (owner "local"), which
+// behaves exactly as before; store.forActor({ sub, name, holdingGroups, admin }) returns the same interface
+// scoped to one signed-in user, with access control enforced here (not in the routes):
+//   events, frames, recording state   only the actor's own
+//   sessions                          read: owner, admins (OIDC_ADMIN_GROUPS), or members of a security group
+//                                     the owner shared it with; write/delete/share: owner or admin only (403)
+//   frames by id                      the actor's own, or one a readable session of the frame's owner shows
+// Sessions are private to their owner until shared (updateSharing). Not readable = undefined (no existence leak).
+//
+// Hybrid storage: with { s3 } (web/s3-store.mjs) ended, finalized or shared sessions are copied, with their kept
+// frames, to Oracle Object Storage in the background (flushS3() waits for that); deleting deletes there too;
+// hydrateFromS3() restores sessions into a fresh database on start-up (frames are fetched when first opened).
 import { DatabaseSync } from 'node:sqlite';
 
-export function openDb(file) {
+export const LOCAL_OWNER = 'local';
+const LOCAL_ACTOR = Object.freeze({ sub: LOCAL_OWNER, name: '', holdingGroups: Object.freeze([]), admin: false });
+const ANNOTATIONS = ['owner', 'owner_name', 'visibility', 'shared_groups', 'access'];
+const MAX_SHARED_GROUPS = 32;
+const SILENT = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} });
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+const groupOk = (g) => typeof g === 'string' && g.length > 0 && g.length <= 256 && !/[\x00-\x1f\x7f,]/.test(g);
+const parseGroups = (v) => {
+  if (Array.isArray(v)) return v.filter(groupOk);
+  try { const a = JSON.parse(v ?? '[]'); return Array.isArray(a) ? a.filter(groupOk) : []; } catch { return []; }
+};
+// frame ids a session shows (integers, as the web container stores them)
+const frameIdsOf = (s) => [...new Set((s?.captures ?? []).map((c) => c?.frame)
+  .map((f) => (typeof f === 'string' && /^\d{1,17}$/.test(f) ? Number(f) : f)).filter((f) => Number.isSafeInteger(f) && f >= 0))];
+
+export function normalizeActor(actor) {
+  if (!actor || actor === LOCAL_ACTOR) return LOCAL_ACTOR;
+  if (typeof actor.sub !== 'string' || !actor.sub || actor.sub.length > 512 || /[\x00-\x1f\x7f]/.test(actor.sub)) throw new TypeError('actor.sub must be a non-empty string');
+  return Object.freeze({
+    sub: actor.sub,
+    name: typeof actor.name === 'string' ? actor.name.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200) : '',
+    holdingGroups: Object.freeze([...new Set(Array.isArray(actor.holdingGroups) ? actor.holdingGroups.filter(groupOk) : [])].sort()),
+    admin: actor.admin === true,
+  });
+}
+
+// row = { owner, visibility, shared_groups (array or JSON text) }
+export function canReadSession(actor, row) {
+  if (!row) return false;
+  const a = normalizeActor(actor);
+  if (row.owner === a.sub || a.admin) return true;
+  if (row.visibility !== 'group' || !a.holdingGroups.length) return false;
+  const mine = new Set(a.holdingGroups);
+  return parseGroups(row.shared_groups).some((g) => mine.has(g));
+}
+export function canWriteSession(actor, row) {
+  if (!row) return false;
+  const a = normalizeActor(actor);
+  return row.owner === a.sub || a.admin;
+}
+
+export function openDb(file, { s3 = null, log = SILENT } = {}) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
-    CREATE TABLE IF NOT EXISTS events   (id TEXT PRIMARY KEY, time TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, time TEXT NOT NULL, data TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS events_time ON events(time);
-    CREATE TABLE IF NOT EXISTS frames   (id INTEGER PRIMARY KEY, time TEXT NOT NULL, size INTEGER, type TEXT, blob BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS frames (id INTEGER PRIMARY KEY, time TEXT NOT NULL, size INTEGER, type TEXT, blob BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS kv       (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
   `);
+  const tx = (fn) => {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } throw e; }
+  };
+
+  // ---------------------------------------------------------------- migration (idempotent; old rows become "local")
+  tx(() => {
+    const cols = (t) => new Set(db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name));   // fixed table names
+    const add = (t, col, def) => { if (!cols(t).has(col)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`); };
+    add('events', 'owner', "TEXT NOT NULL DEFAULT 'local'");
+    add('frames', 'owner', "TEXT NOT NULL DEFAULT 'local'");
+    add('sessions', 'owner', "TEXT NOT NULL DEFAULT 'local'");
+    add('sessions', 'owner_name', "TEXT NOT NULL DEFAULT ''");
+    add('sessions', 'visibility', "TEXT NOT NULL DEFAULT 'private'");
+    add('sessions', 'shared_groups', "TEXT NOT NULL DEFAULT '[]'");
+    const fresh = !db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'session_frames'").get();
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS events_owner_time ON events(owner, time);
+      CREATE INDEX IF NOT EXISTS frames_owner ON frames(owner);
+      CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner);
+      CREATE TABLE IF NOT EXISTS session_frames (frame INTEGER NOT NULL, session TEXT NOT NULL, PRIMARY KEY (frame, session));
+      CREATE INDEX IF NOT EXISTS session_frames_session ON session_frames(session);
+    `);
+    if (fresh) {                                      // which session shows which frame, for existing sessions
+      const ins = db.prepare('INSERT OR IGNORE INTO session_frames (frame, session) VALUES (?, ?)');
+      for (const r of db.prepare('SELECT id, data FROM sessions').all()) {
+        let s; try { s = JSON.parse(r.data); } catch { continue; }
+        for (const f of frameIdsOf(s)) ins.run(f, r.id);
+      }
+    }
+  });
+
   const q = (sql) => db.prepare(sql);
   const S = {
-    evPut: q('INSERT OR REPLACE INTO events (id, time, data) VALUES (?, ?, ?)'),
-    evGet: q('SELECT data FROM events WHERE id = ?'),
-    evDel: q('DELETE FROM events WHERE id = ?'),
-    evAll: q('SELECT data FROM events ORDER BY time'),
-    evCount: q('SELECT COUNT(*) AS n FROM events'),
-    evAsc: q('SELECT data FROM events WHERE time >= ? AND time <= ? ORDER BY time ASC, id ASC'),
-    evDesc: q('SELECT data FROM events WHERE time >= ? AND time <= ? ORDER BY time DESC, id DESC'),
-    evBefore: q('DELETE FROM events WHERE time < ?'),
-    frPut: q('INSERT OR REPLACE INTO frames (id, time, size, type, blob) VALUES (?, ?, ?, ?, ?)'),
-    frGet: q('SELECT id, time, size, type, blob FROM frames WHERE id = ?'),
-    frDel: q('DELETE FROM frames WHERE id = ?'),
-    frAll: q('SELECT id, time, size FROM frames'),
-    frCount: q('SELECT COUNT(*) AS n FROM frames'),
-    sePut: q('INSERT OR REPLACE INTO sessions (id, data) VALUES (?, ?)'),
-    seGet: q('SELECT data FROM sessions WHERE id = ?'),
+    evPut: q('INSERT INTO events (id, time, data, owner) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET time = excluded.time, data = excluded.data WHERE events.owner = excluded.owner'),
+    evGet: q('SELECT data FROM events WHERE id = ? AND owner = ?'),
+    evDel: q('DELETE FROM events WHERE id = ? AND owner = ?'),
+    evAll: q('SELECT data FROM events WHERE owner = ? ORDER BY time'),
+    evCount: q('SELECT COUNT(*) AS n FROM events WHERE owner = ?'),
+    evAsc: q('SELECT data FROM events WHERE owner = ? AND time >= ? AND time <= ? ORDER BY time ASC, id ASC'),
+    evDesc: q('SELECT data FROM events WHERE owner = ? AND time >= ? AND time <= ? ORDER BY time DESC, id DESC'),
+    evBefore: q('DELETE FROM events WHERE owner = ? AND time < ?'),
+    frPut: q('INSERT INTO frames (id, time, size, type, blob, owner) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET time = excluded.time, size = excluded.size, type = excluded.type, blob = excluded.blob WHERE frames.owner = excluded.owner'),
+    frInsertIgnore: q('INSERT OR IGNORE INTO frames (id, time, size, type, blob, owner) VALUES (?, ?, ?, ?, ?, ?)'),
+    frGet: q('SELECT id, time, size, type, blob, owner FROM frames WHERE id = ?'),
+    frDel: q('DELETE FROM frames WHERE id = ? AND owner = ?'),
+    frDelAny: q('DELETE FROM frames WHERE id = ?'),
+    frAll: q('SELECT id, time, size FROM frames WHERE owner = ?'),
+    frCount: q('SELECT COUNT(*) AS n FROM frames WHERE owner = ?'),
+    // sessions of the frame's own owner that show this frame (a session can't lend someone else's frame)
+    frSessions: q('SELECT s.id, s.owner, s.visibility, s.shared_groups FROM session_frames sf JOIN sessions s ON s.id = sf.session WHERE sf.frame = ? AND s.owner = ?'),
+    frSessionsAny: q('SELECT s.id, s.owner, s.visibility, s.shared_groups, s.data FROM session_frames sf JOIN sessions s ON s.id = sf.session WHERE sf.frame = ?'),
+    seUpsert: q(`INSERT INTO sessions (id, data, owner, owner_name, visibility, shared_groups) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET data = excluded.data, owner_name = excluded.owner_name WHERE sessions.owner = excluded.owner`),
+    seRow: q('SELECT id, data, owner, owner_name, visibility, shared_groups FROM sessions WHERE id = ?'),
+    seExists: q('SELECT 1 AS x FROM sessions WHERE id = ?'),
     seDel: q('DELETE FROM sessions WHERE id = ?'),
-    seAll: q('SELECT data FROM sessions'),
-    seCount: q('SELECT COUNT(*) AS n FROM sessions'),
+    seReadable: q("SELECT id, data, owner, owner_name, visibility, shared_groups FROM sessions WHERE owner = ? OR visibility = 'group'"),
+    seAllRows: q('SELECT id, data, owner, owner_name, visibility, shared_groups FROM sessions'),
+    seSharing: q('UPDATE sessions SET visibility = ?, shared_groups = ? WHERE id = ?'),
+    sfDel: q('DELETE FROM session_frames WHERE session = ?'),
+    sfPut: q('INSERT OR IGNORE INTO session_frames (frame, session) VALUES (?, ?)'),
     kvGet: q('SELECT v FROM kv WHERE k = ?'),
     kvPut: q('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)'),
   };
   const parse = (row) => (row ? JSON.parse(row.data) : undefined);
   const frame = (r) => (r ? { id: r.id, time: r.time, size: r.size, blob: new Blob([r.blob], { type: r.type || 'image/jpeg' }) } : undefined);
+  const strip = (s) => { const c = { ...s }; for (const k of ANNOTATIONS) delete c[k]; return c; };
+  const setSessionFrames = (id, s) => { S.sfDel.run(id); for (const f of frameIdsOf(s)) S.sfPut.run(f, id); };
 
-  const store = {
-    async put(name, v) {
-      if (name === 'events') S.evPut.run(v.id, v.time, JSON.stringify(v));
-      else if (name === 'sessions') S.sePut.run(v.id, JSON.stringify(v));
-      else if (name === 'frames') S.frPut.run(v.id, v.time, v.size ?? v.blob.size, v.blob.type || 'image/jpeg', new Uint8Array(await v.blob.arrayBuffer()));
-      else throw new Error(`no store ${name}`);
-    },
-    async get(name, k) {
-      if (name === 'events') return parse(S.evGet.get(k));
-      if (name === 'sessions') return parse(S.seGet.get(k));
-      if (name === 'frames') return frame(S.frGet.get(k));
-    },
-    async del(name, k) { ({ events: S.evDel, sessions: S.seDel, frames: S.frDel })[name].run(k); },
-    async all(name) {
-      if (name === 'events') return S.evAll.all().map(parse);
-      if (name === 'sessions') return S.seAll.all().map(parse);
-      if (name === 'frames') return S.frAll.all();            // listing only: no picture data
-    },
-    async count(name) { return ({ events: S.evCount, sessions: S.seCount, frames: S.frCount })[name].get().n; },
-    // Events with start <= time <= end, newest first by default; stops after `limit` matches.
-    async range(start, end, { limit = Infinity, filter = null, newestFirst = true } = {}) {
-      const out = [];
-      for (const row of (newestFirst ? S.evDesc : S.evAsc).iterate(start, end)) {
-        const e = JSON.parse(row.data);
-        if (filter && !filter(e)) continue;
-        if (out.length >= limit) return { list: out, more: true };
-        out.push(e);
+  // ---------------------------------------------------------------- object storage sync (background, per session in order)
+  const queues = new Map(), pending = new Map();
+  const enqueue = (id, job) => {
+    const p = (queues.get(id) ?? Promise.resolve()).then(job)
+      .catch((e) => log.warn('object storage sync failed (the session is safe in SQLite and is retried on its next save)', { session: id, err: e?.message }))
+      .finally(() => { if (queues.get(id) === p) queues.delete(id); });
+    queues.set(id, p);
+    return p;
+  };
+  // Copy the session as it is when the job runs (later saves coalesce into one upload).
+  function scheduleSync(id, { force = false, refreshFrames = false } = {}) {
+    if (!s3) return;
+    const want = pending.get(id);
+    if (want) { want.force ||= force; want.refreshFrames ||= refreshFrames; return; }
+    const flags = { force, refreshFrames };
+    pending.set(id, flags);
+    enqueue(id, async () => {
+      pending.delete(id);
+      const row = S.seRow.get(id);
+      if (!row) return;
+      const session = JSON.parse(row.data);
+      if (!flags.force && !(session.ended_at || session.finalized || row.visibility === 'group')) return;
+      const frames = new Map();
+      for (const fid of frameIdsOf(session)) {
+        const fr = S.frGet.get(fid);
+        if (fr && fr.owner === row.owner) frames.set(fid, { blob: fr.blob, type: fr.type || 'image/jpeg' });
       }
-      return { list: out, more: false };
+      await s3.saveSession(row.owner, session, frames, { ownerName: row.owner_name, visibility: row.visibility, sharedGroups: parseGroups(row.shared_groups), refreshFrames: flags.refreshFrames });
+    });
+  }
+  function scheduleDelete(row) {
+    if (!s3) return;
+    pending.delete(row.id);
+    let frameIds = [];
+    try { frameIds = frameIdsOf(JSON.parse(row.data)); } catch { /* still delete the folder */ }
+    enqueue(row.id, () => s3.deleteSession(row.owner, row.id, frameIds));
+  }
+  // A frame that isn't in SQLite (e.g. after hydrateFromS3), fetched from its session's owner folder and cached.
+  async function frameFromS3(id, readable) {
+    if (!s3 || !Number.isSafeInteger(id)) return undefined;
+    for (const r of S.frSessionsAny.all(id)) {
+      if (!readable(r)) continue;
+      let s; try { s = JSON.parse(r.data); } catch { continue; }
+      const obj = await s3.loadFrame(r.owner, r.id, id).catch((e) => { log.warn('object storage frame read failed', { session: r.id, err: e?.message }); return null; });
+      if (!obj) continue;
+      const time = (s.captures ?? []).find((c) => Number(c?.frame) === id)?.time ?? s.started_at ?? new Date(0).toISOString();
+      S.frInsertIgnore.run(id, String(time), obj.body.length, obj.contentType || 'image/jpeg', new Uint8Array(obj.body), r.owner);
+      return frame(S.frGet.get(id));
+    }
+    return undefined;
+  }
+
+  // ---------------------------------------------------------------- one actor's view
+  function scoped(actorIn, { plain }) {
+    const actor = normalizeActor(actorIn);
+    const me = actor.sub;
+    const stateKey = me === LOCAL_OWNER ? 'state' : `state:${me}`;
+    const canRead = (row) => canReadSession(actor, row);
+    const canWrite = (row) => canWriteSession(actor, row);
+    const annotate = (row) => ({
+      owner: row.owner, owner_name: row.owner_name, visibility: row.visibility, shared_groups: parseGroups(row.shared_groups),
+      access: row.owner === me ? 'owner' : actor.admin ? 'admin' : 'shared',
+    });
+    const readableRows = () => (actor.admin ? S.seAllRows : S.seReadable).all(...(actor.admin ? [] : [me])).filter(canRead);
+    const conflict = (what) => httpError(409, `${what} id is already in use`);
+
+    const view = {
+      async put(name, v) {
+        if (name === 'events') {
+          if (S.evPut.run(v.id, v.time, JSON.stringify(v), me).changes === 0) throw conflict('event');
+        } else if (name === 'sessions') {
+          const row = S.seRow.get(v.id);                   // check and write with no await between them
+          if (row && !canWrite(row)) throw httpError(403, 'only the owner of this session can change it');
+          const owner = row ? row.owner : me;
+          const ownerName = row ? (row.owner === me && actor.name ? actor.name : row.owner_name) : actor.name;
+          const clean = strip(v);
+          tx(() => {
+            S.seUpsert.run(v.id, JSON.stringify(clean), owner, ownerName, row?.visibility ?? 'private', row?.shared_groups ?? '[]');
+            setSessionFrames(v.id, clean);
+          });
+          scheduleSync(v.id);
+        } else if (name === 'frames') {
+          const bytes = new Uint8Array(await v.blob.arrayBuffer());
+          if (S.frPut.run(v.id, v.time, v.size ?? v.blob.size, v.blob.type || 'image/jpeg', bytes, me).changes === 0) throw conflict('frame');
+        } else throw new Error(`no store ${name}`);
+      },
+      async get(name, k) {
+        if (name === 'events') return parse(S.evGet.get(k, me));
+        if (name === 'sessions') { const row = S.seRow.get(k); return row && canRead(row) ? parse(row) : undefined; }
+        if (name === 'frames') {
+          const r = S.frGet.get(k);
+          if (r) return r.owner === me || S.frSessions.all(r.id, r.owner).some(canRead) ? frame(r) : undefined;
+          return frameFromS3(typeof k === 'string' && /^\d{1,17}$/.test(k) ? Number(k) : k, canRead);
+        }
+      },
+      async del(name, k) {
+        if (name === 'events') S.evDel.run(k, me);
+        else if (name === 'frames') (actor.admin ? S.frDelAny.run(k) : S.frDel.run(k, me));
+        else if (name === 'sessions') {
+          const row = S.seRow.get(k);
+          if (!row) return;
+          if (!canWrite(row)) throw httpError(403, 'only the owner of this session can delete it');
+          tx(() => { S.seDel.run(k); S.sfDel.run(k); });
+          scheduleDelete(row);
+        }
+      },
+      async all(name) {
+        if (name === 'events') return S.evAll.all(me).map(parse);
+        if (name === 'sessions') return readableRows().map((row) => (plain ? parse(row) : { ...parse(row), ...annotate(row) }));
+        if (name === 'frames') return S.frAll.all(me);                    // listing only: no picture data
+      },
+      async count(name) {
+        if (name === 'events') return S.evCount.get(me).n;
+        if (name === 'frames') return S.frCount.get(me).n;
+        if (name === 'sessions') return readableRows().length;
+      },
+      // Events with start <= time <= end, newest first by default; stops after `limit` matches.
+      async range(start, end, { limit = Infinity, filter = null, newestFirst = true } = {}) {
+        const out = [];
+        for (const row of (newestFirst ? S.evDesc : S.evAsc).iterate(me, start, end)) {
+          const e = JSON.parse(row.data);
+          if (filter && !filter(e)) continue;
+          if (out.length >= limit) return { list: out, more: true };
+          out.push(e);
+        }
+        return { list: out, more: false };
+      },
+      async deleteBefore(time) { return S.evBefore.run(me, time).changes; },
+      // recording state (what the extension keeps in chrome.storage), one per user
+      getState(defaults) { const r = S.kvGet.get(stateKey); return { ...defaults, ...(r ? JSON.parse(r.v) : {}) }; },
+      setState(defaults, x) { S.kvPut.run(stateKey, JSON.stringify({ ...view.getState(defaults), ...x })); },
+      // per-install settings (AI model, platform list)
+      kv: { get: async (k) => { const r = S.kvGet.get(`kv:${k}`); return r ? JSON.parse(r.v) : undefined; }, set: async (k, v) => { S.kvPut.run(`kv:${k}`, JSON.stringify(v)); } },
+      // readiness probe: can we still run a query? (false once closed or if the file is unusable)
+      ping() { try { return db.prepare('SELECT 1 AS ok').get()?.ok === 1; } catch { return false; } },
+
+      // ---- multi-tenant additions
+      actor,
+      // { owner, owner_name, visibility, shared_groups, access } of a readable session, else undefined
+      access(id) { const row = S.seRow.get(id); return row && canRead(row) ? annotate(row) : undefined; },
+      // Is this session id used by anyone (readable or not)? For picking a fresh id only: reveals no content.
+      sessionIdTaken(id) { return !!S.seExists.get(id); },
+      // Share a session with security groups (empty = private again). Owner or admin only; a non-admin can only
+      // share with groups they are in. undefined if the session isn't readable (404); 403 if not writable.
+      async updateSharing(id, sharedGroups) {
+        const row = S.seRow.get(id);
+        if (!row || !canRead(row)) return undefined;
+        if (!canWrite(row)) throw httpError(403, 'only the owner of this session can change who it is shared with');
+        if (!Array.isArray(sharedGroups) || sharedGroups.length > MAX_SHARED_GROUPS || !sharedGroups.every(groupOk)) {
+          throw httpError(400, `share with a list of up to ${MAX_SHARED_GROUPS} security group names`);
+        }
+        const groups = [...new Set(sharedGroups)].sort();
+        if (!actor.admin) {
+          const mine = new Set(actor.holdingGroups);
+          if (groups.some((g) => !mine.has(g))) throw httpError(403, 'you can only share with security groups you are a member of');
+        }
+        S.seSharing.run(groups.length ? 'group' : 'private', JSON.stringify(groups), id);
+        scheduleSync(id, { force: true, refreshFrames: true });
+        return annotate(S.seRow.get(id));
+      },
+    };
+    return Object.freeze(view);
+  }
+
+  const base = scoped(LOCAL_ACTOR, { plain: true });
+  const store = {
+    ...base,
+    // the same store, seen as one signed-in user
+    forActor: (actor) => scoped(actor, { plain: false }),
+    // Load durable sessions from object storage into SQLite (sessions already here are kept as they are).
+    async hydrateFromS3() {
+      if (!s3) return { loaded: 0, skipped: 0 };
+      let loaded = 0, skipped = 0;
+      for (const it of await s3.loadAllSessions()) {
+        const id = it.session?.id, row = S.seRow.get(id);
+        if (row) {
+          if (row.owner !== it.owner) log.warn('object storage session not restored: its id is taken by another owner', { session: id });
+          skipped++;
+          continue;
+        }
+        const clean = strip(it.session), groups = it.visibility === 'group' ? parseGroups(it.shared_groups) : [];
+        tx(() => {
+          S.seUpsert.run(id, JSON.stringify(clean), it.owner, it.owner_name ?? '', groups.length ? 'group' : 'private', JSON.stringify(groups));
+          setSessionFrames(id, clean);
+        });
+        loaded++;
+      }
+      if (loaded || skipped) log.info('sessions restored from object storage', { loaded, skipped });
+      return { loaded, skipped };
     },
-    async deleteBefore(time) { return S.evBefore.run(time).changes; },
-    // recording state (what the extension keeps in chrome.storage)
-    getState(defaults) { const r = S.kvGet.get('state'); return { ...defaults, ...(r ? JSON.parse(r.v) : {}) }; },
-    setState(defaults, x) { S.kvPut.run('state', JSON.stringify({ ...store.getState(defaults), ...x })); },
-    // per-install settings (AI model, platform list)
-    kv: { get: async (k) => { const r = S.kvGet.get(`kv:${k}`); return r ? JSON.parse(r.v) : undefined; }, set: async (k, v) => { S.kvPut.run(`kv:${k}`, JSON.stringify(v)); } },
-    // readiness probe: can we still run a query? (false once closed or if the file is unusable)
-    ping() { try { return db.prepare('SELECT 1 AS ok').get()?.ok === 1; } catch { return false; } },
+    // wait for background object storage copies/deletes (tests, graceful shutdown)
+    async flushS3() { while (queues.size) await Promise.allSettled([...queues.values()]); },
+    s3Enabled: !!s3,
     close: () => db.close(),
   };
   return store;

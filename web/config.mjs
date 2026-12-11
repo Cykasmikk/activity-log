@@ -29,6 +29,26 @@
 //                         The egress policy is enforced when this is set or REGION is a production region:
 //                         then the endpoint must be in this list, or (if the list is empty) a cluster-internal
 //                         or private-network host, unless AI_ALLOW_EXTERNAL=1.
+//
+// Data segregation (who may see whose sessions; see holdingGroupsOf / isAdminUser):
+//   SECURITY_GROUP_PREFIX Ping security groups starting with this (e.g. al-holding-) are data-holding groups a
+//                         session can be shared with. Noisy directory groups (All-Staff, ...) never are.
+//   SECURITY_GROUPS       comma-separated allow-list of holding groups (combined with the prefix: either matches).
+//                         With neither set, every group the user has except OIDC_REQUIRED_GROUPS and
+//                         OIDC_ADMIN_GROUPS is a holding group.
+//   OIDC_ADMIN_GROUPS     comma-separated Ping groups whose members may read and manage every session (audit).
+//
+// Durable storage on Oracle Object Storage through its S3 Compatibility API (all opt-in: with none of these set,
+// S3 is off and SQLite alone is used, exactly as before). S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and
+// S3_SECRET_ACCESS_KEY are needed together:
+//   S3_ENDPOINT           https:// origin, e.g. https://<namespace>.compat.objectstorage.<oci-region>.oraclecloud.com
+//                         (http:// only for localhost). Never a link-local / cloud metadata address.
+//   S3_BUCKET             bucket name (3-63 of a-z 0-9 . -)
+//   S3_REGION             the region requests are signed for (default us-ashburn-1 with REGION=local, else REGION;
+//                         set it to the OCI region identifier in production)
+//   S3_PREFIX             key prefix inside the bucket (default activity-log)
+//   S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY   an OCI Customer Secret Key (never logged or echoed)
+//   S3_FORCE_PATH_STYLE   1 = https://endpoint/<bucket>/<key> (default, what OCI expects); 0 = virtual-hosted
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,6 +142,32 @@ export function aiHostAllowed(baseUrl, { allowExternal = false, allowedHosts = [
   if (allowExternal) return true;
   if (allowedHosts.length) return allowedHosts.some((p) => hostMatches(host, p));
   return isInternalHost(host);
+}
+
+// ---------------------------------------------------------------- security groups (data segregation)
+const GROUP_OK = (g) => typeof g === 'string' && g.length > 0 && g.length <= 256 && !CONTROL.test(g) && !g.includes(',');
+const groupList = (v) => [...new Set((Array.isArray(v) ? v : list(v)).map((g) => (typeof g === 'string' ? g.trim() : '')).filter(GROUP_OK))];
+const accessOf = (cfg) => cfg?.access ?? cfg ?? {};
+
+// The Ping groups of `userGroups` that are data-holding groups (a session can be shared with them), sorted.
+// `cfg` is the loaded config (or its `access` part).
+export function holdingGroupsOf(userGroups, cfg) {
+  const a = accessOf(cfg), groups = groupList(userGroups);
+  const prefix = typeof a.groupPrefix === 'string' ? a.groupPrefix : '';
+  const allow = new Set(groupList(a.groups));
+  let out;
+  if (prefix || allow.size) out = groups.filter((g) => (prefix && g.startsWith(prefix) && g.length > prefix.length) || allow.has(g));
+  else {
+    const skip = new Set([...groupList(cfg?.auth?.requiredGroups ?? a.requiredGroups), ...groupList(a.adminGroups)]);
+    out = groups.filter((g) => !skip.has(g));
+  }
+  return out.sort();
+}
+
+// Is a user with these Ping groups an administrator / auditor (reads and manages every session)?
+export function isAdminUser(userGroups, cfg) {
+  const admin = new Set(groupList(accessOf(cfg).adminGroups));
+  return admin.size > 0 && groupList(userGroups).some((g) => admin.has(g));
 }
 
 // ---------------------------------------------------------------- the loader
@@ -262,10 +308,60 @@ export function loadConfig(env = process.env) {
     for (const k of ['AI_API_KEY', 'AI_MODEL', 'AI_VISION_MODEL']) if (has(k)) warnings.push(`${k} is ignored without AI_BASE_URL`);
   }
 
+  // ---- data segregation: Ping security groups
+  const groupPrefix = raw('SECURITY_GROUP_PREFIX');
+  if (groupPrefix && (!PRINTABLE.test(groupPrefix) || groupPrefix.includes(','))) problems.push('SECURITY_GROUP_PREFIX must be 1-256 printable characters with no spaces or commas');
+  const groupsFrom = (k) => {
+    const v = list(env[k]);
+    for (const g of v) if (!GROUP_OK(g)) problems.push(`${k}: each group must be under 256 characters with no control characters`);
+    return [...new Set(v)];
+  };
+  const access = { groupPrefix, groups: groupsFrom('SECURITY_GROUPS'), adminGroups: groupsFrom('OIDC_ADMIN_GROUPS') };
+  if ((access.groupPrefix || access.groups.length || access.adminGroups.length) && !['oidc', 'proxy'].includes(mode)) {
+    warnings.push(`SECURITY_GROUP_PREFIX / SECURITY_GROUPS / OIDC_ADMIN_GROUPS need group claims: they are ignored when OIDC_MODE=${mode}`);
+  }
+
+  // ---- durable storage: Oracle Object Storage (S3 Compatibility API)
+  const S3_REQUIRED = ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'];
+  const secretRaw = (k) => (env[k] == null ? '' : String(env[k]));
+  const s3Set = S3_REQUIRED.some((k) => (k === 'S3_SECRET_ACCESS_KEY' ? secretRaw(k) !== '' : has(k)));
+  let s3 = null;
+  if (s3Set) {
+    const missing = S3_REQUIRED.filter((k) => (k === 'S3_SECRET_ACCESS_KEY' ? secretRaw(k) === '' : !has(k)));
+    if (missing.length) problems.push(`S3 storage needs ${S3_REQUIRED.join(', ')} together: missing ${missing.join(', ')}`);
+    let endpoint = '';
+    if (has('S3_ENDPOINT')) {
+      let host = '';
+      try { host = new URL(raw('S3_ENDPOINT')).hostname.toLowerCase(); } catch { /* reported by url() below */ }
+      const u = host && isLinkLocal(host) ? null : url('S3_ENDPOINT');
+      if (host && isLinkLocal(host)) problems.push('S3_ENDPOINT must not be a link-local or cloud metadata address');
+      else if (u) {
+        if (u.pathname !== '/' && u.pathname !== '') problems.push('S3_ENDPOINT must be just the origin (https://host[:port]), with no path');
+        else endpoint = u.origin;
+      }
+    }
+    const bucket = raw('S3_BUCKET');
+    if (bucket && !(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) && !bucket.includes('..') && !net.isIPv4(bucket))) problems.push('S3_BUCKET must be 3-63 characters of a-z, 0-9, "." and "-", starting and ending with a letter or digit');
+    const s3Region = raw('S3_REGION') || (production ? region : 'us-ashburn-1');
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(s3Region)) problems.push('S3_REGION must be a region identifier such as us-ashburn-1 (letters, digits, "-" and "_")');
+    else if (production && !has('S3_REGION')) warnings.push(`S3_REGION is not set, so requests are signed for "${s3Region}": set it to the Oracle Cloud region identifier (e.g. us-ashburn-1)`);
+    const prefix = (has('S3_PREFIX') ? raw('S3_PREFIX') : 'activity-log').replace(/^\/+|\/+$/g, '');
+    const segs = prefix.split('/');
+    if (!prefix || prefix.length > 200 || !/^[A-Za-z0-9._\/-]+$/.test(prefix) || segs.some((x) => !x || x === '.' || x === '..')) problems.push('S3_PREFIX must be 1-200 characters of letters, digits, ".", "_", "-" and "/", with no empty, "." or ".." parts');
+    const accessKeyId = raw('S3_ACCESS_KEY_ID'), secretAccessKey = secretRaw('S3_SECRET_ACCESS_KEY');
+    if (accessKeyId && !PRINTABLE.test(accessKeyId)) problems.push('S3_ACCESS_KEY_ID must be 1-256 printable characters with no spaces');
+    if (secretAccessKey && (secretAccessKey.length > 512 || CONTROL.test(secretAccessKey))) problems.push('S3_SECRET_ACCESS_KEY must be at most 512 characters with no control characters');
+    const forcePathStyle = bool('S3_FORCE_PATH_STYLE', true);
+    if (!forcePathStyle && bucket.includes('.') && endpoint.startsWith('https:')) warnings.push('S3_BUCKET has dots: virtual-hosted requests (S3_FORCE_PATH_STYLE=0) fail TLS name checks; keep path style');
+    s3 = { endpoint, bucket, region: s3Region, keyRegion: region, prefix, accessKeyId, secretAccessKey, forcePathStyle };
+  } else {
+    for (const k of ['S3_REGION', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE']) if (has(k)) warnings.push(`${k} is ignored without S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY`);
+  }
+
   if (problems.length) throw new ConfigError(problems);
   return deepFreeze({
     dataDir: path.resolve(dataDir), port, host, hosts, remote, password, keepDays, shutdownGraceMs, region, production, logLevel,
-    auth, ai: { defaults, vision, egress }, warnings,
+    auth, access, ai: { defaults, vision, egress }, s3, warnings,
   });
 }
 
