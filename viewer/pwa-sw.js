@@ -1,7 +1,7 @@
 // Activity Log app (PWA) service worker: keeps the app shell so the window opens instantly and
 // still shows a useful screen if the local server isn't running. Activity data (/api/*) is
 // never cached: it always comes live from this PC's server.
-const SHELL = 'activity-log-shell-v6';
+const SHELL = 'activity-log-shell-v7';
 const FILES = ['/', '/app.js', '/patina-fonts.css', '/patina-tokens.css', '/style.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

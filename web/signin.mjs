@@ -160,11 +160,11 @@ const STATES = {
 export const SIGNIN_STATES = Object.freeze(Object.keys(STATES));
 
 const ICON = {
-  ok: '<path d="M4.5 12.5l5 5L20 7"/>',
+  ok: '<path d="M4 12.5l5.5 5.5L20 6.5"/>',
   bad: '<path d="M3 3h18v14.5L17.5 21H3zM12 7v6.5M12 15.5v2"/>',
-  warn: '<path d="M12 3 2 20.5h20zM12 9.5v5M12 16.5v2"/>',
-  lock: '<path d="M5 11h14v7.5L16.5 21H5zM8 11V7.5a4 4 0 0 1 8 0V11"/>',
-  arrow: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  warn: '<path d="M12 3.5L21.5 20h-19zM12 10v4.5M12 17v1"/>',
+  lock: '<path d="M5.5 11h13v7.5L16 21H5.5zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>',
+  arrow: '<path d="M4 12h15.5M14 6l6 6-6 6"/>',
 };
 const svg = (k, cls = 'ic') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
@@ -202,8 +202,8 @@ export function renderSignin({ mode = 'oidc', region = 'local', returnTo = '/', 
 <link rel="stylesheet" href="/patina-fonts.css">
 <style>
 :root { color-scheme: dark;
-  --ground: #002424; --surface-1: #002d2d; --surface-2: #033737; --surface-3: #134040; --well: #011919; --line: #244646; --line-strong: #6a8e8e;
-  --ink: #fbf6ed; --ink-muted: #c2dedc; --primary: #f1ebde; --on-primary: #012525; --seaglass: #94dbca; --on-seaglass: #012020; --seaglass-ink: #a3f0de; --seaglass-wash: #114d46;
+  --ground: #002424; --surface-1: #002d2d; --surface-2: #033737; --surface-3: #134040; --well: #011919; --line: #668a8a; --line-strong: #85aaaa;
+  --ink: #fbf6ed; --ink-muted: #d8ebe9; --primary: #f1ebde; --on-primary: #012525; --seaglass: #94dbca; --on-seaglass: #012020; --seaglass-ink: #a3f0de; --seaglass-wash: #114d46; --accent: #ffffff; --on-accent: #002424;
   --danger-ink: #ffb1a1; --danger-wash: #54261f; --warning: #da943f; --on-warning: #281606; --warning-ink: #fccc7f; --warning-wash: #463017;
   --teal-200: #9dd7d7; --teal-300: #69bbba; --teal-400: #3b9d9d; --teal-500: #0b7f7f; --teal-700: #014747; --teal-800: #013030; --teal-900: #011d1d;
   --bone-50: #fbf8f2; --bone-100: #f3eee3; --bone-300: #dfd7c5;
@@ -220,8 +220,8 @@ export function renderSignin({ mode = 'oidc', region = 'local', returnTo = '/', 
   --pt-arcs: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='520' height='520' viewBox='0 0 520 520'><g fill='none' stroke='%23000' stroke-width='1'><circle cx='520' cy='0' r='90'/><circle cx='520' cy='0' r='118'/><circle cx='520' cy='0' r='150'/><circle cx='520' cy='0' r='176'/><circle cx='520' cy='0' r='210'/><circle cx='520' cy='0' r='236'/><circle cx='520' cy='0' r='270'/><circle cx='520' cy='0' r='300'/><circle cx='520' cy='0' r='338'/><circle cx='520' cy='0' r='372'/><circle cx='520' cy='0' r='410'/><circle cx='520' cy='0' r='446'/></g></svg>");
   --pt-hatch: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'><path d='M-2 10L10 -2M-2 2L2 -2M6 10L10 6' stroke='%23000' stroke-width='1'/></svg>"); }
 @media (prefers-color-scheme: light) { :root { color-scheme: light;
-  --ground: #f4f0e7; --surface-1: #fdfaf4; --surface-2: #ece7de; --surface-3: #fffdfa; --well: #e8e2d7; --line: #d9d4c9; --line-strong: #6c8686;
-  --ink: #022828; --ink-muted: #3a5c5c; --primary: #013e3e; --on-primary: #f9f5ec; --seaglass: #83cfbe; --on-seaglass: #012020; --seaglass-ink: #005a52; --seaglass-wash: #c3e7df;
+  --ground: #f4f0e7; --surface-1: #fdfaf4; --surface-2: #ece7de; --surface-3: #fffdfa; --well: #e8e2d7; --line: #89847a; --line-strong: #546d6d;
+  --ink: #022828; --ink-muted: #3a5c5c; --primary: #013e3e; --on-primary: #f9f5ec; --seaglass: #83cfbe; --on-seaglass: #012020; --seaglass-ink: #005a52; --seaglass-wash: #c3e7df; --accent: #022828; --on-accent: #ffffff;
   --danger-ink: #9a3322; --danger-wash: #fbe1dc; --warning: #d88a2c; --on-warning: #281606; --warning-ink: #905211; --warning-wash: #faedd5;
   --shadow-emboss: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(2, 40, 40, 0.12), 0 1px 2px rgba(2, 40, 40, 0.18);
   --shadow-float: 0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
@@ -262,7 +262,7 @@ main { position: relative; z-index: 1; width: min(430px, 100%) }
 /* the region: a small cut tag, never a pill */
 .region { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border-radius: 2px 2px 0 2px;
   background: linear-gradient(315deg, transparent 4.2px, color-mix(in oklab, var(--ink) 9%, var(--surface-1)) 4.2px); color: var(--ink); font: 500 12px/1 var(--font-mono); letter-spacing: .04em }
-.region i { width: 6px; height: 6px; border-radius: 1px; background: var(--seaglass-ink) }
+.region i { width: 6px; height: 6px; border-radius: 1px; background: var(--accent) }
 h1 { margin: 0 0 8px; font: 500 34px/1.08 var(--font-display); letter-spacing: -.005em }
 .lead { margin: 0 0 22px; color: var(--ink-muted); font-size: 14px }
 /* banners: a wash with a 2px rule along the floor; sea glass for good news, amber for warnings, oxide red for refusals */

@@ -2,7 +2,7 @@
   "name": "activity-log",
   "version": "0.1.0",
   "private": true,
-  "description": "Activity Log: a private, local log of what you do on your PC (Windows app + installable app) or in your browser (extension).",
+  "description": "Activity Log: Windows app, installable app (PWA), browser extension and enterprise web container.",
   "scripts": {
     "build": "node build/build.mjs",
     "test": "node test/run.mjs",

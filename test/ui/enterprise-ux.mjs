@@ -609,7 +609,7 @@ try {
     for (const m of css.matchAll(/^(?::root, )?\[data-theme="([\w-]+)"\] ?\{([\s\S]*?)\}/gm)) {
       const tk = Object.fromEntries([...m[2].matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-f]{6})/gi)].map((x) => [x[1], x[2]]));
       const pairs = ['--ink', '--ink-muted', '--seaglass-ink', '--danger-ink', '--warning-ink'].flatMap((f) => ['--ground', '--surface-1', '--surface-2', '--surface-3', '--well'].map((b) => [f, b]))
-        .concat([['--on-primary', '--primary'], ['--on-secondary', '--secondary'], ['--on-seaglass', '--seaglass'], ['--on-danger', '--danger'], ['--on-warning', '--warning'], ['--ink', '--seaglass-wash'], ['--ink', '--danger-wash'], ['--ink', '--warning-wash'], ['--danger-ink', '--danger-wash'], ['--seaglass-ink', '--seaglass-wash'], ['--warning-ink', '--warning-wash']]);
+        .concat([['--on-primary', '--primary'], ['--on-secondary', '--secondary'], ['--on-seaglass', '--seaglass'], ['--on-accent', '--accent'], ['--on-danger', '--danger'], ['--on-warning', '--warning'], ['--ink', '--seaglass-wash'], ['--ink', '--danger-wash'], ['--ink', '--warning-wash'], ['--danger-ink', '--danger-wash'], ['--seaglass-ink', '--seaglass-wash'], ['--warning-ink', '--warning-wash']]);
       for (const [f, b] of pairs) if (!tk[f] || !tk[b] || ratio(tk[f], tk[b]) < 4.5) lowAA.push(`${m[1]} ${f}/${b} ${tk[f] && tk[b] ? ratio(tk[f], tk[b]).toFixed(2) : 'missing'}`);
     }
     ok(!lowAA.length, `theme: every text colour is WCAG AA (4.5:1) on its surfaces in all eight themes (${lowAA.join(', ') || 'ok'})`);

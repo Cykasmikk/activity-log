@@ -40,7 +40,7 @@
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    --ground:#f4f0e7;--surface-1:#fdfaf4;--surface-2:#ece7de;--surface-3:#fffdfa;--well:#e8e2d7;--line:#d9d4c9;--line-strong:#6c8686;--ink:#022828;--ink-muted:#3a5c5c;--primary:#013e3e;--on-primary:#f9f5ec;--secondary:#157171;--on-secondary:#fdfcf8;--seaglass:#83cfbe;--on-seaglass:#012020;--seaglass-ink:#005a52;--seaglass-wash:#c3e7df;--danger:#a43d2b;--on-danger:#fdfcf8;--danger-ink:#9a3322;--danger-wash:#fbe1dc;--warning:#d88a2c;--on-warning:#281606;--warning-ink:#905211;--warning-wash:#faedd5;--focus-ring:var(--seaglass-ink);--scrim:rgba(2, 40, 40, 0.4);--teal-100:#c7eded;--teal-200:#9dd7d7;--teal-300:#69bbba;--teal-400:#3b9d9d;--teal-500:#0b7f7f;--teal-600:#036262;--teal-700:#014747;--teal-800:#013030;--teal-900:#011d1d;--bone-50:#fbf8f2;--bone-100:#f3eee3;--bone-300:#dfd7c5;--shadow-emboss:inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(2, 40, 40, 0.12), 0 1px 2px rgba(2, 40, 40, 0.18);--shadow-deboss:inset 0 2px 3px rgba(2, 40, 40, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.6);--shadow-float:0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
+    --ground:#f4f0e7;--surface-1:#fdfaf4;--surface-2:#ece7de;--surface-3:#fffdfa;--well:#e8e2d7;--line:#89847a;--line-strong:#546d6d;--ink:#022828;--ink-muted:#3a5c5c;--primary:#013e3e;--on-primary:#f9f5ec;--secondary:#157171;--on-secondary:#fdfcf8;--seaglass:#83cfbe;--on-seaglass:#012020;--seaglass-ink:#005a52;--seaglass-wash:#c3e7df;--accent:#022828;--on-accent:#ffffff;--accent-ink:var(--accent);--danger:#a43d2b;--on-danger:#fdfcf8;--danger-ink:#9a3322;--danger-wash:#fbe1dc;--warning:#d88a2c;--on-warning:#281606;--warning-ink:#905211;--warning-wash:#faedd5;--focus-ring:var(--seaglass-ink);--scrim:rgba(2, 40, 40, 0.4);--teal-100:#c7eded;--teal-200:#9dd7d7;--teal-300:#69bbba;--teal-400:#3b9d9d;--teal-500:#0b7f7f;--teal-600:#036262;--teal-700:#014747;--teal-800:#013030;--teal-900:#011d1d;--bone-50:#fbf8f2;--bone-100:#f3eee3;--bone-300:#dfd7c5;--shadow-emboss:inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(2, 40, 40, 0.12), 0 1px 2px rgba(2, 40, 40, 0.18);--shadow-deboss:inset 0 2px 3px rgba(2, 40, 40, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.6);--shadow-float:0 14px 32px rgba(2, 40, 40, 0.16), 0 2px 6px rgba(2, 40, 40, 0.1);
     --pt-dots: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'><circle cx='9.6' cy='9.6' r='1.3' fill='rgba(255,255,255,.9)'/><circle cx='9' cy='9' r='1.3' fill='rgba(2,40,40,.16)'/></svg>");
     --sheen-hi: rgba(255, 255, 255, 0.55); --plate-lo: rgba(2, 40, 40, 0.22); --plate-drop: drop-shadow(0 1px 1px rgba(2, 40, 40, 0.18)); --plate-sheen: rgba(255, 255, 255, 0.12); --primary-sheen: rgba(255, 255, 255, 0.12);
     --mark: var(--teal-700); --mark-contour: 0.1; --mark-arcs: 0.08; --pool: color-mix(in oklab, var(--teal-300) 14%, transparent); --vignette: rgba(2, 40, 40, 0.05);
@@ -58,8 +58,8 @@
   --bg: var(--ground); --surface: var(--surface-1); --surface-hi: var(--surface-3);
   --border: var(--line); --border-2: color-mix(in oklab, var(--line) 55%, var(--line-strong)); --border-3: var(--line-strong);
   --text: var(--ink); --text-2: var(--ink-muted); --text-3: var(--ink-muted);
-  --accent: var(--seaglass-ink); --accent-strong: var(--seaglass-ink); --accent-soft: var(--seaglass-wash);
-  --accent-solid: var(--primary); --accent-solid-hover: color-mix(in oklab, var(--primary) 90%, var(--ink-muted)); --on-accent: var(--on-primary);
+  --link-ink: var(--seaglass-ink); --accent-strong: var(--seaglass-ink); --accent-soft: var(--seaglass-wash);
+  --accent-solid: var(--primary); --accent-solid-hover: color-mix(in oklab, var(--primary) 90%, var(--ink-muted));
   --focus: var(--focus-ring); --focus-soft: color-mix(in oklab, var(--seaglass-ink) 28%, transparent);
   --rec: var(--danger-ink); --rec-soft: var(--danger-wash); --ok: var(--seaglass-ink); --warn: var(--warning-ink); --warn-soft: var(--warning-wash);
   --rim: var(--sheen-hi); --rim-soft: transparent; --sheen: inset 0 1px 0 var(--sheen-hi);
@@ -74,14 +74,14 @@
 html, body { height: 100% }
 body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--sans); -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 0 }
 button { font: inherit; color: inherit }
-a { color: var(--accent); text-underline-offset: 2px }
+a { color: var(--link-ink); text-underline-offset: 2px }
 h1, h2, h3 { margin: 0 }
 kbd { display: inline-block; min-width: 18px; font: 500 11px/16px var(--mono); padding: 0 4px; text-align: center; border: 1px solid var(--border-2); border-radius: var(--r-sm); color: var(--text-3); background: var(--surface-2) }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
-html { scrollbar-color: var(--border-2) transparent; caret-color: var(--accent) }
-input, textarea { caret-color: var(--accent) }
+html { scrollbar-color: var(--border-2) transparent; caret-color: var(--link-ink) }
+input, textarea { caret-color: var(--link-ink) }
 .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0 }
-.skip { position: fixed; top: 8px; left: 8px; z-index: 200; padding: 8px 14px; border-radius: var(--r); background: var(--accent-solid); color: var(--on-accent); font-weight: 600; text-decoration: none; transform: translateY(-160%); transition: transform var(--t) var(--ease) }
+.skip { position: fixed; top: 8px; left: 8px; z-index: 200; padding: 8px 14px; border-radius: var(--r); background: var(--accent-solid); color: var(--on-primary); font-weight: 600; text-decoration: none; transform: translateY(-160%); transition: transform var(--t) var(--ease) }
 .skip:focus-visible { transform: none; outline-offset: 2px }
 .main:focus { outline: 0 }
 [hidden] { display: none !important }
@@ -89,7 +89,7 @@ input, textarea { caret-color: var(--accent) }
 
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px }
 .ic-fill { fill: currentColor; stroke: none }
-.ic-accent { color: var(--accent) }
+.ic-accent { color: var(--link-ink) }
 .label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3) }
 
 /* ---------- buttons */
@@ -101,7 +101,7 @@ a.btn, label.btn { text-decoration: none }
 .btn .ic { width: 15px; height: 15px; color: var(--text-2) }
 .btn-sm { height: 26px; padding: 0 9px; font-size: 12px }
 .btn-sm .ic { width: 14px; height: 14px }
-.btn-primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent) }
+.btn-primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-primary) }
 .btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover) }
 .btn-primary .ic { color: currentColor }
 .btn.btn-stop .ic { color: var(--rec) }
@@ -113,7 +113,7 @@ a.btn, label.btn { text-decoration: none }
 .icon-btn { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: var(--r); background: none; color: var(--text-3); cursor: pointer }
 .icon-btn:hover { background: var(--surface-3); color: var(--text) }
 .icon-btn { transition: background var(--t-fast), color var(--t-fast) }
-.link { border: 0; background: none; padding: 0; color: var(--accent); font: 500 12px var(--sans); letter-spacing: 0; text-transform: none; cursor: pointer }
+.link { border: 0; background: none; padding: 0; color: var(--link-ink); font: 500 12px var(--sans); letter-spacing: 0; text-transform: none; cursor: pointer }
 .link:hover { text-decoration: underline }
 
 /* ---------- app bar */
@@ -276,11 +276,11 @@ input[type=date].seg-btn:invalid, input[type=date].seg-btn:placeholder-shown { c
 .ev.saw { --c: var(--k-saw) } .ev.said { --c: var(--k-voice) } .ev.heard { --c: var(--k-heard) } .ev.typed, .ev.clip { --c: var(--k-typed) } .ev.nav { --c: var(--k-nav) } .ev.act { --c: var(--k-act) }
 .ev.act .v { font-weight: 500; color: var(--text-2) }
 .ev.said .q, .ev.heard .q { border-left: 2px solid var(--c) }
-.ev .u { margin-left: 6px; color: var(--accent); font-size: 12px; text-decoration: none; word-break: break-all }
+.ev .u { margin-left: 6px; color: var(--link-ink); font-size: 12px; text-decoration: none; word-break: break-all }
 .ev .u:hover { text-decoration: underline }
 .ev.clickable { cursor: pointer; border-radius: var(--r) }
-.ev.clickable:hover .v { color: var(--accent) }
-.show-more { margin: 4px 0 0 116px; border: 0; background: none; padding: 2px 0; color: var(--accent); font-size: 12px; font-weight: 500; cursor: pointer }
+.ev.clickable:hover .v { color: var(--link-ink) }
+.show-more { margin: 4px 0 0 116px; border: 0; background: none; padding: 2px 0; color: var(--link-ink); font-size: 12px; font-weight: 500; cursor: pointer }
 .show-more:hover { text-decoration: underline }
 mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inherit; border-radius: 2px; padding: 0 1px }
 
@@ -805,7 +805,7 @@ kbd { min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: v
   background: linear-gradient(var(--sheen-hi), var(--sheen-hi)) 0 0 / 100% 1px no-repeat, linear-gradient(315deg, transparent 4.3px, var(--surface-3) 4.3px) }
 input[type=date].seg-btn { background: none }
 .live-dot { width: 7px; height: 7px; border-radius: 1px; background: var(--ink-muted); opacity: .6; box-shadow: none }
-[aria-pressed="true"] .live-dot { background: var(--seaglass-ink); opacity: 1; box-shadow: none }
+[aria-pressed="true"] .live-dot { background: var(--accent); opacity: 1; box-shadow: none }
 
 /* recording status: compact single Record plate when idle; active pressed track while recording or errored */
 .rec { height: 36px; padding: 0 3px 0 11px; gap: 8px; border: 0; border-radius: var(--radius-md); background: var(--well); box-shadow: var(--shadow-deboss) }
@@ -872,9 +872,9 @@ input[type=date].seg-btn { background: none }
   transition: background var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease) }
 .facet input:hover, .menu-opt input[type=checkbox]:hover, .plat-list input[type=checkbox]:hover { box-shadow: var(--shadow-deboss), inset 0 0 0 1px var(--seaglass-ink) }
 .facet input:checked, .menu-opt input[type=checkbox]:checked, .plat-list input[type=checkbox]:checked { border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs); box-shadow: 0 1px 1px rgba(0, 10, 10, .35);
-  background: linear-gradient(315deg, transparent 3.6px, var(--seaglass) 3.6px) }
+  background: linear-gradient(315deg, transparent 3.6px, var(--accent) 3.6px) }
 .facet input:checked::after, .menu-opt input[type=checkbox]:checked::after, .plat-list input[type=checkbox]:checked::after {
-  content: ""; width: 8px; height: 4.5px; border: solid var(--on-seaglass); border-width: 0 0 1.75px 1.75px; transform: translateY(-1px) rotate(-45deg) }
+  content: ""; width: 8px; height: 4.5px; border: solid var(--on-accent); border-width: 0 0 1.75px 1.75px; transform: translateY(-1px) rotate(-45deg) }
 .facet input:focus-visible, .menu-opt input:focus-visible, .plat-list input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px }
 
 /* ---- page header, view tabs, stat tiles */
@@ -1057,16 +1057,16 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .set-tab::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: currentColor; opacity: 0; pointer-events: none; transition: opacity var(--t-fast) var(--ease) }
 .set-tab:hover { color: var(--ink) }
 .set-tab:hover::before { opacity: var(--state-hover) }
-/* the open section: a well rising from a 2px sea glass rule (the dissolve) */
+/* the open section: a well rising from a 2px accent rule (white on dark, deep ink on Paper) */
 .set-tab[aria-selected="true"] { border-radius: 0; color: var(--ink);
-  background: linear-gradient(var(--seaglass-ink), var(--seaglass-ink)) 0 100% / 100% 2px no-repeat,
+  background: linear-gradient(var(--accent-ink), var(--accent-ink)) 0 100% / 100% 2px no-repeat,
     radial-gradient(70% 150% at 50% 100%, var(--well) 28%, color-mix(in oklab, var(--well) 55%, transparent) 62%, transparent 100%) }
 .set-tab[aria-selected="true"]::before { opacity: 0 }
-.set-tab[aria-selected="true"] .ic { color: var(--seaglass-ink) }
+.set-tab[aria-selected="true"] .ic { color: var(--accent-ink) }
 .set-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px }
 /* status marks: small crisp squares, never a glow */
 .tab-dot { width: 7px; height: 7px; margin-left: auto; border-radius: 1px; background: var(--ink-muted); opacity: .55; flex: none }
-.tab-dot[data-state="on"] { background: var(--seaglass-ink); opacity: 1 }
+.tab-dot[data-state="on"] { background: var(--accent); opacity: 1 }
 .tab-dot[data-state="err"] { background: var(--danger-ink); opacity: 1 }
 .set-panes { padding: 22px 26px 26px }
 .set-pane:focus-visible { outline-offset: 4px; border-radius: var(--radius-sm) }
@@ -1124,8 +1124,8 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .switch { position: relative; width: 44px; height: 24px; margin-top: 0; border: 0; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--shadow-deboss), inset 0 0 0 1.5px var(--ink-muted); transition: background var(--t) var(--ease) }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border: 0; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
   background: linear-gradient(315deg, transparent 3.5px, var(--ink) 3.5px); opacity: .82; filter: drop-shadow(0 1px 1px rgba(0, 10, 10, .35)); box-shadow: none; transition: transform var(--t) var(--ease), opacity var(--t) var(--ease) }
-.switch-row > input:checked + .switch { background: var(--secondary); box-shadow: inset 0 1px 2px rgba(0, 10, 10, .35) }
-.switch-row > input:checked + .switch::after { transform: translateX(20px); background: linear-gradient(315deg, transparent 3.5px, var(--bone-100) 3.5px); opacity: 1 }
+.switch-row > input:checked:not(:disabled) + .switch { background: var(--accent); box-shadow: inset 0 1px 2px rgba(0, 10, 10, .35) }
+.switch-row > input:checked:not(:disabled) + .switch::after { transform: translateX(20px); background: linear-gradient(315deg, transparent 3.5px, var(--on-accent) 3.5px); opacity: 1 }
 .switch-row > input:disabled + .switch, .switch-row > input:disabled:checked + .switch { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong) }
 .switch-row > input:disabled + .switch::after { background: linear-gradient(315deg, transparent 3.5px, var(--ink-muted) 3.5px); opacity: .7 }
 .switch-row > input:focus-visible + .switch { outline: 2px solid var(--focus-ring); outline-offset: 2px }
@@ -1220,10 +1220,10 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .nav-btn:active { transform: translateY(var(--press-depth)) }
 .nav-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px }
 .nav-btn[aria-pressed="true"] { border-radius: 0; color: var(--ink);
-  background: linear-gradient(var(--seaglass-ink), var(--seaglass-ink)) 0 100% / 100% 2px no-repeat,
+  background: linear-gradient(var(--accent-ink), var(--accent-ink)) 0 100% / 100% 2px no-repeat,
     radial-gradient(70% 150% at 50% 100%, var(--well) 28%, color-mix(in oklab, var(--well) 55%, transparent) 62%, transparent 100%) }
 .nav-btn[aria-pressed="true"]::before { opacity: 0 }
-.nav-btn[aria-pressed="true"] .ic { color: var(--seaglass-ink) }
+.nav-btn[aria-pressed="true"] .ic { color: var(--accent-ink) }
 /* filters: contextual (Timeline & Actions only), scrollable between views and dock */
 .side-filters { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin }
 .side-filters[hidden] { display: none }
