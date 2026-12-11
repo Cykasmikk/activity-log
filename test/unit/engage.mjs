@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emptyState, stateOf, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys, pickScreens, isOwnScreen, jpegSize, isVmAction } from '../../engage.mjs';
-import { sanitize, toText, withoutAvatars } from '../../session-format.mjs';
+import { sanitize, toText, withoutAvatars, shareable } from '../../session-format.mjs';
+import { chatOf, cleanParticipants } from '../../engage.mjs';
+import { engagementLines } from '../../ask-agent.mjs';
 import { createAiClient } from '../../ai-client.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -460,4 +462,109 @@ try {
     const fr = await spSrc.frames({ platform: 'messenger.com', time: T3(5), sessionId: 's1', max: 2 });
     ok(fr.length === 1 && fr[0].frame === 1, 'A2-02 sp-support frames(): returns saved session capture matching platform');
   }
+}
+
+// ---- GRP: group chats and channels are told apart from 1-on-1 conversations, everywhere
+{
+  const T = (m) => new Date(Date.UTC(2026, 11, 11, 3, m, 0)).toISOString();
+  const kindOf = (k) => (k === 'slack.com' ? 'work_chat' : 'messaging');
+  const st = emptyState();
+  st.platforms = [{ key: 'slack.com', name: 'Slack', social: true, source: 'ai' }, { key: 'facebook.com', name: 'Facebook', social: true, source: 'ai' }];
+  applyExtraction(st, { engagements: [
+    { time: T(1), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'see you at 10', confidence: 0.9 },
+    { time: T(2), platform: 'slack.com', kind: 'message_sent', person: null, chat_type: 'group', group: 'Ops Team', participants: ['Alice Nguyen', 'Carol King', 'alice nguyen', ' '], text: 'deploying now' },
+    { time: T(3), platform: 'slack.com', kind: 'message_sent', person: '#incident-42', text: 'on it' },                       // channel put in person
+    { time: T(4), platform: 'facebook.com', kind: 'message_sent', person: 'Alice, Bob, Charlie', text: 'hi all' },              // a list of people
+    { time: T(5), platform: 'facebook.com', kind: 'message_sent', person: 'Dan, Erin & 2 others', text: 'lunch?' },
+    { time: T(6), platform: 'facebook.com', kind: 'message_sent', person: 'Frank Ocean', participants: ['Frank Ocean', 'Gina Lee'], text: 'thanks both' },
+    { time: T(7), platform: 'app:outlook', kind: 'message_sent', person: 'Smith, Bob', text: 'report attached' },               // Lastname, Firstname: a person
+  ] }, { source: 'ai_final', kindOf });
+  const names = st.people.map((p) => p.name).sort();
+  ok(JSON.stringify(names) === JSON.stringify(['Bob Smith', 'Smith, Bob']),
+    `GRP: group chats and channels never become people (people: ${JSON.stringify(names)})`);
+  const by = (t) => st.engagements.find((e) => e.text === t);
+  const g = by('deploying now');
+  ok(g.chat_type === 'group' && g.group === 'Ops Team' && !g.person && JSON.stringify(g.participants) === JSON.stringify(['Alice Nguyen', 'Carol King']),
+    `GRP: a group keeps chat_type, group and distinct participants, and no person (${JSON.stringify(g)})`);
+  ok(by('on it').chat_type === 'group' && by('on it').group === '#incident-42' && !by('on it').person, 'GRP: a #channel the model put in person is a group');
+  ok(by('hi all').chat_type === 'group' && JSON.stringify(by('hi all').participants) === JSON.stringify(['Alice', 'Bob', 'Charlie']) && by('hi all').group === 'Alice, Bob, Charlie',
+    `GRP: "Alice, Bob, Charlie" is a group, its names become participants (${JSON.stringify(by('hi all'))})`);
+  ok(by('lunch?').chat_type === 'group' && JSON.stringify(by('lunch?').participants) === JSON.stringify(['Dan', 'Erin']), `GRP: "Dan, Erin & 2 others" is a group (${JSON.stringify(by('lunch?').participants)})`);
+  ok(by('thanks both').chat_type === 'group' && !by('thanks both').person && by('thanks both').group === 'Frank Ocean, Gina Lee' && by('thanks both').participants.includes('Gina Lee'),
+    `GRP: two or more participants make it a group even with a person named; an unnamed group is named by its members (${by('thanks both').group})`);
+  ok(by('see you at 10').chat_type === 'direct' && by('see you at 10').person && by('report attached').chat_type === 'direct', 'GRP: a message to one person is a 1-on-1 (chat_type direct)');
+  // long names and member lists are capped
+  const big = chatOf({ chat_type: 'group', group: 'G'.repeat(400), participants: Array.from({ length: 40 }, (_, i) => `Member ${i} ${'x'.repeat(100)}`) });
+  ok(big.name.length === 160 && big.participants.length === 20 && big.participants.every((x) => x.length <= 80), 'GRP: group name ≤ 160, at most 20 participants of ≤ 80 characters');
+  ok(chatOf({}, 'Bob Smith').group === false && chatOf({}, 'Ops Team (5)').group === true && cleanParticipants(['Me', 'you', 'Al', 'al']).join() === 'Al',
+    'GRP: one name is a person; a member count is a group; "me"/"you" and repeats are not participants');
+  // the same group message seen again: one entry, members merged; a new group with the same text stays apart
+  const before = st.engagements.length;
+  const added = applyExtraction(st, { engagements: [
+    { time: T(2), platform: 'slack.com', kind: 'message_sent', chat_type: 'group', group: 'ops team', participants: ['Carol King', 'Hank Hill'], text: 'deploying now' },
+    { time: T(2), platform: 'slack.com', kind: 'message_sent', chat_type: 'group', group: 'Dev Team', text: 'deploying now' },
+  ] }, { source: 'ai_final', kindOf });
+  ok(st.engagements.length === before + 1 && added === 2 && JSON.stringify(g.participants) === JSON.stringify(['Alice Nguyen', 'Carol King', 'Hank Hill']),
+    `GRP: dedupe by (kind, platform, group, text): members merged, another group kept apart (${JSON.stringify(g.participants)})`);
+  // an older 1-on-1 entry with no chat_type is the same message, now known to be direct
+  const old = emptyState();
+  applyExtraction(old, { engagements: [{ time: T(1), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'hi' }] }, { source: 'ai_live', kindOf });
+  delete old.engagements[0].chat_type;
+  applyExtraction(old, { engagements: [{ time: T(1), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'hi' }] }, { source: 'ai_final', kindOf });
+  ok(old.engagements.length === 1 && old.engagements[0].chat_type === 'direct', 'GRP: an entry from before chat_type existed is upgraded, not duplicated');
+  // the engagement line (and so the summary) keeps groups apart from people
+  const line = engagementLine(st);
+  ok(/^Bob Smith: messaged on Facebook; Smith, Bob: messaged on outlook; /.test(line) && line.includes('Group "Ops Team" on Slack: messaged') && line.includes('Group "#incident-42" on Slack: messaged')
+    && !/posted/.test(line), `GRP: engagementLine lists group chats apart (${line})`);
+  const two = emptyState();
+  applyExtraction(two, { engagements: [1, 3].map((m) => ({ time: T(m), platform: 'slack.com', kind: 'message_sent', chat_type: 'group', group: 'Ops Team', text: `msg ${m}` })) }, { source: 'ai_final', kindOf });
+  two.platforms = st.platforms;
+  ok(engagementLine(two) === 'Group "Ops Team" on Slack: messaged (2×)', `GRP: repeated group messages are counted (${engagementLine(two)})`);
+
+  // verifyScreens: what the picture says about the conversation (group, members) is kept
+  const Ts = (sec) => new Date(Date.UTC(2026, 11, 11, 4, 0, sec)).toISOString();
+  const plat = {};
+  const vision = { model: 'scripted', async json(system) {
+    if (/^You read an analyst's activity log/.test(system)) return { engagements: [{ time: Ts(10), platform: 'messenger.com', kind: 'message_sent', person: 'Ops Team', chat_type: 'group', group: 'Ops Team', text: 'shipping it' }] };
+    if (/BEFORE and AFTER screenshots/.test(system)) return { platform: 'messenger.com', person: null, chat_type: 'group', group: 'Ops Team', participants: ['Alice Nguyen', 'Bob Smith'],
+      messages: [{ text: 'shipping it today', confidence: 0.95 }] };
+    return {};
+  } };
+  const screens = [{ time: Ts(10), app: 'Shared screen', window: 'Ops Team (3) | Messenger', text: 'Messenger Ops Team 3 members Alice Nguyen Bob Smith Sending.' }];
+  const host = { ai: vision, platforms: { get: (k) => plat[k], set: async (k, v) => { plat[k] = v; }, all: () => Object.values(plat) }, log: { warn() {} },
+    screens: async () => screens, frames: async (q) => [{ buf: new Uint8Array([0xff, 0xd8, 1]), time: q.time, frame: 1 }] };
+  const sv = emptyState();
+  await createEngager(host).fromScreens(sv, { start: Ts(0), end: Ts(30) }, { source: 'ai_final', sessionId: 's' });
+  const v = sv.engagements.find((e) => e.kind === 'message_sent');
+  ok(sv.engagements.length === 1 && v.text === 'shipping it today' && v.chat_type === 'group' && v.group === 'Ops Team' && JSON.stringify(v.participants) === JSON.stringify(['Alice Nguyen', 'Bob Smith']) && !sv.people.length,
+    `GRP: verifyScreens passes chat_type, group and participants through; no person is made (${JSON.stringify(sv.engagements)})`);
+
+  // session file: sanitize, shareable and toText keep and cap the group fields
+  const file = sanitize({ format: 'activity-log-session', started_at: T(0), actions: [], people: st.people,
+    engagements: [...st.engagements, { time: T(9), platform: 'slack.com', kind: 'message_sent', chat_type: 'party', group: 'X', participants: ['a'], text: 'bad type' },
+      { time: T(9), platform: 'slack.com', kind: 'message_sent', chat_type: 'group', group: 'Y'.repeat(300), participants: [...Array(30).keys()].map((i) => `P${i}${'z'.repeat(90)}`).concat([5, null]), text: 'big' }] });
+  const fg = file.engagements.find((e) => e.text === 'deploying now'), bad = file.engagements.find((e) => e.text === 'bad type'), bg = file.engagements.find((e) => e.text === 'big');
+  ok(fg.chat_type === 'group' && fg.group === 'Ops Team' && fg.participants.length === 3 && file.engagements.find((e) => e.text === 'see you at 10').chat_type === 'direct',
+    'GRP: sanitize keeps chat_type, group and participants');
+  ok(!('chat_type' in bad) && !('group' in bad) && !('participants' in bad) && bg.group.length === 160 && bg.participants.length === 20 && bg.participants.every((x) => typeof x === 'string' && x.length <= 80),
+    'GRP: sanitize drops an unknown chat_type and caps group (160) and participants (20 × 80)');
+  const round = sanitize(JSON.parse(JSON.stringify(shareable({ ...file, id: 'x', engage: { cursor: 'c' } }))));
+  ok(JSON.stringify(round.engagements) === JSON.stringify(file.engagements), 'GRP: export (shareable) → import (sanitize) round-trips group chats unchanged');
+  const sh = shareable({ engagements: [{ time: T(1), platform: 'p', kind: 'message_sent', chat_type: 'group', group: '  G  ', participants: ['A', 'a', 7] }, { time: T(1), platform: 'p', kind: 'post' }] });
+  ok(JSON.stringify(sh.engagements[0]) === JSON.stringify({ time: T(1), platform: 'p', kind: 'message_sent', chat_type: 'group', group: 'G', participants: ['A'] }) && !('chat_type' in sh.engagements[1]),
+    `GRP: shareable cleans the group fields and leaves other engagements alone (${JSON.stringify(sh.engagements)})`);
+  const text = toText({ ...file, actions: [] });
+  ok(/message sent: “deploying now”/.test(text) === false && text.includes('[group: Ops Team (Alice Nguyen, Carol King, Hank Hill)]: “deploying now”') && text.includes('— Bob Smith [1-on-1]: “see you at 10”'),
+    'GRP: toText tags [group: …] and [1-on-1]');
+  ok(!toText({ ...file, actions: [], engagements: [{ time: T(1), platform: 'p', kind: 'post', text: 'plain' }] }).includes('[1-on-1]'), 'GRP: toText adds no tag when chat_type is unknown');
+
+  // Ask AI: filter by group name or member, and every line says group or 1-on-1
+  const all = engagementLines({ people: st.people, engagements: st.engagements });
+  ok(all.engagements.some((l) => /message sent \[group: Ops Team \(Alice Nguyen, Carol King, Hank Hill\)\]: “deploying now”$/.test(l))
+    && all.engagements.some((l) => /message sent — Bob Smith \[1-on-1\]: “see you at 10”$/.test(l)), `GRP: Ask AI lines tag [group: …] vs [1-on-1] (${all.engagements.join(' | ')})`);
+  const ops = engagementLines({ people: st.people, engagements: st.engagements }, 'ops team');
+  const hank = engagementLines({ people: st.people, engagements: st.engagements }, 'hank');
+  const bobL = engagementLines({ people: st.people, engagements: st.engagements }, 'bob smith');
+  ok(ops.engagements.length === 1 && hank.engagements.length === 1 && /deploying now/.test(hank.engagements[0]) && bobL.engagements.length === 1 && /\[1-on-1\]/.test(bobL.engagements[0]),
+    `GRP: Ask AI's filter matches a group's name and members as well as a person (${ops.engagements.length}, ${hank.engagements.length}, ${bobL.engagements.length})`);
 }

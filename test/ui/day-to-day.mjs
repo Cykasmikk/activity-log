@@ -10,6 +10,8 @@
 //   8. reload on Actions / Engagement / Summary: no page or console errors, views hydrate cleanly
 //  10. cut the screen share while the AI is connected: the pill says "Finishing…", a banner over every view and the
 //      Sessions row say what is still being done, and everything refreshes itself (with a toast) once it is
+//  11. a session with 1-on-1 chats AND group chats: People and Group chats apart, group cards without merge or picture,
+//      1-on-1 rows tagged, the count says how many group chats, export → import keeps them, AA contrast in every theme
 //   node test/ui/day-to-day.mjs          (needs Chromium: npx playwright-core install chromium-headless-shell)
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -440,6 +442,96 @@ try {
     ok(sum, '10. Summary shows the finished summary');
     ok(errors.length + consoleErrors.length === before, `10. no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
     await post('/api/ai', { baseUrl: '', model: '', visionModel: '', apiKey: '' });
+  }
+
+  // ======================================================================= 11. group chats vs 1-on-1 conversations
+  {
+    const before = errors.length + consoleErrors.length;
+    const at = (m) => new Date(Date.parse(FX.started_at) + m * 60_000).toISOString();
+    const mixed = { ...FX, name: 'Group mix',
+      platforms: [...FX.platforms, { key: 'slack.com', name: 'Slack', social: true, source: 'ai' }],
+      engagements: [
+        ...FX.engagements.map((e) => (e.kind === 'message_sent' && e.person ? { ...e, chat_type: 'direct' } : e)),
+        { id: 'g1', time: at(14), platform: 'slack.com', platform_kind: 'work_chat', kind: 'message_sent', chat_type: 'group', group: 'Ops Team', participants: ['Carol King', 'Dan Brown'], text: 'Deploying the fix now', source: 'ai_final', confidence: 0.9 },
+        { id: 'g2', time: at(16), platform: 'slack.com', platform_kind: 'work_chat', kind: 'message_sent', chat_type: 'group', group: 'ops team', participants: ['Erin Wu'], text: 'Done, all green', source: 'ai_final', confidence: 0.9 },
+        { id: 'g3', time: at(20), platform: 'facebook.com', platform_kind: 'social', kind: 'message_sent', chat_type: 'group', group: '#incident-42', text: 'Looking into it', source: 'ai_final', confidence: 0.8 },
+      ].sort((a, b) => (a.time < b.time ? -1 : 1)) };
+    const r = await post('/api/sessions/import', mixed);
+    ok(r.status === 200, `11. setup: a session with 1-on-1 and group chats imports (${r.status})`);
+    await openFromSessions('Group mix');
+    await view('engagement');
+    await p.waitForSelector('#engBody .person.is-group', { timeout: 10000 });
+    const ui = await p.evaluate(() => {
+      const secs = [...document.querySelectorAll('#engBody .eng-sec')].map((x) => x.querySelector('.label').textContent);
+      const groups = [...document.querySelectorAll('#engBody .person.is-group')].map((g) => ({
+        name: g.querySelector('.person-name').textContent, badge: g.querySelector('.badge-group')?.textContent, icon: !!g.querySelector('.group-avatar use[href="#i-users"]'),
+        members: [...g.querySelectorAll('.group-members .chip')].map((c) => c.textContent), select: !!g.querySelector('select'), avatarBtn: !!g.querySelector('button.avatar'),
+        rows: g.querySelectorAll('.eng-list li').length, jump: !!g.querySelector('.eng-list button.t'), sub: g.querySelector('.person-sub').textContent }));
+      const sec = (n) => [...document.querySelectorAll('#engBody .eng-sec')].find((x) => x.querySelector('.label').textContent === n);
+      const people = [...(sec('People')?.querySelectorAll('.person .person-name') ?? [])].map((x) => x.textContent);
+      const tags = [...document.querySelectorAll('#engBody .chat-tag')].map((t) => t.closest('li').querySelector('.x').textContent);
+      return { secs, groups, people, tags, count: $('#engCount').textContent };
+    });
+    ok(JSON.stringify(ui.secs.filter((x) => x !== 'Suggested matches')) === JSON.stringify(['People', 'Group chats', 'Your posts and comments']), `11. sections: People, then Group chats, then posts (${ui.secs.join(', ')})`);
+    const ops = ui.groups.find((g) => g.name === 'Ops Team'), chan = ui.groups.find((g) => g.name === '#incident-42');
+    ok(ui.groups.length === 2 && ops && chan && ops.rows === 2 && JSON.stringify(ops.members) === JSON.stringify(['Carol King', 'Dan Brown', 'Erin Wu']) && ops.sub === 'Slack · 2 engagements · 3 members seen',
+      `11. group cards: one per group (“Ops Team” and “ops team” are one), members merged (${JSON.stringify(ui.groups)})`);
+    ok(ui.groups.every((g) => g.badge === 'Group chat' && g.icon && !g.select && !g.avatarBtn && g.jump), '11. group cards: Group chat badge and group icon, no “Same person as…”, no profile picture, times jump to Actions');
+    ok(!ui.people.some((n) => /Ops Team|incident|Carol|Dan|Erin/.test(n)) && ui.people.length === FX.people.length, `11. People: only the real people, no group or member cards (${ui.people.join(', ')})`);
+    ok(ui.tags.length === 2 && ui.tags.every((t) => /1-on-1$/.test(t)), `11. 1-on-1 messages are tagged “1-on-1” (${ui.tags.join(' | ')})`);
+    ok(ui.count === `${FX.people.length} people · 2 group chats · ${mixed.engagements.length} engagements`, `11. count: “${ui.count}”`);
+    // Show in Actions from a group row
+    await p.locator('#engBody .person.is-group .eng-list button.t').first().click();
+    await p.waitForSelector('#actionList li.act-row.flash', { timeout: 10000 }).catch(() => {});
+    ok(await p.evaluate(() => S.view === 'actions'), '11. Show in Actions from a group chat row opens Actions');
+    // AA contrast for the new marks in all 10 themes
+    await view('engagement');
+    await p.waitForSelector('#engBody .badge-group');
+    const contrast = await p.evaluate(() => {
+      const rgb = (c) => c.match(/[\d.]+/g).map(Number).slice(0, 3);
+      const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const token = (n) => { const d = document.createElement('i'); d.style.color = `var(${n})`; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+      const out = {};
+      for (const t of ['dark', 'light', 'black', 'black-light', 'burgundy', 'burgundy-light', 'ink', 'ink-light', 'neon', 'neon-light']) {
+        document.documentElement.setAttribute('data-theme', t);
+        const wash = token('--seaglass-wash'), card = token('--surface-2');
+        const col = (sel) => getComputedStyle(document.querySelector(sel)).color;
+        out[t] = Math.min(cr(col('.badge-group'), wash), cr(col('.chat-tag'), card), cr(col('.is-group .person-name'), wash), cr(col('.is-group .person-name'), card),
+          cr(col('.is-group .person-sub'), wash), cr(col('.is-group .person-sub'), card), cr(col('.group-members .chip'), card));
+      }
+      applyTheme();
+      return out;
+    });
+    const worst = Math.min(...Object.values(contrast));
+    ok(worst >= 4.5, `11. WCAG AA ≥ 4.5:1 for group cards, the Group chat badge and the 1-on-1 tag in all 10 themes (worst ${worst.toFixed(2)}: ${JSON.stringify(Object.fromEntries(Object.entries(contrast).map(([k, v]) => [k, +v.toFixed(2)])))})`);
+    await p.screenshot({ path: path.join(OUT, 'group-chats.png'), fullPage: true });
+    // export → delete → import keeps the group chats
+    await view('sessions');
+    const dl = p.waitForEvent('download');
+    await row('Group mix').getByRole('link', { name: /JSON/ }).click();
+    const file = path.join(OUT, 'group-mix.json');
+    await (await dl).saveAs(file);
+    const js = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const gs = (js.engagements ?? []).filter((e) => e.chat_type === 'group');
+    ok(gs.length === 3 && gs.every((e) => !e.person) && JSON.stringify(gs.find((e) => e.text === 'Deploying the fix now').participants) === JSON.stringify(['Carol King', 'Dan Brown'])
+      && js.engagements.filter((e) => e.chat_type === 'direct').length === 2, '11. Export JSON keeps chat_type, group and participants');
+    await row('Group mix').getByRole('button', { name: /^Delete Group mix/ }).click();
+    await until(async () => !(await sessions()).some((x) => x.name === 'Group mix'));
+    await p.setInputFiles('#importFile', file);
+    await p.waitForSelector('.sess .nm:text-is("Group mix")', { timeout: 10000 });
+    const back = (await sessions()).find((x) => x.name === 'Group mix');
+    const full = (await api(`/api/sessions/${back.id}`)).j;
+    ok(JSON.stringify(full.engagements.map(({ id, chat_type, group, participants, person }) => ({ id, chat_type, group, participants, person })))
+      === JSON.stringify(js.engagements.map(({ id, chat_type, group, participants, person }) => ({ id, chat_type, group, participants, person }))), '11. Import: group chats and 1-on-1 tags survive the round trip');
+    await openFromSessions('Group mix');
+    await view('engagement');
+    await p.waitForSelector('#engBody .person.is-group', { timeout: 10000 });
+    ok(await p.locator('#engBody .person.is-group').count() === 2 && await p.textContent('#engCount') === ui.count, '11. after import: the same group chats and count');
+    await view('actions');
+    await p.click('#sessionBack');
+    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    ok(errors.length + consoleErrors.length === before, `11. no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
   }
 
   ok(!errors.length, `no page errors over every journey (${errors.join(' | ')})`);

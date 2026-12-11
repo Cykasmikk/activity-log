@@ -2049,11 +2049,12 @@ function engRow(d, e, showPlatform = true) {
   return h('li', {},
     h('button', { class: 't', type: 'button', title: 'Show in Actions', onclick: () => jumpTo(e.time) }, fmtTime(Date.parse(e.time))),
     h('span', { class: 'k' }, KIND_LABEL[e.kind] ?? e.kind),
-    h('span', { class: 'x' }, e.text ? `“${e.text}”` : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : ''),
+    h('span', { class: 'x' }, e.text ? `“${e.text}”` : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : '',
+      e.chat_type === 'direct' ? h('span', { class: 'chat-tag', title: 'A private conversation with one person' }, '1-on-1') : ''),
     h('span', { class: 'p' }, showPlatform ? platName(d, e.platform) : ''));
 }
 function personCard(d, p) {
-  const evs = d.engagements.filter((e) => e.person === p.id);
+  const evs = d.engagements.filter((e) => e.person === p.id && !isGroupChat(e));
   const main = p.identities.find((i) => i.avatar)?.avatar ?? null;
   const open = EG.pick === p.id;
   const others = d.people.filter((x) => x.id !== p.id);
@@ -2081,6 +2082,35 @@ function personCard(d, p) {
       main ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => engEdit({ op: 'avatar', person: p.id, identity: p.identities.findIndex((i) => i.avatar), candidate: null }) }, 'Remove picture') : '') : '',
     evs.length ? h('ol', { class: 'eng-list' }, ...evs.map((e) => engRow(d, e))) : '');
 }
+// Group chats and channels (chat_type 'group'): one card per platform + group name, never a person. No profile picture,
+// no "Same person as…": a group isn't someone to join with anyone.
+const isGroupChat = (e) => e.chat_type === 'group';
+const groupKey = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+function groupChats(d) {
+  const by = new Map();
+  for (const e of d.engagements ?? []) {
+    if (!isGroupChat(e)) continue;
+    const name = e.group || e.thread || 'Group chat', k = `${e.platform}|${groupKey(name)}`;
+    if (!by.has(k)) by.set(k, { key: k, name, platform: e.platform, list: [], members: new Map() });
+    const g = by.get(k);
+    g.list.push(e);
+    for (const m of e.participants ?? []) if (!g.members.has(groupKey(m))) g.members.set(groupKey(m), m);
+  }
+  return [...by.values()].map((g) => ({ ...g, participants: [...g.members.values()].slice(0, 20) }))
+    .sort((a, b) => (a.list.at(-1).time < b.list.at(-1).time ? 1 : -1));
+}
+function groupCard(d, g) {
+  const n = g.list.length, plat = platName(d, g.platform);
+  return h('article', { class: 'person is-group', 'aria-label': `Group chat ${g.name} on ${plat}` },
+    h('div', { class: 'person-head' },
+      h('span', { class: 'group-avatar', 'aria-hidden': 'true' }, icon('users')),
+      h('div', { style: 'min-width:0' },
+        h('div', { class: 'group-title' }, h('span', { class: 'person-name' }, g.name), h('span', { class: 'badge-group' }, 'Group chat')),
+        h('div', { class: 'person-sub' }, `${plat} · ${n} engagement${n === 1 ? '' : 's'}${g.participants.length ? ` · ${g.participants.length} member${g.participants.length === 1 ? '' : 's'} seen` : ''}`))),
+    g.participants.length ? h('div', { class: 'chips group-members', role: 'list', 'aria-label': `Members of ${g.name}` },
+      ...g.participants.map((m) => h('span', { class: 'chip', role: 'listitem' }, m))) : '',
+    h('ol', { class: 'eng-list' }, ...g.list.map((e) => engRow(d, e, false))));
+}
 function renderEngagement() {
   if (S.view !== 'engagement') return;
   const d = EG.data, body = $('#engBody');
@@ -2090,12 +2120,12 @@ function renderEngagement() {
   if (d.error) { body.replaceChildren(engNotice('Couldn’t load engagements', d.error, retryEngBtn())); return; }
   if (!d.ai && !d.engagements?.length) { body.replaceChildren(engNotice('Connect an AI model', T('no_ai', 'The AI finds who you talked to and what you posted. Connect a model in Settings › AI model.'), settingsBtn())); return; }
   if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Start recording. Messages, posts and profiles you look at show up here, grouped by person.')); return; }
-  const people = d.people ?? [], posts = (d.engagements ?? []).filter((e) => !e.person);
-  $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
+  const people = d.people ?? [], posts = (d.engagements ?? []).filter((e) => !e.person && !isGroupChat(e)), groups = groupChats(d);
+  $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${groups.length ? `${groups.length} group chat${groups.length === 1 ? '' : 's'} · ` : ''}${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
   if (EG.said !== $('#engCount').textContent) { if (EG.said != null) announce(`Engagement updated: ${$('#engCount').textContent}`); EG.said = $('#engCount').textContent; }
   const built = d.version > 0 || d.summary;
   if (d.ai && !d.recording && !d.building) { $('#engBuild').hidden = false; $('#engBuild').lastChild.textContent = built ? 'Look again' : 'Build summary and engagements'; }
-  if (!people.length && !posts.length) {
+  if (!people.length && !posts.length && !groups.length) {
     body.replaceChildren(d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, buildBtn())
       : d.building ? engNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
       : d.recording ? engNotice('Nothing yet', 'Engagements appear here every couple of minutes while you record.')
@@ -2122,6 +2152,8 @@ function renderEngagement() {
     sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
     people.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'People'),
       h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p)))) : '',
+    groups.length ? h('section', { class: 'eng-sec', 'aria-label': 'Group chats' }, h('span', { class: 'label' }, 'Group chats'),
+      h('div', { class: 'eng-people' }, ...groups.map((g) => groupCard(d, g)))) : '',
     byPlat.size ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Your posts and comments'),
       ...[...byPlat].map(([pl, list]) => h('article', { class: 'person' }, h('div', { class: 'person-name' }, platName(d, pl)), h('ol', { class: 'eng-list' }, ...list.map((e) => engRow(d, e, false)))))) : '');
 }

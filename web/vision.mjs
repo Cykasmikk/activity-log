@@ -20,6 +20,9 @@ VM or remote machine's name (or the host app's name, e.g. "VMware Workstation", 
 Web apps in a browser tab (Messenger, Slack, Teams, Outlook Web, Discord, WhatsApp Web, Jira, GitHub, Google Docs and the like): "app" is the
 browser, "window" is the tab's title as shown (e.g. "Messenger | Bob Smith", "#general - Slack"), never the browser's name alone, and "url"
 is the address bar's address.
+Group chats and channels: keep the FULL group or channel name in "window" as shown in the tab or conversation header, with the member
+count if one is shown (e.g. "Ops Team (5) | Messenger", "#general - Slack", "Alice, Bob, Charlie | Messenger"). Never shorten a group's
+header to one member's name: that would make a group chat look like a 1-on-1 conversation.
 Reply with JSON only:
 {"app": "app in front, e.g. Excel, Chrome, Outlook, File Explorer, Terminal",
  "window": "its window or tab title as shown, or the document/page name (for a browser: the tab title, not the browser's name)",

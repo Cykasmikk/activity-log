@@ -112,12 +112,16 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
     if (!KINDS.includes(kind) || !f.time || Number.isNaN(Date.parse(f.time))) continue;
     const platform = String(f.platform ?? '').trim().toLowerCase().slice(0, 100);
     if (!platform) continue;
-    const name = typeof f.person === 'string' ? f.person.trim().slice(0, 120) : '';
-    const person = name && !/^(me|you|the user|unknown|null)$/i.test(name)
-      ? resolvePerson(st, { platform, display_name: name, handle: str(f.handle, 120), profile_url: httpUrl(f.profile_url) }) : null;
+    const raw = typeof f.person === 'string' ? f.person.trim().slice(0, 120) : '';
+    const name = raw && !/^(me|you|the user|unknown|null)$/i.test(raw) ? raw : '';
+    // A group chat or channel is never a person: no Person card, no profile picture, no "Same person as…"
+    const chat = chatOf(f, name);
+    const person = name && !chat.group ? resolvePerson(st, { platform, display_name: name, handle: str(f.handle, 120), profile_url: httpUrl(f.profile_url) }) : null;
+    const chatType = chat.group ? 'group' : person && (kind === 'message_sent' || f.chat_type === 'direct') ? 'direct' : null;
     const e = { id: newId('e'), time: new Date(f.time).toISOString(), platform, platform_kind: kindOf(platform),
       kind, ...(person ? { person: person.id } : {}), ...(str(f.text, 2000) ? { text: str(f.text, 2000) } : {}),
       ...(httpUrl(f.url) ? { url: httpUrl(f.url) } : {}), ...(str(f.thread, 160) ? { thread: str(f.thread, 160) } : {}),
+      ...(chatType ? { chat_type: chatType } : {}), ...(chat.group ? { group: chat.name } : {}), ...(chat.group && chat.participants.length ? { participants: chat.participants } : {}),
       source, confidence: typeof f.confidence === 'number' ? Math.max(0, Math.min(1, f.confidence)) : null };
     const dup = findDuplicate(st.engagements, e);
     if (dup) { if (upgrade(dup, e)) added++; continue; }
@@ -128,11 +132,48 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
   return added;
 }
 const str = (v, max) => (typeof v === 'string' && v.trim() && !/^(null|none|n\/a|unknown)$/i.test(v.trim()) ? v.trim().slice(0, max) : undefined);
+// Up to 20 distinct names (80 characters each), never the analyst themselves.
+export function cleanParticipants(...lists) {
+  const out = new Map();
+  for (const v of lists) for (const x of Array.isArray(v) ? v : []) {
+    const n = str(x, 80);
+    if (n && !/^(me|you|the user)$/i.test(n) && !out.has(norm(n))) out.set(norm(n), n);
+  }
+  return [...out.values()].slice(0, 20);
+}
+// Is this a group chat or channel rather than one person? The model is asked to say so (chat_type, group,
+// participants), and in case it doesn't, a name that is a channel ("#general"), a member count ("Ops Team (5)") or a list
+// of people ("Alice, Bob, Charlie", "Alice, Bob & 2 others", "Alice Nguyen, Bob Smith") is one too. A single
+// "Lastname, Firstname" (an email address book) stays a person.
+const OTHERS = /\s*(?:,|&|\+|\band\b)?\s*\+?\d+\s+(?:others?|more)\s*$/i, COUNT = /\s*\(\d+\)\s*$/;
+function listedPeople(name) {
+  if (!name || /^#\S/.test(name)) return null;
+  const more = OTHERS.test(name) || COUNT.test(name);
+  const parts = name.replace(OTHERS, '').replace(COUNT, '').split(/\s*(?:,|&|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean);
+  const joined = /&|\band\b/i.test(name.replace(OTHERS, ''));
+  if (more || parts.length >= 3 || (parts.length === 2 && (joined || parts.every((x) => x.split(/\s+/).length >= 2)))) return parts.length > 1 ? parts : [];
+  return null;
+}
+export function chatOf(f, name = '') {
+  const given = cleanParticipants(f?.participants);
+  const listed = listedPeople(name);
+  const channel = /^#\S/.test(name);
+  const group = f?.chat_type === 'group' || !!str(f?.group, 160) || given.length >= 2 || channel || !!listed;
+  if (!group) return { group: false };
+  const title = str(f?.group, 160) ?? (channel || listed ? name.slice(0, 160) : undefined) ?? str(f?.thread, 160);
+  // the model said group but named one member in "person": a participant (unless it is the group's own name)
+  const solo = name && !channel && !listed && norm(name) !== norm(title) ? [name] : [];
+  const participants = cleanParticipants(given, listed ?? [], solo).filter((x) => norm(x) !== norm(title));
+  return { group: true, name: title ?? (participants.length ? participants.join(', ').slice(0, 160) : 'Group chat'), participants };
+}
+const isGroup = (x) => x?.chat_type === 'group';
 const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim()) ? cleanUrl(v.trim())?.url : undefined);
 // the same thing found twice (two passes, or a message typed in two steps)
+// (group chats: the same kind, platform, group and text; a 1-on-1 and an older entry with no chat_type are the same)
 function findDuplicate(list, e) {
   const t = Date.parse(e.time);
-  return list.find((x) => x.kind === e.kind && x.platform === e.platform && (x.person ?? null) === (e.person ?? null)
+  const grp = (x) => (isGroup(x) ? `group|${norm(x.group)}` : '');
+  return list.find((x) => x.kind === e.kind && x.platform === e.platform && (x.person ?? null) === (e.person ?? null) && grp(x) === grp(e)
     && Math.abs(Date.parse(x.time) - t) < (e.kind === 'profile_view' ? 10 * 60_000 : 3 * 60_000)
     && (e.kind === 'profile_view' || e.kind === 'follow' || e.kind === 'connect' || norm(x.text) === norm(e.text) || norm(x.text).startsWith(norm(e.text)) || norm(e.text).startsWith(norm(x.text))));
 }
@@ -142,11 +183,19 @@ function upgrade(dup, e) {
   let changed = false;
   const a = norm(dup.text), b = norm(e.text);
   if (e.text && (!dup.text || (b.length > a.length && b.startsWith(a)))) { dup.text = e.text; changed = true; }
-  if (!changed) return false;
-  if (e.confidence != null && (dup.confidence == null || e.confidence > dup.confidence)) dup.confidence = e.confidence;
-  if (!dup.thread && e.thread) dup.thread = e.thread;
-  if (!dup.url && e.url) dup.url = e.url;
-  return true;
+  if (changed) {
+    if (e.confidence != null && (dup.confidence == null || e.confidence > dup.confidence)) dup.confidence = e.confidence;
+    if (!dup.thread && e.thread) dup.thread = e.thread;
+    if (!dup.url && e.url) dup.url = e.url;
+  }
+  // what kind of conversation it was: learnt later (an older entry), or more of a group's members seen
+  if (!dup.chat_type && e.chat_type) { dup.chat_type = e.chat_type; changed = true; }
+  if (isGroup(dup) && isGroup(e)) {
+    if (!dup.group && e.group) { dup.group = e.group; changed = true; }
+    const merged = cleanParticipants(dup.participants, e.participants);
+    if (merged.length > (dup.participants?.length ?? 0)) { dup.participants = merged; changed = true; }
+  }
+  return changed;
 }
 
 // Could these two plausibly be one person, by name or handle? ("Bob S." ~ "Bob Smith", "A. Nguyen" ~ "Alice Nguyen",
@@ -235,12 +284,18 @@ NOT engagements: messages they received or read (use them only to understand who
 searching, logging in, talking to AI assistants.
 For each engagement give the PERSON it was with (the other party's display name as shown: from the chat or window title, the
 conversation header, the email recipient or the profile), or null for public posts. Use names exactly as they appear; never invent.
+Say whether each conversation was 1-on-1 or a group: chat_type "direct" for a private chat or DM with ONE other person; chat_type
+"group" for a group chat, a multi-person thread or a channel (Slack, Discord, Teams channels). Group cues: several names in the
+header ("Alice, Bob, Charlie"), a member count ("Ops Team (5)", "5 members"), a channel name ("#general"), or messages from several
+other senders (different names or pictures above the bubbles). For a group: "chat_type": "group", "group": the group or channel name
+as shown, "participants": the other members' names if visible, and "person": null. NEVER put a group or channel name in "person".
 A profile address (e.g. https://www.linkedin.com/in/…) or handle in the log identifies the person: copy it to profile_url / handle.
 Reply with JSON only:
 {"engagements": [{"time": "<ISO time of the action>", "platform": "<site or app key as given>", "kind": "...",
   "person": "name or null", "handle": "@handle or username if visible, else null", "profile_url": "profile address if known, else null",
   "text": "what they sent or posted, verbatim from the log, or null", "url": "page address if known, else null",
-  "thread": "chat, email subject or post title, else null", "confidence": 0.0-1.0}]}
+  "thread": "chat, email subject or post title, else null", "chat_type": "direct|group|null",
+  "group": "group or channel name, else null", "participants": ["names of the group's other members, if visible"], "confidence": 0.0-1.0}]}
 List each engagement once. [] if there are none.`;
 const MATCH_PROMPT = `These are people one analyst engaged with in one work session, across platforms. Suggest which entries are probably
 the SAME person (e.g. "Bob S." on LinkedIn and "Bob Smith" on Facebook, or a matching handle). Suggest only with real evidence: matching
@@ -253,7 +308,7 @@ MENTIONED inside a message are other people and are never evidence of identity. 
 const SCREEN_EXTRACT = `
 THIS TIME THERE ARE NO ACTIONS, only SCREEN TEXT read off pictures of the analyst's shared screen in time order, each with its time, app and window.
 Work out the platform from what is visible (site or app name, page title, web address — e.g. "Chats / Search Messenger" is "messenger.com" or "facebook.com") and give it as its web address key, e.g. "facebook.com", "linkedin.com", "teams.microsoft.com", or "app:<name>" for a desktop app.
-Compare consecutive screen entries in time order: text that newly appears inside an open chat, or appears next to "Sending", "Sent", "Delivered", "Seen", "You:" or in a message box, is a message the analyst sent (kind: "message_sent") to the person named in that chat header. Use the time of the screen entry where it first appears. Ignore browser bookmark bars, unread chat sidebar lists, and the Activity Log app itself.`;
+Compare consecutive screen entries in time order: text that newly appears inside an open chat, or appears next to "Sending", "Sent", "Delivered", "Seen", "You:" or in a message box, is a message the analyst sent (kind: "message_sent") to the person named in that chat header (or, when the header shows a group or channel — several names, a member count, "#channel" — in that group: chat_type "group", "group" its name, "person" null). Use the time of the screen entry where it first appears. Ignore browser bookmark bars, unread chat sidebar lists, and the Activity Log app itself.`;
 // Saved screenshot(s) around a sent message, to read it word for word: OCR often can't read white text in
 // coloured chat bubbles (it returned nothing for a sent Messenger bubble the vision model read perfectly).
 const VERIFY_SCREEN_PROMPT = `You are given BEFORE and AFTER screenshots (or one screenshot) of an analyst's screen, taken around {time}. {hint}
@@ -262,7 +317,11 @@ older history above a date/time divider like "Yesterday" or "3 days ago").
 If only one screenshot is given, return ONLY the single newest outgoing bubble at the very bottom (e.g. marked Sending, Sent, Delivered, or Just now).
 Copy each newly sent message COMPLETELY and EXACTLY, word for word, including white or light text inside coloured or dark bubbles.
 Messages from the other person are not theirs: use them only to see who the conversation is with.
+Is it 1-on-1 or a group? A group chat or channel shows several names in its header, a member count, a "#channel" name, or bubbles from
+several different senders: then give "chat_type": "group", the group or channel name in "group", its visible members in "participants",
+and "person": null (never a group or channel name in "person"). With ONE other person: "chat_type": "direct".
 Reply with JSON only: {"platform": "web address key like facebook.com, or app:<name>, or null", "person": "who the conversation is with, as shown in its header, or null",
+"chat_type": "direct|group|null", "group": "group or channel name, or null", "participants": ["other members' names, if visible"],
 "thread": "conversation or subject title, or null", "messages": [{"text": "the complete message", "confidence": 0.0-1.0}]}
 Give "messages": [] if no newly sent message by the analyst is visible. Never invent text.`;
 const SUMMARY_PROMPT = `Write a short, plain summary of an analyst's recorded work session for their own notes, from the activity log.
@@ -270,6 +329,9 @@ Say what the session was about and what the analyst did, in plain past tense (e.
 No judgements, no advice, nothing that isn't in the log (don't say they logged in unless the log shows a sign-in).
 Keep platforms exact: say where each thing happened as the log and ENGAGEMENTS show it. Use people's names exactly as
 ENGAGEMENTS gives them, and never assume two different names are the same person.
+Keep 1-on-1 conversations and group chats clearly apart: ENGAGEMENTS lists people (1-on-1) by name and group chats or channels as
+Group "<name>"; say "messaged Bob Smith" for a 1-on-1 and "posted in the Ops Team group chat" (or "in #general") for a group, and never
+call a group or channel a person.
 If SCREEN TEXT is given, it is what was on the shared screen during the session (read off pictures): use it to say what the analyst
 looked at or did when the actions are few, but only what it clearly shows, and never describe the Activity Log app itself.
 Reply with JSON only: {"text": "1-3 sentences", "bullets": [{"time": "<ISO time>", "text": "one key thing they did"}] (3-8 bullets, in order)}`;
@@ -380,7 +442,8 @@ export function createEngager(host) {
   async function verifyScreens(st, found, screens, { source, sessionId }) {
     if (!host.ai || !host.frames) return 0;
     let targets = found.filter((f) => CHAT_KINDS.has(String(f.kind ?? '').toLowerCase()) && f.time && !Number.isNaN(Date.parse(f.time)))
-      .map((f) => ({ time: new Date(f.time).toISOString(), platform: f.platform, person: typeof f.person === 'string' ? f.person : null, thread: f.thread ?? null }));
+      .map((f) => ({ time: new Date(f.time).toISOString(), platform: f.platform, person: typeof f.person === 'string' ? f.person : null, thread: f.thread ?? null,
+        chat_type: f.chat_type ?? null, group: f.group ?? null, participants: Array.isArray(f.participants) ? f.participants : [] }));
     if (!targets.length) targets = [...screens].filter((x) => x?.time && CHAT_SCREEN.test(x.text ?? '') && !isOwnScreen(x))
       .sort((a, b) => (a.time < b.time ? -1 : 1)).map((x) => ({ time: x.time, platform: null, person: null, thread: null }));
     const seen = new Set();
@@ -393,7 +456,7 @@ export function createEngager(host) {
       const prev = (frames ?? []).filter((x) => x?.buf && x !== f && x.time && f.time && x.time < f.time).sort((a, b) => (a.time < b.time ? 1 : -1))[0] ?? null;
       seen.add(f.frame ?? f.time);
       calls++;
-      const hint = t.platform ? `The screen text suggests ${keyName(t.platform)}${t.person ? `, a conversation with ${t.person}` : ''}.` : '';
+      const hint = t.platform ? `The screen text suggests ${keyName(t.platform)}${t.group ? `, the group chat “${t.group}”` : t.person ? `, a conversation with ${t.person}` : ''}.` : '';
       const content = prev
         ? [{ type: 'text', text: 'BEFORE, then AFTER:' }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(prev.buf)}` } }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(f.buf)}` } }]
         : [{ type: 'text', text: 'The screenshot:' }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(f.buf)}` } }];
@@ -404,8 +467,13 @@ export function createEngager(host) {
       const platform = t.platform || siteKey(j?.platform);
       if (!platform) continue;
       const person = str(j?.person, 120) ?? t.person ?? null;
+      // 1-on-1 or group: what the picture shows wins over what the screen text suggested
+      const chatType = ['direct', 'group'].includes(j?.chat_type) ? j.chat_type : ['direct', 'group'].includes(t.chat_type) ? t.chat_type : null;
+      const group = str(j?.group, 160) ?? str(t.group, 160) ?? null;
+      const participants = cleanParticipants(j?.participants, t.participants);
       const msgs = (Array.isArray(j?.messages) ? j.messages : []).filter((m) => str(m?.text, 2000)).slice(-3);
       const keep = await socialOnly(st, msgs.map((m) => ({ time: t.time, platform, kind: 'message_sent', person, text: m.text, thread: str(j?.thread, 160) ?? t.thread ?? null,
+        ...(chatType ? { chat_type: chatType } : {}), ...(group ? { group } : {}), ...(participants.length ? { participants } : {}),
         confidence: typeof m.confidence === 'number' ? m.confidence : 0.8 })));
       added += applyExtraction(st, { engagements: keep }, { source, kindOf });
     }
@@ -442,7 +510,7 @@ export function createEngager(host) {
     let calls = 0;
     for (const [platform, ws] of byPlatform) {
       if (calls >= max) break;
-      const last = st.engagements.filter((e) => e.platform === platform).at(-1);
+      const last = st.engagements.filter((e) => e.platform === platform && !isGroup(e)).at(-1);
       const frames = await host.frames({ platform, thread: last?.thread, names: ws.map((w) => w.i.display_name), time: last?.time, sessionId }).catch(() => []);
       if (!frames?.length) continue;
       const f = frames[0];
@@ -497,11 +565,17 @@ export function createEngager(host) {
 // "Bob Smith: messaged on Facebook, connected on LinkedIn; Alice Nguyen: viewed profile on LinkedIn; posted once on LinkedIn"
 const VERB = { message_sent: 'messaged', comment: 'commented', reply: 'replied', reaction: 'reacted', follow: 'followed', connect: 'connected',
   profile_view: 'viewed profile', post: 'posted' };
+// Group chats are listed apart: 'Group "Ops Team" on Slack: messaged (2×)'.
 export function engagementLine(st) {
   const name = (k) => st.platforms.find((p) => p.key === k)?.name ?? k.replace(/^(app|title):/, '');
-  const byPerson = new Map(), posts = new Map();
+  const byPerson = new Map(), posts = new Map(), groups = new Map();
   for (const e of st.engagements) {
-    if (e.person) {
+    if (isGroup(e)) {
+      const g = `Group "${e.group || e.thread || 'group chat'}" on ${name(e.platform)}`;
+      if (!groups.has(g)) groups.set(g, new Map());
+      const m = groups.get(g), k = VERB[e.kind];
+      m.set(k, (m.get(k) ?? 0) + 1);
+    } else if (e.person) {
       const p = st.people.find((x) => x.id === e.person);
       if (!p) continue;
       if (!byPerson.has(p.name)) byPerson.set(p.name, new Map());
@@ -511,6 +585,8 @@ export function engagementLine(st) {
   }
   const parts = [...byPerson].slice(0, 8).map(([n, m]) => `${n}: ${[...m].map(([k, c]) => (c > 1 ? `${k} (${c}×)` : k)).join(', ')}`);
   if (byPerson.size > 8) parts.push(`and ${byPerson.size - 8} more people`);
+  parts.push(...[...groups].slice(0, 6).map(([g, m]) => `${g}: ${[...m].map(([k, c]) => (c > 1 ? `${k} (${c}×)` : k)).join(', ')}`));
+  if (groups.size > 6) parts.push(`and ${groups.size - 6} more group chats`);
   for (const [pl, c] of posts) parts.push(`posted ${c === 1 ? 'once' : c + ' times'} on ${pl}`);
   return parts.join('; ');
 }

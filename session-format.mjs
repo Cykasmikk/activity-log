@@ -38,7 +38,7 @@ export function toText(s) {
     const byId = new Map((s.people ?? []).map((p) => [p.id, p]));
     head.push('ENGAGEMENTS');
     for (const e of s.engagements) head.push(`${fmtTime(e.time)}  ${e.platform.padEnd(18).slice(0, 18)}  ${e.kind.replace(/_/g, ' ')}`
-      + `${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${e.text ? `: “${e.text.replace(/\s+/g, ' ').slice(0, 200)}”` : ''}`);
+      + `${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${chatTag(e)}${e.text ? `: “${e.text.replace(/\s+/g, ' ').slice(0, 200)}”` : ''}`);
     head.push('-'.repeat(72));
   }
   let day = null;
@@ -51,6 +51,9 @@ export function toText(s) {
   return [...head, ...lines, ''].join('\r\n');
 }
 
+// " [group: Ops Team (Alice, Bob)]" for a group chat, " [1-on-1]" for a direct message, nothing when it isn't known
+const chatTag = (e) => (e.chat_type === 'group' ? ` [group: ${e.group || e.thread || 'group chat'}${e.participants?.length ? ` (${e.participants.join(', ')})` : ''}]`
+  : e.chat_type === 'direct' ? ' [1-on-1]' : '');
 const wrap = (t, w = 72) => t.replace(/\s+/g, ' ').replace(new RegExp(`(.{1,${w}})(\\s|$)`, 'g'), '$1\n').trim().split('\n').join('\r\n');
 
 // A copy without profile pictures ("Leave out profile pictures" when exporting).
@@ -64,7 +67,8 @@ export function withoutAvatars(s) {
 export function shareable(s, { avatars = true } = {}) {
   const { captures, captures_bytes, captures_until, finalized, engage, ...rest } = s;
   const decisions = engageOf(engage);
-  const out = { ...rest, ...(decisions ? { engage: decisions } : {}) };
+  const out = { ...rest, ...(rest.engagements ? { engagements: rest.engagements.map((e) => (e && typeof e === 'object' ? clean({ ...e, ...chatFields(e) }) : e)) } : {}),
+    ...(decisions ? { engage: decisions } : {}) };
   return avatars ? out : withoutAvatars(out);
 }
 const pairs = (v, ok, max) => (Array.isArray(v) ? v : []).filter((x) => Array.isArray(x) && x.length === 2 && x.every(ok)).map(([a, b]) => [a, b]).slice(0, max);
@@ -113,6 +117,15 @@ const b64 = (v) => (typeof v === 'string' && v.length < 60_000 && /^[A-Za-z0-9+/
 const avatarOf = (a) => (a && b64(a.jpeg_base64) ? clean({ jpeg_base64: a.jpeg_base64, time: isoOk(a.time) ? new Date(a.time).toISOString() : undefined,
   frame: Number.isFinite(a.frame) ? a.frame : undefined, source: a.source === 'analyst' ? 'analyst' : 'ai' }) : undefined);
 function clean(o) { for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k]; return o; }
+// 1-on-1 or group chat: chat_type 'direct' | 'group', the group's name (160) and its members (20 distinct names of 80)
+function chatFields(e) {
+  const chat_type = ['direct', 'group'].includes(e.chat_type) ? e.chat_type : undefined;
+  const seen = new Set();
+  const participants = chat_type === 'group' ? (Array.isArray(e.participants) ? e.participants : []).map((x) => (typeof x === 'string' ? x.trim().slice(0, 80) : ''))
+    .filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase())).slice(0, 20) : [];
+  return { chat_type, group: chat_type === 'group' && typeof e.group === 'string' && e.group.trim() ? e.group.trim().slice(0, 160) : undefined,
+    participants: participants.length ? participants : undefined };
+}
 const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 function sanitizeEngagement(raw) {
   const ids = new Set();
@@ -130,7 +143,7 @@ function sanitizeEngagement(raw) {
   const engagements = list(raw.engagements, 5000).filter((e) => e && isoOk(e.time) && KINDS.has(e.kind) && str(e.platform, 100)).map((e) => clean({
     id: str(e.id, 40), time: new Date(e.time).toISOString(), platform: e.platform.slice(0, 100),
     platform_kind: ['social', 'messaging', 'work_chat', 'email', 'forum', 'other'].includes(e.platform_kind) ? e.platform_kind : undefined,
-    kind: e.kind, person: ids.has(e.person) ? e.person : undefined, text: str(e.text, 2000), url: httpOk(e.url), thread: str(e.thread, 160),
+    kind: e.kind, person: ids.has(e.person) ? e.person : undefined, text: str(e.text, 2000), url: httpOk(e.url), thread: str(e.thread, 160), ...chatFields(e),
     source: ['ai_live', 'ai_final', 'analyst'].includes(e.source) ? e.source : undefined, confidence: num01(e.confidence),
     actions: Array.isArray(e.actions) ? e.actions.filter(Number.isInteger).slice(0, 5) : undefined, frame: Number.isFinite(e.frame) ? e.frame : undefined }));
   const platforms = list(raw.platforms, 500).filter((p) => p && str(p.key, 100)).map((p) => clean({ key: p.key.slice(0, 100), name: str(p.name, 60) ?? p.key.slice(0, 60),

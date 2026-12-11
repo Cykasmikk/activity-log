@@ -18,13 +18,19 @@ export function actionLines(acts, kind = 'all') {
   return { count: a.length, shown: lines.length, actions: lines };
 }
 // Engagements (from engage.mjs) for the model.
+// person: part of a person's name, a conversation (thread), a group chat's name or one of its members.
+// Each line says whether it was a group chat ([group: Ops Team (Alice, Bob)]) or a 1-on-1 ([1-on-1]).
 export function engagementLines({ people = [], engagements = [] }, person = '') {
   const byId = new Map(people.map((p) => [p.id, p]));
   const want = String(person ?? '').trim().toLowerCase();
-  const list = engagements.filter((e) => !want || (byId.get(e.person)?.name ?? '').toLowerCase().includes(want) || (e.thread ?? '').toLowerCase().includes(want));
+  const has = (v) => String(v ?? '').toLowerCase().includes(want);
+  const list = engagements.filter((e) => !want || has(byId.get(e.person)?.name) || has(e.thread) || has(e.group)
+    || (Array.isArray(e.participants) && e.participants.some(has)));
+  const tag = (e) => (e.chat_type === 'group' ? ` [group: ${e.group || e.thread || 'group chat'}${e.participants?.length ? ` (${e.participants.join(', ')})` : ''}]`
+    : e.chat_type === 'direct' ? ' [1-on-1]' : '');
   return {
     people: people.filter((p) => !want || p.name.toLowerCase().includes(want)).map((p) => `${p.name} (${[...new Set(p.identities.map((i) => i.platform))].join(', ')})`),
-    engagements: list.slice(-150).map((e) => `${fmtTime(e.time)} ${e.platform}: ${e.kind.replace(/_/g, ' ')}${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${e.text ? `: “${e.text.slice(0, 200)}”` : ''}${e.thread ? ` [${e.thread}]` : ''}`),
+    engagements: list.slice(-150).map((e) => `${fmtTime(e.time)} ${e.platform}: ${e.kind.replace(/_/g, ' ')}${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${tag(e)}${e.text ? `: “${e.text.slice(0, 200)}”` : ''}${e.thread && e.thread !== e.group ? ` [${e.thread}]` : ''}`),
   };
 }
 
@@ -82,11 +88,12 @@ const TOOL_DEFS = [
       limit: { type: 'integer', description: 'Max hits, 1-30 (default 15).' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'my_engagements',
     description: 'People the user engaged with on social media, messaging, work chat, email and forums, and what they did: ' +
-      'messages sent, posts and comments, reactions, follows, profiles viewed. Best source for "who did I talk to / message", ' +
-      '"what did I post", "did I contact X".',
+      'messages sent, posts and comments, reactions, follows, profiles viewed. Each line is tagged [1-on-1] for a private ' +
+      'conversation or [group: <name> (<members>)] for a group chat or channel: never report a group message as a 1-on-1. ' +
+      'Best source for "who did I talk to / message", "what did I post", "did I contact X", "which group chats".',
     parameters: { type: 'object', properties: {
       minutes_ago: { type: 'integer', description: 'Cover the last N minutes (default 1440 = a day).' },
-      person: { type: 'string', description: 'Optional: only this person (part of their name) or conversation.' } } } } },
+      person: { type: 'string', description: 'Optional: only this person (part of their name), conversation, group chat or channel, or a group member.' } } } } },
 ];
 
 export function createAskAgent({ ai, source }) {

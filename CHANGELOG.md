@@ -14,6 +14,29 @@ No runtime npm dependencies were added.
 
 ### Added
 
+- **Group chats and channels apart from 1-on-1 conversations.** A group chat, multi-person thread or channel
+  (Slack, Discord, Teams) is no longer filed as a person:
+  - Extraction (`engage.mjs`): the extract, screen-extract and screenshot-check prompts ask for
+    `chat_type` (`direct` | `group`), `group` and `participants`, and never a group in `person`. `applyExtraction()`
+    keeps those fields (group ≤ 160 characters, ≤ 20 distinct participants of ≤ 80). A defensive check also treats a
+    `#channel`, a member count (`Ops Team (5)`), a list of people (`Alice, Bob, Charlie`, `Dan, Erin & 2 others`),
+    a `group` or ≥ 2 participants as a group. A group never reaches `resolvePerson()`, so it never gets a Person
+    card, a profile-picture crop or a "Same person as…" suggestion. A message to one person is `direct`.
+  - Duplicates of a group message are matched by kind, platform, group and text; their members are merged.
+    An older entry with no `chat_type` is upgraded, not duplicated. `verifyScreens()` passes the picture's
+    `chat_type`, `group` and `participants` through.
+  - `engagementLine()` and the summary prompt keep them apart: `Group "Ops Team" on Slack: messaged (2×)`.
+    The screen reader's prompt (`web/vision.mjs`) keeps a group's full header (name, member count) in the window title.
+  - Session file (`session-format.mjs`): `chat_type`, `group` and `participants` are cleaned, capped, exported and
+    imported. The `.txt` export tags `[group: <name> (<members>)]` and `[1-on-1]`.
+  - Ask AI (`ask-agent.mjs`): `my_engagements` lines are tagged `[group: …]` or `[1-on-1]`, and its filter also
+    matches a group's name and members.
+  - Engagement view: a **Group chats** section between People and "Your posts and comments". Each group gets one
+    card (per platform and group name) with a group icon, a "Group chat" badge, platform and count, member chips
+    and rows that jump to Actions. It has no "Same person as…" select and no profile picture.
+    1-on-1 rows show a quiet "1-on-1" tag. The count reads "3 people · 2 group chats · 9 engagements" only when
+    there are groups; sessions without `chat_type` look exactly as before. Text is ≥ 4.5:1 in all 10 themes.
+  - Tests: GRP checks in `test/unit/engage.mjs`, and journey 11 in `test/ui/day-to-day.mjs`.
 - **Post-Stop processing feedback.** Stopping a recording (or cutting the screen share) no longer looks idle
   while the last screenshots are read, the session's actions are saved and the AI writes engagements and the
   summary:

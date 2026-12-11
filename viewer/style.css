@@ -1001,6 +1001,17 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .sum-eng { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--well); box-shadow: var(--shadow-deboss) }
 .eng-list .t { font-family: var(--mono) }
 .eng-list .t:hover { color: var(--seaglass-ink) }
+/* group chats and channels (chat_type 'group'): a card of their own, never a person; 1-on-1 rows say so quietly */
+.person.is-group { background: linear-gradient(90deg, var(--seaglass-wash), transparent 38%), var(--surface-2) }
+.group-avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-sm);
+  background: var(--seaglass-wash); color: var(--seaglass-ink); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 30%, transparent) }
+.group-avatar .ic { width: 20px; height: 20px }
+.group-title { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.badge-group { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
+  color: var(--seaglass-ink); background: linear-gradient(315deg, transparent 4.2px, var(--seaglass-wash) 4.2px); font-size: 11.5px; font-weight: 600; white-space: nowrap }
+.group-members .chip { padding: 3px 10px }
+.chat-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-muted); font-size: 10.5px; font-weight: 500; vertical-align: 1px; white-space: nowrap }
 .plat-list { border: 0; border-radius: var(--radius-lg); background: var(--well); box-shadow: var(--shadow-deboss) }
 .plat-list li { border-top-color: var(--line) }
 
