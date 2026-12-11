@@ -167,8 +167,9 @@ export async function startServer(cfg, {
     const buf = Buffer.from(await request.arrayBuffer());
     if (!buf.length) return json(200, { ok: true });            // heartbeat
     if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
-    reader?.frame(buf, now, title);
-    const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: title, text: await ocr(buf) };
+    const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
+    reader?.frame(buf, now, title, text);
+    const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: title, text };
     noteFrame({ buf, time: now, app: ev.app, window: ev.window, url: reader?.url() ?? undefined });     // for profile pictures
     if (st.screenshots) {
       const frame = Date.now() * 100 + Math.floor(Math.random() * 100);

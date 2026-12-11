@@ -159,3 +159,65 @@ try {
   await e.summarise(st3, lots, { range });
   ok(!seen.some((x) => /SCREEN TEXT/.test(x.content)), 'with enough actions the summary does not add screen text');
 }
+
+// ---- verbatim sent messages: a half-typed prefix never blocks the complete message
+{
+  const T = (s) => new Date(Date.UTC(2026, 11, 11, 0, 32, s)).toISOString();
+  const st5 = emptyState();
+  applyExtraction(st5, { engagements: [{ time: T(12), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'all good man', confidence: 0.5 }] }, { source: 'ai_final', kindOf: () => 'messaging' });
+  const n = applyExtraction(st5, { engagements: [{ time: T(14), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'all good man i was drunk', thread: 'Bob Smith', confidence: 0.9 }] }, { source: 'ai_final', kindOf: () => 'messaging' });
+  const m = st5.engagements.filter((x) => x.kind === 'message_sent');
+  ok(n === 1 && m.length === 1 && m[0].text === 'all good man i was drunk' && m[0].confidence === 0.9 && m[0].thread === 'Bob Smith',
+    `prefix upgraded to the complete message, not dropped (${JSON.stringify(m.map((x) => x.text))})`);
+  const back = applyExtraction(st5, { engagements: [{ time: T(15), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'all good man' }] }, { source: 'ai_final', kindOf: () => 'messaging' });
+  ok(back === 0 && st5.engagements[0].text === 'all good man i was drunk', 'a shorter prefix found later never shortens the complete message');
+  applyExtraction(st5, { engagements: [{ time: T(40), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith' }] }, { source: 'ai_final', kindOf: () => 'messaging' });
+  applyExtraction(st5, { engagements: [{ time: T(41), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'see you friday' }] }, { source: 'ai_final', kindOf: () => 'messaging' });
+  ok(st5.engagements.some((x) => x.text === 'see you friday') && st5.engagements.filter((x) => x.kind === 'message_sent').length === 2,
+    'a message first found without text gets its text when it is found again');
+}
+
+// ---- screen text that missed a chat bubble: the saved screenshot is read by the vision model
+{
+  const T = (s) => new Date(Date.UTC(2026, 11, 11, 0, 32, s)).toISOString();
+  const screens = [
+    { time: T(12), app: 'Shared screen', window: 'Shared window', text: 'Messenger Facebook Bob Smith Active now Chats all good man Type a message' },
+    { time: T(14), app: 'Shared screen', window: 'Shared window', text: 'Messenger Facebook Bob Smith Active now Chats Sending.' },   // OCR blind to the bubble
+  ];
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const frameCalls = [], visionCalls = [];
+  const plat = {};
+  const ai = { model: 'scripted', async json(system, content, opts) {
+    if (/^You read an analyst's activity log/.test(system)) return { engagements: [{ time: T(12), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'all good man', confidence: 0.5 }] };
+    if (/BEFORE and AFTER screenshots/.test(system)) {
+      visionCalls.push({ system, opts, img: content.find((c) => c.type === 'image_url')?.image_url.url });
+      return { platform: 'https://www.facebook.com/messages/t/42', person: 'Bob Smith', thread: 'Bob Smith', messages: [{ text: 'all good man i was drunk', confidence: 0.95 }] };
+    }
+    return {};
+  } };
+  const host = { ai, platforms: { get: (k) => plat[k], set: async (k, v) => { plat[k] = v; }, all: () => Object.values(plat) },
+    screens: async (a, b) => screens.filter((x) => x.time >= a && x.time <= b), log: { warn() {} },
+    frames: async (q) => { frameCalls.push(q); return q.sessionId === 'sess-1' ? [{ buf: jpegBytes, time: T(14), frame: 7 }] : []; } };
+  const e = createEngager(host);
+  const st6 = emptyState();
+  await e.pass(st6, [], { source: 'ai_final', final: true, range: { start: T(0), end: T(30) }, sessionId: 'sess-1' });
+  const m = st6.engagements.filter((x) => x.kind === 'message_sent');
+  ok(m.length === 1 && m[0].text === 'all good man i was drunk' && st6.people.find((p) => p.id === m[0].person)?.name === 'Bob Smith',
+    `saved screenshot read by the vision model upgrades OCR's "all good man" to the verbatim message (${JSON.stringify(m.map((x) => x.text))})`);
+  ok(visionCalls.length === 1 && visionCalls[0].opts?.vision === true && visionCalls[0].img === 'data:image/jpeg;base64,/9j/4AECAwQ=' && frameCalls[0].time === T(12) && frameCalls[0].sessionId === 'sess-1',
+    'the screenshot nearest the message is sent to the vision model as a JPEG data URL, asked by time and session');
+  // bounded, and safe without saved screenshots or a vision model
+  const many = Array.from({ length: 9 }, (_, i) => ({ time: T(i * 3), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: `msg ${i}` }));
+  visionCalls.length = 0;
+  const host2 = { ...host, ai: { ...ai, json: async (sys, c, o) => (/^You read/.test(sys) ? { engagements: many } : ai.json(sys, c, o)) },
+    frames: async (q) => [{ buf: jpegBytes, time: q.time, frame: q.time }] };
+  await createEngager(host2).pass(emptyState(), [], { source: 'ai_final', final: true, range: { start: T(0), end: T(59) }, sessionId: 'sess-1' });
+  ok(visionCalls.length === 4, `at most 4 screenshots are read per pass (${visionCalls.length})`);
+  const host3 = { ...host, ai: { ...ai, json: async (sys, c, o) => { if (o?.vision) throw new Error('model has no vision'); return ai.json(sys, c, o); } } };
+  const st7 = emptyState();
+  await createEngager(host3).pass(st7, [], { source: 'ai_final', final: true, range: { start: T(0), end: T(30) }, sessionId: 'sess-1' });
+  ok(st7.engagements.length === 1 && st7.engagements[0].text === 'all good man', 'a model without vision: the screen-text engagement is kept, no error');
+  const st8 = emptyState();
+  await createEngager({ ...host, frames: undefined }).pass(st8, [], { source: 'ai_final', final: true, range: { start: T(0), end: T(30) } });
+  ok(st8.engagements.length === 1, 'no saved screenshots: screen text alone, as before');
+}

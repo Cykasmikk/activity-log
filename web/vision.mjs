@@ -25,6 +25,9 @@ Reply with JSON only:
  "confidence": 0.0-1.0}
 Rules: list only what the user evidently did between BEFORE and AFTER, in order; [] if nothing (e.g. a page just loaded or a video played).
 Typed text is new text in an input, document, chat box or terminal; text that appeared because a page loaded is NOT typed.
+When a message is sent (entered: true), or a new chat bubble appears in AFTER, give the COMPLETE message exactly as sent, word for
+word, never only the part added since BEFORE. Sent messages often sit in coloured or dark chat bubbles with white or light text:
+read the text inside the bubble carefully.
 Never copy text from password, PIN or one-time-code fields: use "text": "[hidden]".
 Do not describe what is on screen, only the user's actions. Be literal; do not guess beyond the pictures.`;
 
@@ -34,13 +37,32 @@ Do not describe what is on screen, only the user's actions. Be literal; do not g
 // closest in time to the picture before it), so the first and the latest transitions always survive.
 export const MAX_QUEUE = 12;
 
+// A picture still settling is normally replaced by the next one (the screen is still changing). But when the next
+// one is a different page, the one before it is a finished step and must be read: pressing Enter in a chat and
+// switching tab 0.5-2.5 s later otherwise lost the picture of the sent message. So a transition queues it at once.
+const GENERIC_TITLE = /^(|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+const SENT = /\b(sending\.?|sent|delivered)\b/i;
+const wordsOf = (t) => new Set(String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}@.]+/u).filter((w) => w.length > 1));
+function overlap(a, b) {
+  let both = 0;
+  for (const w of a) if (b.has(w)) both++;
+  return both / (a.size + b.size - both || 1);
+}
+export function isTransition(prev, next) {
+  if (!prev || !next) return false;
+  if (prev.words.size >= 5 && next.words.size >= 5 && overlap(prev.words, next.words) < 0.35) return true;
+  const pt = String(prev.title ?? '').trim(), nt = String(next.title ?? '').trim();
+  if (pt !== nt && !GENERIC_TITLE.test(pt) && !GENERIC_TITLE.test(nt)) return true;
+  return SENT.test(prev.text ?? '') && (prev.text ?? '') !== (next.text ?? '');
+}
+
 export function createScreenReader({ ai, record, relabel = null, log = console, settleMs = SETTLE_MS, maxWaitMs = MAX_WAIT_MS, maxQueue = MAX_QUEUE }) {
   let pending = null, firstPendingAt = 0, timer = null;
   let settled = null;                 // last picture the model has looked at
   let current = { app: null, window: null, url: null };
   let gen = 0;                        // bumped by reset(): answers that arrive for an earlier session are thrown away
   let queue = [], working = false, draining = false, waiters = [];
-  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0 };
+  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0, committed: 0 };
 
   const dataUrl = (buf) => `data:image/jpeg;base64,${buf.toString('base64')}`;
   async function look(before, after) {
@@ -128,9 +150,16 @@ export function createScreenReader({ ai, record, relabel = null, log = console, 
 
   return {
     // every picture the page sends (already only when the screen changed)
-    frame(buf, time, title) {
+    // text: what OCR read off it, to notice when the next picture is a different page
+    frame(buf, time, title, text = '') {
+      const f = { buf, time, title, text: String(text ?? ''), words: wordsOf(text) };
+      if (pending && isTransition(pending, f)) {
+        stats.committed++;
+        enqueue(pending); pending = null;
+        if (!working) { working = true; work(); }
+      }
       if (!pending) firstPendingAt = Date.now();
-      pending = { buf, time, title };
+      pending = f;
       clearTimeout(timer);
       if (Date.now() - firstPendingAt > maxWaitMs) settle();
       else timer = setTimeout(settle, settleMs);

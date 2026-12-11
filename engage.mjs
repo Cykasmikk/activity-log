@@ -92,7 +92,8 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
       kind, ...(person ? { person: person.id } : {}), ...(str(f.text, 2000) ? { text: str(f.text, 2000) } : {}),
       ...(httpUrl(f.url) ? { url: httpUrl(f.url) } : {}), ...(str(f.thread, 160) ? { thread: str(f.thread, 160) } : {}),
       source, confidence: typeof f.confidence === 'number' ? Math.max(0, Math.min(1, f.confidence)) : null };
-    if (isDuplicate(st.engagements, e)) continue;
+    const dup = findDuplicate(st.engagements, e);
+    if (dup) { if (upgrade(dup, e)) added++; continue; }
     if (st.engagements.length >= MAX_ENGAGEMENTS) break;
     st.engagements.push(e); added++;
   }
@@ -102,11 +103,23 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
 const str = (v, max) => (typeof v === 'string' && v.trim() && !/^(null|none|n\/a|unknown)$/i.test(v.trim()) ? v.trim().slice(0, max) : undefined);
 const httpUrl = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim()) ? cleanUrl(v.trim())?.url : undefined);
 // the same thing found twice (two passes, or a message typed in two steps)
-function isDuplicate(list, e) {
+function findDuplicate(list, e) {
   const t = Date.parse(e.time);
-  return list.some((x) => x.kind === e.kind && x.platform === e.platform && (x.person ?? null) === (e.person ?? null)
+  return list.find((x) => x.kind === e.kind && x.platform === e.platform && (x.person ?? null) === (e.person ?? null)
     && Math.abs(Date.parse(x.time) - t) < (e.kind === 'profile_view' ? 10 * 60_000 : 3 * 60_000)
     && (e.kind === 'profile_view' || e.kind === 'follow' || e.kind === 'connect' || norm(x.text) === norm(e.text) || norm(x.text).startsWith(norm(e.text)) || norm(e.text).startsWith(norm(x.text))));
+}
+// Found again with MORE of the message (half-typed when first seen, complete once sent, or read off the chat
+// bubble by the vision model): the complete text replaces the prefix. Returns true if anything changed.
+function upgrade(dup, e) {
+  let changed = false;
+  const a = norm(dup.text), b = norm(e.text);
+  if (e.text && (!dup.text || (b.length > a.length && b.startsWith(a)))) { dup.text = e.text; changed = true; }
+  if (!changed) return false;
+  if (e.confidence != null && (dup.confidence == null || e.confidence > dup.confidence)) dup.confidence = e.confidence;
+  if (!dup.thread && e.thread) dup.thread = e.thread;
+  if (!dup.url && e.url) dup.url = e.url;
+  return true;
 }
 
 // Could these two plausibly be one person, by name or handle? ("Bob S." ~ "Bob Smith", "A. Nguyen" ~ "Alice Nguyen",
@@ -209,6 +222,17 @@ const SCREEN_EXTRACT = `
 THIS TIME THERE ARE NO ACTIONS, only SCREEN TEXT read off pictures of the analyst's shared screen in time order, each with its time, app and window.
 Work out the platform from what is visible (site or app name, page title, web address — e.g. "Chats / Search Messenger" is "messenger.com" or "facebook.com") and give it as its web address key, e.g. "facebook.com", "linkedin.com", "teams.microsoft.com", or "app:<name>" for a desktop app.
 Compare consecutive screen entries in time order: text that newly appears inside an open chat, or appears next to "Sending", "Sent", "Delivered", "Seen", "You:" or in a message box, is a message the analyst sent (kind: "message_sent") to the person named in that chat header. Use the time of the screen entry where it first appears. Ignore browser bookmark bars, unread chat sidebar lists, and the Activity Log app itself.`;
+// Saved screenshot(s) around a sent message, to read it word for word: OCR often can't read white text in
+// coloured chat bubbles (it returned nothing for a sent Messenger bubble the vision model read perfectly).
+const VERIFY_SCREEN_PROMPT = `You are given BEFORE and AFTER screenshots (or one screenshot) of an analyst's screen, taken around {time}. {hint}
+Return ONLY outgoing messages the ANALYST THEMSELVES newly sent in AFTER (not older messages already visible in BEFORE, and NEVER
+older history above a date/time divider like "Yesterday" or "3 days ago").
+If only one screenshot is given, return ONLY the single newest outgoing bubble at the very bottom (e.g. marked Sending, Sent, Delivered, or Just now).
+Copy each newly sent message COMPLETELY and EXACTLY, word for word, including white or light text inside coloured or dark bubbles.
+Messages from the other person are not theirs: use them only to see who the conversation is with.
+Reply with JSON only: {"platform": "web address key like facebook.com, or app:<name>, or null", "person": "who the conversation is with, as shown in its header, or null",
+"thread": "conversation or subject title, or null", "messages": [{"text": "the complete message", "confidence": 0.0-1.0}]}
+Give "messages": [] if no newly sent message by the analyst is visible. Never invent text.`;
 const SUMMARY_PROMPT = `Write a short, plain summary of an analyst's recorded work session for their own notes, from the activity log.
 Say what the session was about and what the analyst did, in plain past tense (e.g. "Researched a case on the intranet and posted on LinkedIn").
 No judgements, no advice, nothing that isn't in the log (don't say they logged in unless the log shows a sign-in).
@@ -251,7 +275,7 @@ export function createEngager(host) {
   }
 
   // One pass over actions (oldest first) after the state's cursor. Returns engagements added.
-  async function pass(st, actions, { source, final = false, rescan = false, range = null } = {}) {
+  async function pass(st, actions, { source, final = false, rescan = false, range = null, sessionId = null } = {}) {
     if (!host.ai) return 0;
     const keys = platformKeys(actions);
     const samples = new Map();
@@ -277,22 +301,31 @@ export function createEngager(host) {
       st.engage.cursor = end;
     }
     if (!todo.length && actions.length) st.engage.cursor = actions[actions.length - 1].time;
-    if (!todo.length && (final || rescan)) added += await fromScreens(st, range, { source }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
+    if (!todo.length && (final || rescan)) added += await fromScreens(st, range, { source, sessionId }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
     if (final) await suggest(st).catch((e) => log.warn(`engagements: matching people failed: ${e.message}`));
     await avatars(st).catch((e) => log.warn(`engagements: profile pictures failed: ${e.message}`));
     return added;
   }
 
-  // No social actions at all (the screen reader missed or lagged behind the share): read the session's screen text.
-  async function fromScreens(st, range, { source }) {
+  // No social actions at all (the screen reader missed or lagged behind the share): read the session's screen text,
+  // then check sent messages against the saved screenshots (the vision model reads chat bubbles that OCR can't).
+  async function fromScreens(st, range, { source, sessionId = null }) {
     if (!host.screens || !range?.start || !range?.end) return 0;
-    const ctx = pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true });
+    const screens = await host.screens(range.start, range.end, { limit: 240 }).catch(() => []);
+    const ctx = pickScreens(screens, [], { max: 10, withTime: true });
     if (!ctx.length) return 0;
     const known = st.people.slice(0, 60).map((p) => `${p.name} (${p.identities.map((x) => x.platform).join(', ')})`);
     const content = `SCREEN TEXT (time [app — window] what was on screen):\n${ctx.join('\n---\n')}` +
       (known.length ? `\n\nPEOPLE ALREADY KNOWN this session (reuse these exact names):\n${known.join('\n')}` : '');
     const j = await host.ai.json(EXTRACT_PROMPT + SCREEN_EXTRACT, content);
     const found = (Array.isArray(j?.engagements) ? j.engagements : []).map((f) => ({ ...f, platform: siteKey(f?.platform) })).filter((f) => f.platform);
+    const keep = await socialOnly(st, found);
+    let added = applyExtraction(st, { engagements: keep }, { source, kindOf });
+    added += await verifyScreens(st, keep, screens, { source, sessionId }).catch((e) => { log.warn(`engagements: checking screenshots failed: ${e.message}`); return 0; });
+    return added;
+  }
+  // keep findings on places not marked "not social"; register new ones as social
+  async function socialOnly(st, found) {
     const keep = [];
     for (const f of found) {
       const cur = host.platforms.get(f.platform);
@@ -304,7 +337,46 @@ export function createEngager(host) {
       const p = host.platforms.get(k);
       if (p && !st.platforms.some((x) => x.key === k)) st.platforms.push({ key: p.key, name: p.name, social: p.social, source: p.source });
     }
-    return applyExtraction(st, { engagements: keep }, { source, kindOf });
+    return keep;
+  }
+  const CHAT_KINDS = new Set(['message_sent', 'reply', 'comment', 'post']);
+  const CHAT_SCREEN = /\b(sending\.?|sent|delivered|messenger|chats?|type a message|direct messages?|inbox)\b/i;
+  // At most MAX_VERIFY looks at saved screenshots: around each sent message the screen text showed, or (if it showed
+  // none) around screens that look like a chat where something was sent.
+  const MAX_VERIFY = 4;
+  async function verifyScreens(st, found, screens, { source, sessionId }) {
+    if (!host.ai || !host.frames) return 0;
+    let targets = found.filter((f) => CHAT_KINDS.has(String(f.kind ?? '').toLowerCase()) && f.time && !Number.isNaN(Date.parse(f.time)))
+      .map((f) => ({ time: new Date(f.time).toISOString(), platform: f.platform, person: typeof f.person === 'string' ? f.person : null, thread: f.thread ?? null }));
+    if (!targets.length) targets = [...screens].filter((x) => x?.time && CHAT_SCREEN.test(x.text ?? '') && !isOwnScreen(x))
+      .sort((a, b) => (a.time < b.time ? -1 : 1)).map((x) => ({ time: x.time, platform: null, person: null, thread: null }));
+    const seen = new Set();
+    let calls = 0, added = 0;
+    for (const t of targets) {
+      if (calls >= MAX_VERIFY) break;
+      const frames = await host.frames({ platform: t.platform, thread: t.thread, time: t.time, sessionId, max: 3 }).catch(() => []);
+      const f = (frames ?? []).find((x) => x?.buf && !seen.has(x.frame ?? x.time));
+      if (!f) continue;
+      const prev = (frames ?? []).filter((x) => x?.buf && x !== f && x.time && f.time && x.time < f.time).sort((a, b) => (a.time < b.time ? 1 : -1))[0] ?? null;
+      seen.add(f.frame ?? f.time);
+      calls++;
+      const hint = t.platform ? `The screen text suggests ${keyName(t.platform)}${t.person ? `, a conversation with ${t.person}` : ''}.` : '';
+      const content = prev
+        ? [{ type: 'text', text: 'BEFORE, then AFTER:' }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(prev.buf)}` } }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(f.buf)}` } }]
+        : [{ type: 'text', text: 'The screenshot:' }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64(f.buf)}` } }];
+      let j;
+      try {
+        j = await host.ai.json(VERIFY_SCREEN_PROMPT.replace('{time}', f.time ?? t.time).replace('{hint}', hint), content, { vision: true });
+      } catch (e) { log.warn(`engagements: reading a screenshot failed: ${e.message}`); continue; }
+      const platform = t.platform || siteKey(j?.platform);
+      if (!platform) continue;
+      const person = str(j?.person, 120) ?? t.person ?? null;
+      const msgs = (Array.isArray(j?.messages) ? j.messages : []).filter((m) => str(m?.text, 2000)).slice(-3);
+      const keep = await socialOnly(st, msgs.map((m) => ({ time: t.time, platform, kind: 'message_sent', person, text: m.text, thread: str(j?.thread, 160) ?? t.thread ?? null,
+        confidence: typeof m.confidence === 'number' ? m.confidence : 0.8 })));
+      added += applyExtraction(st, { engagements: keep }, { source, kindOf });
+    }
+    return added;
   }
 
   async function suggest(st) {
@@ -452,7 +524,6 @@ function siteKey(v) {
 }
 
 const b64 = (bytes) => {
-  if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
   let s = ''; const u = new Uint8Array(bytes);
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
   return btoa(s);

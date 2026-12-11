@@ -208,6 +208,29 @@ No runtime npm dependencies were added.
 
 ### Fixed
 
+- **Sent messages are kept word for word.** Seen live: a Messenger message typed as "all good man i was drunk" was
+  recorded as "all good man", or not at all. Fixes:
+  - Web container: a picture still settling was replaced by the next one. Pressing Enter and switching tab
+    2.4 s later (inside the 3 s settle time) so overwrote the picture of the sent message before the screen
+    reader saw it. `web/server.mjs` now reads a picture's text (OCR) before handing it to the screen reader. If
+    the next picture is a different page, the settling one is queued at once (`isTransition` in
+    `web/vision.mjs`). A different page means: text overlap under 35 %, a specific window title that changed, or
+    a "Sending / Sent / Delivered" marker followed by a change. The screen reader's prompt now asks for the
+    complete sent message, never only the part added since the last picture, including white text in coloured
+    chat bubbles.
+  - All versions: a message found once as a half-typed prefix no longer blocks the complete one.
+    `applyExtraction` (`engage.mjs`) replaces the shorter text with the longer one, also taking a higher
+    confidence and a missing thread or address, and never shortens a message already complete.
+  - OCR returned nothing for the white-on-blue bubble of the sent message, which the vision model read
+    exactly. When the final pass or a rescan reads engagements from screen text, it now looks at the saved
+    screenshot nearest each sent message (at most 4 per pass) and takes the complete text from the picture. If
+    the screen text showed no message, it looks near screens that show a chat being sent to. A model without
+    vision, or no saved screenshots, leaves the screen-text result as it was.
+  - `frames()` in `event-api.mjs`, the pictures the AI looks at, falls back to the session's saved screenshots
+    (those kept with *Keep screenshots*). It uses them when nothing recent is in memory (after a restart, or on a
+    finished session) and when a time and session are given. Bytes are a plain `Uint8Array`, so it also runs in
+    the extension. Profile pictures are found as before.
+
 - **Web container: screen-share sessions no longer lose what happened mid-session.** Found on a live container
   with a slow vision model (~35 s a look), where a session that went Activity Log → Facebook Messenger →
   Activity Log was saved with 0 actions and summarised as "No activity was recorded". Four causes, four fixes:

@@ -160,6 +160,48 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // ---------------------------------------------------------------- AI (shared with the Windows app)
   // Recent pictures (not kept unless "Keep screenshots" is on), for profile pictures.
   const recent = [];
+  // Pictures for the AI to look at (profile pictures, sent messages read off chat bubbles):
+  // - with a time and a session (reading sent messages): the pictures closest to it (within 30 s, a picture just after preferred), from the recent ones
+  //   in memory and the session's saved screenshots (so it works after a restart and on finished sessions);
+  // - otherwise: the newest recent picture of that platform (by the same site/app key the engagements use),
+  //   or of the session's saved screenshots if there are no recent ones.
+  // Picture bytes are a plain Uint8Array: this module also runs in the browser extension.
+  const keyOf = (f) => platformKeys([{ app: f.app, url: f.url, target: f.window, window: f.window }])[0];
+  async function saved(sessionId) {
+    const s = sessionId && validId(sessionId) ? await db.get('sessions', sessionId) : null;
+    return s?.captures ?? [];
+  }
+  async function load(c) {
+    const fr = c.frame != null ? await db.get('frames', c.frame) : null;
+    return fr?.blob ? { buf: new Uint8Array(await fr.blob.arrayBuffer()), time: c.time, app: c.app, window: c.window, url: c.url, frame: c.frame } : null;
+  }
+  async function frames({ platform = null, thread = null, time = null, sessionId = null, max = 2 } = {}) {
+    if (time && sessionId && !Number.isNaN(Date.parse(time))) {
+      const t = Date.parse(time), near = (x) => Math.abs(Date.parse(x.time) - t) <= 30_000;
+      const score = (x) => { const d = Date.parse(x.time) - t; return Math.abs(d) + (d < 0 ? 1000 : 0); };   // just after: the bubble is there
+      const cands = [...recent.filter(near).map((f) => ({ f })), ...(await saved(sessionId)).filter(near).map((c) => ({ c, time: c.time }))]
+        .map((x) => ({ ...x, time: x.f?.time ?? x.time })).sort((a, b) => score(a) - score(b));
+      const out = [], had = new Set();
+      for (const x of cands) {
+        if (out.length >= max) break;
+        const f = x.f ?? await load(x.c);
+        if (!f || had.has(f.time)) continue;
+        had.add(f.time); out.push(f);
+      }
+      return out;
+    }
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const f = recent[i];
+      if (keyOf(f) === platform || (thread && f.window?.includes(thread))) return [f];
+    }
+    if (recent.length) return [];
+    const caps = await saved(sessionId);
+    for (let i = caps.length - 1; i >= 0; i--) {
+      const c = caps[i];
+      if (keyOf(c) === platform || (thread && c.window?.includes(thread))) { const f = await load(c); if (f) return [f]; }
+    }
+    return [];
+  }
   const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
   const svc = createAiService({
     flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
@@ -173,15 +215,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
     },
     screens: async (start, end, { limit = 60 } = {}) => (await db.range(start, end, { limit: Math.min(Math.max(1, Number(limit) || 60), 400), filter: (e) => e.kind === 'screen' && !!e.text })).list,
-    // the newest recent picture of that platform (by the same site/app key the engagements use)
-    async frames({ platform, thread }) {
-      for (let i = recent.length - 1; i >= 0; i--) {
-        const f = recent[i];
-        const [key] = platformKeys([{ app: f.app, url: f.url, target: f.window, window: f.window }]);
-        if (key === platform || (thread && f.window?.includes(thread))) return [f];
-      }
-      return [];
-    },
+    frames,
     askSource: () => dbSource(db, { engagementsNow: (start) => svc.engagementsSince(start) }),
   });
 
@@ -301,5 +335,5 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     return json(404, { error: 'not found' });
   }
 
-  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, ai: () => svc.ai(), finished: () => finishing };
+  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, ai: () => svc.ai(), finished: () => finishing, frames };
 }

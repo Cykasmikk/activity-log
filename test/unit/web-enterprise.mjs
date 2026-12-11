@@ -18,7 +18,7 @@ import { publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from '../../ai-c
 import { createLogger, requestContext, traceIdFrom, redact, REDACTED, LEVELS } from '../../web/logger.mjs';
 import { loadConfig, safeConfig, ConfigError, aiHostAllowed, isInternalHost, DEFAULTS } from '../../web/config.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
-import { createScreenReader, MAX_QUEUE } from '../../web/vision.mjs';
+import { createScreenReader, MAX_QUEUE, isTransition } from '../../web/vision.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -272,6 +272,70 @@ try {
     await old;
     m.open(); await sleep(20);
     ok(recorded.length === 0 && r.app() === null, 'reset(): ends a pending flush, and the old session’s late answer is thrown away');
+  }
+
+  // ---------------------------------------------------------------- Enter, then a quick tab switch: the sent message's picture is kept
+  {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const jpeg = (tag) => Buffer.from(`\xff\xd8${tag}`, 'latin1');
+    const tagOf = (u) => Buffer.from(u.slice(u.indexOf(',') + 1), 'base64').toString('latin1').slice(2);
+    const looks = [], recorded = [];
+    const client = { json: async (prompt, content) => {
+      const imgs = content.filter((c) => c.type === 'image_url').map((c) => tagOf(c.image_url.url));
+      looks.push({ imgs: imgs.join('->'), prompt });
+      await sleep(20);
+      const last = imgs.at(-1);
+      if (last === 'sent') return { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42', actions: [{ type: 'typed', target: 'Message', text: 'all good man i was drunk', entered: true }], confidence: 0.95 };
+      return { app: 'Chrome', window: last === 'al' ? 'Activity Log' : 'Messenger | Facebook', actions: [], confidence: 0.9 };
+    } };
+    const r = createScreenReader({ ai: async () => client, record: async (e) => recorded.push(e), log: { warn() {} } });   // real 3 s settle
+    const draft = 'Messenger Facebook Bob Smith Active now Chats all good man Type a message';
+    const sent = 'Messenger Facebook Bob Smith Active now Chats Sending.';
+    const al = 'Activity Log Timeline Actions Sessions Engagement AI summary Recording everything just now Stop';
+    const t = (s) => new Date(Date.UTC(2026, 11, 11, 0, 32, s)).toISOString();
+    r.frame(jpeg('draft'), t(12), 'Shared window', draft); await sleep(30);
+    r.frame(jpeg('sent'), t(14), 'Shared window', sent); await sleep(30);       // Enter: 2 s later, well inside the 3 s settle
+    ok(r.stats().queued === 1 && r.stats().committed === 0, 'typing then Enter in the same chat: still one picture settling (the draft is replaced)');
+    r.frame(jpeg('al'), t(16), 'Shared window', al);                             // 2.4 s later: back to Activity Log
+    ok(r.stats().committed === 1, 'switching page within the settle time queues the sent-message picture at once');
+    await r.flush();
+    ok(looks.map((x) => x.imgs).join(' | ') === 'sent | sent->al' && recorded.some((e) => e.action === 'text' && e.text === 'all good man i was drunk' && e.time === t(14) && e.entered === true),
+      `the sent-message picture is read, not overwritten (${looks.map((x) => x.imgs).join(' | ')})`);
+    ok(/COMPLETE message exactly as sent/.test(looks[0].prompt) && /coloured or dark chat bubbles/.test(looks[0].prompt), 'the prompt asks for the complete sent message, read inside chat bubbles');
+    const F = (title, text) => ({ title, text, words: new Set(text.toLowerCase().split(/\W+/).filter((w) => w.length > 1)) });
+    ok(!isTransition(F('Shared window', draft), F('Shared window', draft + ' extra')) && isTransition(F('Inbox | Outlook', 'a'), F('Messenger | Facebook', 'a'))
+      && !isTransition(F('Shared window', 'a'), F('Chrome - Shared window', 'b')) && isTransition(F('Shared window', 'Sent'), F('Shared window', 'Sent ok')),
+      'isTransition: different page text, a specific title change or a sent marker; not generic-title churn');
+  }
+
+  // ---------------------------------------------------------------- pictures for the AI after a restart: the session's saved screenshots
+  {
+    const db = openDb(path.join(TMP, 'frames.db'));
+    cleanups.push(() => db.close());
+    const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+    const recorder = { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 'x' }; } };
+    const ev = createEventApi({ db, state, flavour: 'web', kv: db.kv, recorder, log: { warn() {}, error() {}, info() {}, log() {} }, featureOpts: () => ({ screenReader: true }) });
+    const post = (p, b) => ev.api(new Request(`http://local${p}`, { method: 'POST', body: JSON.stringify(b) }));
+    await post('/api/recording', { action: 'start', screenshots: true });
+    const id = (await state.get()).current, s0 = await db.get('sessions', id);
+    const at = (ms) => new Date(Date.parse(s0.started_at) + ms).toISOString();
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 8, 7]);
+    await db.put('frames', { id: 501, blob: new Blob([bytes], { type: 'image/jpeg' }), size: bytes.length, time: at(40) });
+    await db.put('events', { id: newEventId(), time: at(40), kind: 'screen', app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42', text: 'Sending.', frame: 501 });
+    await db.put('frames', { id: 502, blob: new Blob([new Uint8Array([0xff, 0xd8, 1])], { type: 'image/jpeg' }), size: 3, time: at(70) });
+    await db.put('events', { id: newEventId(), time: at(70), kind: 'screen', app: 'Chrome', window: 'Activity Log', text: 'Activity Log', frame: 502 });
+    await new Promise((r) => setTimeout(r, 120));
+    await post('/api/recording', { action: 'stop' });
+    await ev.finished();
+    const saved = await db.get('sessions', id);
+    ok(saved.captures?.length === 2, `the finished session keeps its screenshots (${saved.captures?.length})`);
+    let f = await ev.frames({ time: at(38), sessionId: id });
+    ok(f.length >= 1 && f[0].frame === 501 && f[0].buf instanceof Uint8Array && !Buffer.isBuffer(f[0].buf) && [...f[0].buf].join() === [...bytes].join(),
+      'frames(): with no recent pictures, the saved screenshot closest to the time comes back as plain Uint8Array bytes');
+    f = await ev.frames({ platform: 'facebook.com', sessionId: id });
+    ok(f.length === 1 && f[0].frame === 501, 'frames(): by platform, from the saved screenshots when nothing is in memory');
+    ok((await ev.frames({ time: at(38) })).length === 0 && (await ev.frames({ time: at(120_000), sessionId: id })).length === 0 && (await ev.frames({ time: at(38), sessionId: '../x' })).length === 0,
+      'frames(): nothing without a session, outside 30 s, or for an invalid session id');
   }
 
   // ---------------------------------------------------------------- Stop drains the screen reader, then rebuilds the session
