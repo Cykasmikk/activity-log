@@ -828,6 +828,22 @@ input[type=date].seg-btn { background: none }
 .rec .btn { height: 30px }
 .rec .btn.btn-start { height: 36px; padding: 0 12px 0 13px; font-size: 13px; --_cut: 7px }
 .rec .btn.btn-start:hover:not(:disabled), .rec .btn.btn-start:focus-visible { --_cut: 10px }
+/* after Stop, while the last screenshots are read, actions saved and the AI writes engagements + summary (status.processing):
+   the pill keeps its dot and text (class `proc`, never `off`, so the Record button rule above doesn't hide them) */
+.rec.proc { background: linear-gradient(90deg, var(--seaglass-wash), transparent 80%), var(--well) }
+.rec.proc .rec-dot { background: var(--seaglass-ink) }
+.rec.proc .rec-text { color: var(--ink) }
+.proc-banner { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 14px; margin-bottom: 12px; border-radius: var(--radius-lg);
+  background: var(--seaglass-wash); box-shadow: inset 3px 0 0 var(--seaglass-ink); color: var(--ink); font: 500 13px/1.45 var(--sans) }
+.proc-dot { width: 8px; height: 8px; border-radius: 1px; background: var(--seaglass-ink); flex: none }
+.proc-inline { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 8px 12px; border-radius: var(--radius-md);
+  background: var(--seaglass-wash); box-shadow: inset 3px 0 0 var(--seaglass-ink); color: var(--ink); font: 500 13px/1.45 var(--sans) }
+.badge-proc { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px 0 7px; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
+  color: var(--seaglass-ink); background: linear-gradient(315deg, transparent 4.2px, var(--seaglass-wash) 4.2px); font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none }
+.badge-proc::before { content: ""; width: 5px; height: 5px; border-radius: 1px; background: currentColor }
+@media (prefers-reduced-motion: no-preference) {
+  .rec.proc .rec-dot, .proc-dot, .badge-proc::before { animation: pt-breathe-dot 1.4s var(--ease) infinite alternate }
+}
 .vr { background: var(--line) }
 
 /* menus are containers; rows are crisp, the default choice carries the cut */

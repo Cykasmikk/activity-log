@@ -100,9 +100,9 @@ try {
     };
 
     let r = await call('/api/status');
-    const want = ['demo', 'can_control', 'features', 'ai', 'recording', 'reachable', 'last_capture', 'audio', 'ollama', 'ollama_busy', 'session', 'focus', 'active', 'busy', 'sharing', 'reader'];
+    const want = ['demo', 'can_control', 'features', 'ai', 'recording', 'reachable', 'last_capture', 'audio', 'ollama', 'ollama_busy', 'session', 'focus', 'active', 'busy', 'sharing', 'reader', 'processing'];
     ok(r.status === 200 && JSON.stringify(Object.keys(r.j)) === JSON.stringify(want), `status shape: ${Object.keys(r.j ?? {})}`);
-    ok(r.j.recording === false && r.j.session === null && r.j.ai === null && r.j.can_control === true && r.j.demo === false && r.j.sharing === true, 'status: idle, no AI, sharing from the recorder');
+    ok(r.j.recording === false && r.j.session === null && r.j.ai === null && r.j.can_control === true && r.j.demo === false && r.j.sharing === true && r.j.processing === null, 'status: idle, no AI, sharing from the recorder, nothing being finished');
     ok(r.headers.get('cache-control') === 'no-store' && r.headers.get('x-content-type-options') === 'nosniff', 'API responses are no-store + nosniff');
 
     r = await call('/api/recording', { method: 'POST', body: { action: 'explode' } });
@@ -438,6 +438,73 @@ try {
     const b = await call(`/api/sessions/${id}/build`, { what: 'all' });
     s2 = await db.get('sessions', id);
     ok(b.status === 202 && s2.actions.some((a) => a.text === 'bringing the notes') && s2.count === s1.count + 1, `Build summary and engagements refreshes an unfinalized finished session's actions first (${s2.count})`);
+  }
+
+  // ---------------------------------------------------------------- PROC-02: what is still being finished after Stop (/api/status, /api/sessions)
+  // reading (the screen reader drains) → saving (the session is refreshed) → building (engagements + summary) → null
+  {
+    const raw = openDb(path.join(TMP, 'proc.db'));
+    cleanups.push(() => raw.close());
+    let releaseSave = null;
+    const saveGate = new Promise((r) => { releaseSave = r; });
+    // the post-Stop refresh writes the session with finalized: true; hold that write so 'saving' can be seen
+    const db = { ...raw, put: async (store, v) => { if (store === 'sessions' && v?.finalized) await saveGate; return raw.put(store, v); } };
+    const state = { get: async () => raw.getState(STATE_DEFAULTS), set: async (x) => raw.setState(STATE_DEFAULTS, x) };
+    let releaseAi = null;
+    const aiGate = new Promise((r) => { releaseAi = r; });
+    const aiSrv = http.createServer(async (rq, rs) => {
+      for await (const _ of rq);
+      if (rq.url.endsWith('/models')) { rs.writeHead(200, { 'Content-Type': 'application/json' }); return rs.end(JSON.stringify({ object: 'list', data: [{ id: 'fake-model' }] })); }
+      await aiGate;
+      rs.writeHead(200, { 'Content-Type': 'application/json' });
+      rs.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ text: 'Done.', bullets: [] }) } }] }));
+    });
+    await new Promise((r) => aiSrv.listen(0, '127.0.0.1', r));
+    cleanups.push(() => { aiSrv.closeAllConnections?.(); aiSrv.close(); });
+    let releaseDrain = null, queued = 3;
+    const recorder = { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; },
+      async storage() { return { kind: 'server', label: 'x' }; },
+      drain: () => new Promise((r) => { releaseDrain = r; }), reader: () => ({ queued }) };
+    const quiet = { warn() {}, error() {}, info() {}, log() {} };
+    const ev = createEventApi({ db, state, flavour: 'web', kv: raw.kv, recorder, log: quiet, featureOpts: () => ({ screenReader: true }),
+      aiDefaults: { baseUrl: `http://127.0.0.1:${aiSrv.address().port}/v1`, model: 'fake-model', visionModel: '', local: true } });
+    const get = async (p) => (await ev.api(new Request(`http://local${p}`))).json();
+    const post = async (p, b) => (await ev.api(new Request(`http://local${p}`, { method: 'POST', body: JSON.stringify(b) }))).status;
+    await raw.put('sessions', { id: '2026-12-10_09-00-00', name: 'Older', started_at: '2026-12-10T09:00:00.000Z', ended_at: '2026-12-10T09:30:00.000Z', actions: [], finalized: true });
+    const idle = await get('/api/status');
+    ok('processing' in idle && idle.processing === null, 'PROC-02: idle: /api/status says processing: null');
+    const idleRows = (await get('/api/sessions')).sessions;
+    ok(idleRows.every((r) => !('processing' in r)), 'PROC-02: idle: no Sessions row carries a processing field (shapes unchanged)');
+    await post('/api/recording', { action: 'start', name: 'Proc test' });
+    const id = (await state.get()).current;
+    ok((await get('/api/status')).processing === null, 'PROC-02: recording: nothing is being finished yet');
+    await raw.put('events', { id: newEventId(), time: new Date().toISOString(), kind: 'screen', app: 'Shared screen', window: 'Shared window', text: 'Case notes' });
+    ok(await post('/api/recording', { action: 'stop' }) === 200, 'PROC-02: Stop answers');
+    const stageOf = async () => (await get('/api/status')).processing;
+    const waitStage = async (want) => { for (let i = 0; i < 200; i++) { const p = await stageOf(); if (want === null ? p === null : p?.[0]?.stage === want) return p; await new Promise((r) => setTimeout(r, 25)); } return 'timeout'; };
+    let p = await stageOf();
+    ok(JSON.stringify(p) === JSON.stringify([{ id, name: 'Proc test', stage: 'reading', remaining: 3 }]), `PROC-02: right after Stop: reading, with the screen reader's pictures left (${JSON.stringify(p)})`);
+    let rows = (await get('/api/sessions')).sessions;
+    ok(JSON.stringify(rows.find((r) => r.id === id)?.processing) === JSON.stringify({ stage: 'reading', remaining: 3 }) && !('processing' in rows.find((r) => r.name === 'Older')),
+      'PROC-02: Sessions: the stopped session\'s row says reading (3 left); the older row is unchanged');
+    queued = 1;
+    ok((await stageOf())?.[0]?.remaining === 1, 'PROC-02: remaining follows the screen reader\'s queue');
+    for (let i = 0; i < 100 && !releaseDrain; i++) await new Promise((r) => setTimeout(r, 10));
+    releaseDrain();
+    p = await waitStage('saving');
+    ok(p !== 'timeout' && p.length === 1 && p[0].id === id && p[0].remaining === 0, `PROC-02: then saving (${JSON.stringify(p)})`);
+    rows = (await get('/api/sessions')).sessions;
+    ok(rows.find((r) => r.id === id)?.processing?.stage === 'saving', 'PROC-02: Sessions row says saving');
+    releaseSave();
+    p = await waitStage('building');
+    ok(p !== 'timeout' && p.length === 1 && p[0].id === id && p[0].name === 'Proc test', `PROC-02: then building (engagements + summary) (${JSON.stringify(p)})`);
+    rows = (await get('/api/sessions')).sessions;
+    ok(rows.find((r) => r.id === id)?.processing?.stage === 'building' && (await raw.get('sessions', id)).finalized === true, 'PROC-02: Sessions row says building, the session is finalized');
+    releaseAi();
+    p = await waitStage(null);
+    rows = (await get('/api/sessions')).sessions;
+    ok(p === null && rows.every((r) => !('processing' in r)) && (await raw.get('sessions', id)).summary?.text === 'Done.',
+      'PROC-02: once the summary is written: processing is null again and no row carries it');
   }
 
   // ---------------------------------------------------------------- relabel (web/server.mjs): app, window and url on screen rows

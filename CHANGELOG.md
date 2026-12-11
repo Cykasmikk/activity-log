@@ -14,6 +14,24 @@ No runtime npm dependencies were added.
 
 ### Added
 
+- **Post-Stop processing feedback.** Stopping a recording (or cutting the screen share) no longer looks idle
+  while the last screenshots are read, the session's actions are saved and the AI writes engagements and the
+  summary:
+  - `GET /api/status` has `processing`: `null` when idle, else `[{ id, name, stage, remaining }]` with stage
+    `reading` (the screen reader's pictures still queued), `saving` or `building`. `GET /api/sessions` rows carry
+    `processing: { stage, remaining }` only while that session is being finished; idle shapes are unchanged.
+    `ai-service.mjs` adds `activeBuilds()`, `processing()` and `withProcessing()`. `event-api.mjs` tracks its
+    drain/refresh stages in `finishLater()`. `sp-viewer.mjs` answers the same fields from the AI builds.
+  - Viewer: the top-bar pill switches to `rec proc` ("Finishing · reading 3 screenshots" / "saving actions" /
+    "building AI") with a breathing Seaglass dot, and Record stays offered. A `#procBanner` status banner shows
+    above every view. Sessions rows get a `.badge-proc` badge and poll every 3.5 s while one is being finished.
+    Engagement shows a `.proc-inline` notice next to the engagements found so far. When a session's actions are
+    saved, or it is finished altogether, the open view refreshes by itself with a toast and an announcement.
+  - Stop toasts now say what is still happening ("Screen share ended — finishing final screenshots and
+    engagements…" / "Recording stopped — finishing final actions and engagements…").
+  - Animations respect `prefers-reduced-motion`. Text is ≥ 4.5:1 in all 10 Patina themes.
+  - Tests: PROC-01 (`test/unit/auth-and-ai.mjs`), PROC-02 (`test/unit/web-enterprise.mjs`, reading → saving →
+    building → null) and journey 10 in `test/ui/day-to-day.mjs`.
 - `test/ui/day-to-day.mjs`, registered in `npm test`: day-to-day journeys against the real web
   container in a real browser:
   - reload and Share again;

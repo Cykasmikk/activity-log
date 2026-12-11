@@ -776,6 +776,58 @@ try {
     ok(kvm.get('ai').apiKey === '' && r.j.hasKey === false, 'A1-05: clearing the key in Settings is still kept (no key, not the env one)');
   }
 
+  // PROC-01: activeBuilds() lists the builds in flight (a `waiting` one after Stop, then the real one), never a failed
+  // one; processing() merges the host's own post-Stop stages with them for GET /api/status and the Sessions rows
+  {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const srv = http.createServer(async (rq, rs) => {
+      for await (const _ of rq);
+      if (rq.url.endsWith('/models')) { rs.writeHead(200, { 'Content-Type': 'application/json' }); return rs.end(JSON.stringify({ object: 'list', data: [{ id: 'm' }] })); }
+      await gate;                                                         // the summary waits until the test lets it through
+      rs.writeHead(200, { 'Content-Type': 'application/json' });
+      rs.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ text: 'Summary.', bullets: [] }) } }] }));
+    });
+    const port = await listen(srv);
+    cleanups.push(() => { srv.closeAllConnections?.(); srv.close(); });
+    const { createAiService, withProcessing } = await import('../../ai-service.mjs');
+    const store = new Map([['s-1', { id: 's-1', name: 'Morning triage', started_at: '2026-12-11T00:00:00.000Z', ended_at: '2026-12-11T00:10:00.000Z', actions: [] }],
+      ['s-2', { id: 's-2', name: '', started_at: '2026-12-11T01:00:00.000Z', ended_at: '2026-12-11T01:05:00.000Z', actions: [] }]]);
+    const kvm = new Map();
+    const svc = createAiService({ flavour: 'web', log: { warn() {} },
+      kv: { get: async (k) => kvm.get(k), set: async (k, v) => { kvm.set(k, v); } },
+      aiDefaults: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'm', visionModel: '', local: true },
+      sessions: { get: async (id) => structuredClone(store.get(id) ?? null), update: async (id, fn) => { const s = store.get(id); if (s) fn(s); }, currentId: async () => null },
+      actionsOf: async (s) => s.actions ?? [] });
+    ok(Array.isArray(svc.activeBuilds()) && svc.activeBuilds().length === 0 && await svc.processing() === null, 'PROC-01: idle: activeBuilds() is empty and processing() is null');
+    await svc.pending('s-1');
+    let b = svc.activeBuilds();
+    ok(b.length === 1 && b[0].id === 's-1' && b[0].what === 'all' && b[0].waiting === true && !Number.isNaN(Date.parse(b[0].started)),
+      `PROC-01: after Stop (pending) the build is listed as waiting (${JSON.stringify(b)})`);
+    let pr = await svc.processing([{ id: 's-1', stage: 'reading', remaining: 3 }]);
+    ok(pr?.length === 1 && pr[0].stage === 'reading' && pr[0].remaining === 3 && pr[0].name === 'Morning triage',
+      `PROC-01: a session the host is still reading is listed once, as reading, with its name (${JSON.stringify(pr)})`);
+    pr = await svc.processing([{ id: 's-1', stage: 'saving', remaining: 9 }]);
+    ok(pr?.length === 1 && pr[0].stage === 'saving' && pr[0].remaining === 0, `PROC-01: saving carries no picture count (${JSON.stringify(pr)})`);
+    await svc.stopped('s-1');
+    b = svc.activeBuilds();
+    ok(b.length === 1 && b[0].id === 's-1' && b[0].waiting === false, `PROC-01: once the host is done, the real build takes over the waiting entry (${JSON.stringify(b)})`);
+    pr = await svc.processing();
+    ok(JSON.stringify(pr) === JSON.stringify([{ id: 's-1', name: 'Morning triage', stage: 'building', remaining: 0 }]), `PROC-01: processing() says building (${JSON.stringify(pr)})`);
+    const rows = withProcessing([{ id: 's-1', name: 'Morning triage' }, { id: 's-2', name: '' }], pr);
+    ok(rows[0].processing?.stage === 'building' && rows[0].processing.remaining === 0 && !('processing' in rows[1]) && Object.keys(rows[0].processing).join() === 'stage,remaining',
+      'PROC-01: withProcessing(): only the row being finished gets { stage, remaining }; the others keep their shape');
+    const same = [{ id: 'x' }];
+    ok(withProcessing(same, null) === same, 'PROC-01: withProcessing(): idle leaves the list untouched');
+    svc.build('gone');                                                    // no such session: the build fails
+    for (let i = 0; i < 50 && svc.activeBuilds().some((x) => x.id === 'gone'); i++) await sleep(20);
+    ok(!svc.activeBuilds().some((x) => x.id === 'gone'), 'PROC-01: a failed build is not listed as active');
+    release();
+    for (let i = 0; i < 150 && svc.activeBuilds().length; i++) await sleep(20);
+    ok(svc.activeBuilds().length === 0 && await svc.processing() === null && store.get('s-1').summary?.text === 'Summary.',
+      'PROC-01: once the summary is written, nothing is active and processing() is null again');
+  }
+
   // A1-06: a 200 that isn't JSON, or a body that never finishes, is a friendly error, not a crash
   {
     const mode = { v: 'html' };

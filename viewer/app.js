@@ -317,6 +317,18 @@ async function poll() {
   } catch { /* status pill reports connectivity */ }
 }
 
+// Live, after a stopped session is finished: rows the screen reader wrote late carry times before the newest one
+// shown, so poll() (since the newest) misses them. Read the range again and add what's new; what's open stays open.
+async function catchUp() {
+  if (S.mode !== 'live' || S.loading || !S.rangeStart) return poll();
+  const gen = feedGen;
+  try {
+    const { list } = await feedApi(`/api/feed?start=${S.rangeStart.toISOString()}&limit=${PAGE}`);
+    if (gen !== feedGen || S.mode !== 'live') return;
+    if (ingest(list)) render();
+  } catch { /* status pill reports connectivity */ }
+}
+
 // ------------------------------------------------------------------ status / recording control
 async function refreshStatus() {
   let st;
@@ -332,6 +344,8 @@ async function refreshStatus() {
   $('#askModel').textContent = !st.ai || st.ai.local ? 'Answers come from a model on this computer; nothing leaves it.'
     : `Answers come from ${st.ai.model} at ${st.ai.where}: your question and the activity it looks up are sent there.`;
   renderModelBar();
+  renderProcessing();
+  trackProcessing(st);
   if (!S.events.size && !S.loading) render();      // refresh empty-state wording
   if (!st.viewerDown && !recAction) {               // (this tab's own Start handles its switch itself)
     const now = { rec: !!st.recording, id: st.session?.id ?? null }, was = statusSeen;
@@ -345,6 +359,66 @@ async function refreshStatus() {
   }
 }
 let statusSeen = null;                               // { rec, id } last seen by refreshStatus
+
+// ---- after Stop: what is still being finished (status.processing) ----------------
+// The server lists each session it is still finishing: 'reading' (the last screenshots), 'saving' (its actions),
+// 'building' (engagements + AI summary). Until it is done, items keep appearing: the pill, a banner over every
+// view and the Sessions row say so, and the views refresh themselves once it is.
+const PROC_BADGE = { reading: 'Reading screenshots…', saving: 'Saving actions…', building: 'Building AI…' };
+const procList = () => {
+  const st = S.status;
+  return st && !st.viewerDown && !st.signedOut && Array.isArray(st.processing) ? st.processing.filter((x) => x && x.id && PROC_BADGE[x.stage]) : [];
+};
+const procOf = (id) => procList().find((x) => x.id === id) ?? null;
+const procName = (x) => (x.name ? `“${truncate(x.name, 40)}”` : 'the last session');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function procPill(x) {
+  if (x.stage === 'reading') return `Finishing · reading ${x.remaining ? plural(x.remaining, 'screenshot') : 'final screenshots'}`;
+  return x.stage === 'saving' ? 'Finishing · saving actions' : 'Finishing · building AI';
+}
+function procMessage(x) {
+  const n = procName(x);
+  if (x.stage === 'reading') return `Reading final screenshots for ${n}${x.remaining ? ` (${x.remaining} left)` : ''} — more actions and engagements will appear shortly.`;
+  if (x.stage === 'saving') return `Saving final actions for ${n} — updating Timeline and Sessions…`;
+  return `Building engagements and AI summary for ${n} — new items will appear automatically when ready.`;
+}
+function renderProcessing() {
+  const list = procList(), box = $('#procBanner'), text = $('#procText');
+  if (!list.length) { if (!box.hidden) { box.hidden = true; text.textContent = ''; delete box.dataset.stage; } return; }
+  const msg = procMessage(list[0]) + (list.length > 1 ? ` Also finishing ${plural(list.length - 1, 'other session')}.` : '');
+  if (text.textContent !== msg) text.textContent = msg;              // unchanged: nothing re-announced
+  box.dataset.stage = list[0].stage;
+  box.hidden = false;
+}
+// A session leaving 'reading'/'saving' has all its actions; leaving the list altogether, everything is written.
+// Refresh what is showing and say so.
+const PROC = { seen: null };                         // id -> { id, name, stage } last seen
+function trackProcessing(st) {
+  if (st.viewerDown || st.signedOut) return;
+  const now = new Map(procList().map((x) => [x.id, x])), was = PROC.seen;
+  PROC.seen = now;
+  if (!was) return;
+  for (const [id, before] of was) {
+    const cur = now.get(id);
+    if (cur?.stage === before.stage) continue;
+    if (!cur) processed(id, before, true);
+    else if (before.stage !== 'building' && cur.stage === 'building') processed(id, before, false);
+  }
+}
+function processed(id, before, done) {
+  if (S.view === 'timeline') {
+    // never a full reload under an open screenshot drawer (resetData closes it): the toast says what changed
+    if (S.mode === 'session') { if (S.openSessions?.includes(id) && !$('#detail').classList.contains('open')) loadInitial(); }
+    else catchUp();
+  }
+  if (S.view === 'actions') loadActions();
+  if (S.view === 'sessions' && !SS.renaming) loadSessions();
+  if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
+  const n = before.name ? `“${truncate(before.name, 40)}”` : '';
+  toast(!done ? `All actions saved for ${n || 'the last session'} — still building engagements and the AI summary…`
+    : before.stage === 'building' ? `Session ${n ? `${n} ` : ''}is ready — all actions, engagements and summary are up to date.`
+    : `Session ${n ? `${n} ` : ''}finished — all actions saved.`, 6000);
+}
 
 // ---- signed-in person ---------------------------------------------------------
 // Only a server that signs people in sends status.account ({ name, signOut, signIn }); every other
@@ -397,7 +471,8 @@ function renderRecControl() {
   const busy = recAction || st.busy;          // st.busy: another tab/window is starting/stopping
   const only = st.active?.only || [];
   if (SHARE.stream && st.recording && st.session?.id) sessionStorage.setItem('sp.shareSession', st.session.id);   // this tab shares into it
-  rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : 'off');
+  const proc = procList(), finishing = !busy && !st.recording && !st.viewerDown && !st.signedOut && proc.length > 0;
+  rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : finishing ? 'proc' : 'off');
 
   if (st.signedOut) text.textContent = 'Signed out';
   else if (st.viewerDown) text.textContent = T('serverDown', 'Viewer server stopped — run node sp-viewer.mjs');
@@ -410,7 +485,8 @@ function renderRecControl() {
     if (st.session?.name) text.prepend(h('span', { class: 'sess-name' }, `${truncate(st.session.name, 30)} · `));
     text.title = (only.length ? `Only windows matching: ${only.join(', ')}${st.active.audio_off ? ' · audio off' : ''}` : 'All apps, plus mic & speaker audio')
       + (st.active?.typing ? ' · typed text is recorded' : '');
-  } else { text.textContent = 'Not recording'; text.title = ''; }
+  } else if (finishing) { text.textContent = procPill(proc[0]); text.title = procMessage(proc[0]); }
+  else { text.textContent = 'Not recording'; text.title = ''; }
   // st.sharing counts this tab's own share from before a reload (its last frames are still recent): that isn't another window
   const elsewhere = !!st.sharing && sessionStorage.getItem('sp.shareSession') !== (st.session?.id ?? '');
   if (st.recording && sharesScreen() && !SHARE.stream && !busy)
@@ -471,7 +547,15 @@ async function setRecording(action, mode, apps) {
         if (S.view === 'sessions') loadSessions();
         if (SHARE.endedDuringStart) { SHARE.endedDuringStart = false; return setRecording('stop'); }
       }
-    } else { stopShare(); toast('Recording stopped — session saved (see Sessions)'); if (S.view === 'sessions') loadSessions(); }
+    } else {
+      const ended = SHARE.ended; SHARE.ended = false;
+      stopShare();
+      await refreshStatus();                       // what the server is still finishing (status.processing)
+      const st = S.status ?? {}, working = procList().length > 0 || !!st.ai?.up || !!(st.reader?.waiting || st.reader?.draining);
+      toast(!working ? `${ended ? 'Screen share ended' : 'Recording stopped'} — session saved (see Sessions)`
+        : ended ? 'Screen share ended — finishing final screenshots and engagements…' : 'Recording stopped — finishing final actions and engagements…', working ? 6000 : 2600);
+      if (S.view === 'sessions') loadSessions();
+    }
   } catch (e) {
     if (action === 'start') stopShare();
     toast(`Couldn’t ${action} recording: ${e.message}`, 6000);
@@ -486,7 +570,7 @@ async function setRecording(action, mode, apps) {
 // has changed (or the shared window's title has), sends a full frame to /api/capture. The server
 // reads its text and keeps the picture only if "Keep screenshots" is on. A heartbeat every 15 s
 // tells the server the share is still live; without it the server ends the session.
-const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false };
+const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false, ended: false };
 const sharesScreen = () => S.status?.features?.capture === 'screen-share';
 async function startShare() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser can’t share its screen');
@@ -503,7 +587,7 @@ async function startShare() {
     if (SHARE.stream !== stream) return;
     stopShare();
     if (recAction === 'start') { SHARE.endedDuringStart = true; return; }
-    if (S.status?.recording) setRecording('stop');
+    if (S.status?.recording && !recAction) { SHARE.ended = true; setRecording('stop'); }   // the stop toast says the share ended
     else renderRecControl();
   });
   SHARE.timer = setInterval(shareTick, 2000);
@@ -1187,11 +1271,13 @@ function renderSessions() {
     const nm = h('span', { class: 'nm' + (s.name ? '' : ' unnamed') }, sessLabel(s));
     const scope = s.scope?.only_apps?.length ? s.scope.only_apps.map((p) => onlyLabel([p])).join(', ') : 'Everything';
     const lbl = sessLabel(s);                // row buttons say which session they act on (screen readers hear only the button)
+    const pr = rec ? null : s.processing ?? procOf(s.id);                     // still being finished after Stop
     return h('li', { class: 'sess' + (rec ? ' is-rec' : '') },
       h('input', { type: 'checkbox', 'aria-label': `Select ${sessLabel(s)}`, checked: SS.sel.has(s.id) || undefined,
         onchange: (e) => { e.target.checked ? SS.sel.add(s.id) : SS.sel.delete(s.id); renderSessions(); } }),
       h('div', { class: 'sess-main' },
-        h('div', { class: 'sess-title' }, nm, rec ? h('span', { class: 'badge-rec' }, 'Recording') : '', s.imported ? h('span', { class: 'badge-imp' }, 'Imported') : ''),
+        h('div', { class: 'sess-title' }, nm, rec ? h('span', { class: 'badge-rec' }, 'Recording') : '', s.imported ? h('span', { class: 'badge-imp' }, 'Imported') : '',
+          pr ? h('span', { class: 'badge-proc', title: procMessage({ ...pr, name: s.name }) }, PROC_BADGE[pr.stage]) : ''),
         h('div', { class: 'sess-sub', title: s.file },
           `${fmtDay(s.started_at)} ${fmtTime(Date.parse(s.started_at))}${s.ended_at ? ` · ${fmtSpan(s.started_at, s.ended_at)}` : rec ? ` · ${fmtSpan(s.started_at, new Date().toISOString())} so far` : ''}`,
           ` · ${s.count} action${s.count === 1 ? '' : 's'} · ${scope}${s.typing ? ' · typing' : ''}`,
@@ -2029,7 +2115,10 @@ function renderEngagement() {
   const byPlat = new Map();
   for (const e of posts) { if (!byPlat.has(e.platform)) byPlat.set(e.platform, []); byPlat.get(e.platform).push(e); }
   body.replaceChildren(
-    d.building ? h('p', { class: 'sum-meta' }, d.building.error ? `The AI couldn’t finish: ${d.building.error}` : 'The AI is looking at the rest of the session…') : '',
+    d.building?.error ? h('p', { class: 'sum-meta' }, `The AI couldn’t finish: ${d.building.error}`)
+      : d.building ? h('p', { class: 'proc-inline' }, h('span', { class: 'proc-dot', 'aria-hidden': 'true' }),
+        d.building.waiting ? 'Reading the final screenshots of this session — more engagements will appear once its actions are saved.'
+          : 'Building engagements and the AI summary from the whole session — new people and posts appear here automatically.') : '',
     sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
     people.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'People'),
       h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p)))) : '',
@@ -2261,7 +2350,13 @@ refreshStatus().then(() => {
   if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
 });
 setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSessions && !document.hidden) loadActions(); }, 5000);
-setInterval(() => { if (S.view === 'sessions' && !SS.renaming && !document.hidden) loadSessions(); }, 10_000);
+// Sessions: every 10 s, every 3.5 s while a session is still being finished after Stop (its badge, count and actions change)
+let sessTick = 0;
+setInterval(() => {
+  sessTick++;
+  if (S.view !== 'sessions' || SS.renaming || document.hidden) return;
+  if (sessTick % 3 === 0 || procList().length || SS.list.some((s) => s.processing)) loadSessions();
+}, 3500);
 setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !document.hidden && (EG.data?.building || EG.data?.recording)) loadEngagement(); }, 5000);
 setInterval(poll, 3000);
 setInterval(refreshStatus, 4000);

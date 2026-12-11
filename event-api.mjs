@@ -18,7 +18,7 @@
 // AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs, shared with the Windows app.
 import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable } from './session-format.mjs';
-import { createAiService } from './ai-service.mjs';
+import { createAiService, withProcessing } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
 import { platformKeys, isOwnScreen, isOwnFrame, OWN_PLATFORM } from './engage.mjs';
 
@@ -126,16 +126,29 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // After Stop, in the background and one session at a time: let the recorder finish what it still has
   // (the web container's screen reader drains its queue), refresh the saved session, THEN write
   // engagements and the summary, so they see everything that was recorded.
+  // finishingNow: session id -> 'reading' (the recorder drains: the screen reader reads its last pictures) |
+  // 'saving' (the session is refreshed from the activity store), for GET /api/status `processing`.
   let finishing = Promise.resolve();
+  const finishingNow = new Map();
   const finishLater = (id) => {
     if (!id) return finishing;
+    finishingNow.set(id, 'reading');                               // at once: Stop's answer already shows it
     finishing = finishing.then(async () => {
-      try { await svc.pending?.(id); } catch { /* stopped() builds (or clears it) regardless */ }   // Engagement / Summary say "Writing…" while it drains
-      try { await recorder.drain?.(); } catch (e) { log.warn(`finishing session ${id}: recorder drain failed: ${e.message}`); }
-      try { await refinish(id, { finalize: true }); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
+      try {
+        finishingNow.set(id, 'reading');
+        try { await svc.pending?.(id); } catch { /* stopped() builds (or clears it) regardless */ }   // Engagement / Summary say "Writing…" while it drains
+        try { await recorder.drain?.(); } catch (e) { log.warn(`finishing session ${id}: recorder drain failed: ${e.message}`); }
+        finishingNow.set(id, 'saving');
+        try { await refinish(id, { finalize: true }); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
+      } finally { finishingNow.delete(id); }
       svc.stopped(id);                                            // engagements + summary, in the background
     });
     return finishing;
+  };
+  // what is still being finished after Stop: null when idle, else [{ id, name, stage, remaining }]
+  const processing = () => {
+    const queued = () => { try { return recorder.reader?.()?.queued || 0; } catch { return 0; } };
+    return svc.processing([...finishingNow].map(([id, stage]) => ({ id, stage, remaining: stage === 'reading' ? queued() : 0 })));
   };
   const meta = (s) => {
     const { actions, captures, ...m } = s;
@@ -290,6 +303,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       focus: st.saved, active: { only: st.recording ? st.only : [], typing: st.typing, audio_off: true }, busy: null,
       sharing: recorder.sharing ? recorder.sharing() : null,
       reader: recorder.reader ? recorder.reader() : null,
+      processing: await processing(),
     };
   }
   async function feed(sp) {
@@ -351,7 +365,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     if (p === '/api/sessions') {
       const st = await getState();
-      const list = (await db.all('sessions')).map(meta).sort((a, b) => (a.id < b.id ? 1 : -1));
+      const list = withProcessing((await db.all('sessions')).map(meta).sort((a, b) => (a.id < b.id ? 1 : -1)), await processing());
       return json(200, { current: st.current, folder: (await recorder.storage()).label, sessions: list });
     }
     if (p === '/api/sessions/import' && method === 'POST') {

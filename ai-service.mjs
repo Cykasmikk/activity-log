@@ -276,7 +276,20 @@ export function createAiService(host) {
 
   // a deleted session: forget its build state
   const forget = (id) => { building.delete(id); reruns.delete(id); };
-  return { api, live, pending, stopped, build, forget, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+  // Builds in flight (not failed ones), including a `waiting` one (Stop pressed, the host still draining):
+  // what the viewer's "Finishing…" pill and banner show after Stop.
+  const activeBuilds = () => [...building].filter(([, b]) => !b.error).map(([id, b]) => ({ id, what: b.what, waiting: !!b.waiting, started: b.started }));
+  // After Stop, what is still being worked on, for GET /api/status (`processing`, null when idle) and the Sessions
+  // rows. stages: the host's own post-Stop steps [{ id, stage: 'reading'|'saving', remaining }]; a session in one of
+  // those isn't listed again as 'building'. Every flavour answers with this same shape.
+  async function processing(stages = []) {
+    const own = new Set(stages.map((x) => x.id));
+    const list = [...stages.map((x) => ({ id: x.id, stage: x.stage, remaining: x.stage === 'reading' ? Math.max(0, Number(x.remaining) || 0) : 0 })),
+      ...activeBuilds().filter((b) => !own.has(b.id)).map((b) => ({ id: b.id, stage: 'building', remaining: 0 }))];
+    if (!list.length) return null;
+    return Promise.all(list.map(async (x) => ({ id: x.id, name: (await Promise.resolve().then(() => host.sessions.get(x.id)).catch(() => null))?.name || null, stage: x.stage, remaining: x.remaining })));
+  }
+  return { api, live, pending, stopped, build, forget, activeBuilds, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
 }
 
 // engagement.actions = indexes of the session actions at the same moment (for linking back).
@@ -289,4 +302,12 @@ export function linkActions(s) {
     for (let i = 0; i < times.length; i++) if (Math.abs(times[i] - t) <= 2000) out.push(i);
     if (out.length) e.actions = out.slice(0, 5); else delete e.actions;
   }
+}
+
+// Sessions rows (GET /api/sessions): `processing: { stage, remaining }` only on a session still being finished
+// after Stop; every other row keeps its usual shape.
+export function withProcessing(rows, processing) {
+  if (!processing?.length) return rows;
+  const by = new Map(processing.map((x) => [x.id, x]));
+  return rows.map((r) => (by.has(r.id) ? { ...r, processing: { stage: by.get(r.id).stage, remaining: by.get(r.id).remaining } } : r));
 }

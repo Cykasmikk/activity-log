@@ -8,16 +8,19 @@
 //   6. connect / disconnect the AI in Settings → Engagement and Summary update without switching views
 //   7. Engagement → "Show in Actions": the right session, the right row flashed (no fixed timers)
 //   8. reload on Actions / Engagement / Summary: no page or console errors, views hydrate cleanly
+//  10. cut the screen share while the AI is connected: the pill says "Finishing…", a banner over every view and the
+//      Sessions row say what is still being done, and everything refreshes itself (with a toast) once it is
 //   node test/ui/day-to-day.mjs          (needs Chromium: npx playwright-core install chromium-headless-shell)
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessShell } from '../lib/browser.mjs';
-import { startFakeAi } from '../lib/fake-ai.mjs';
+import { startFakeAi, fakeAnswer } from '../lib/fake-ai.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'test', '.out', 'day-to-day');
@@ -322,6 +325,121 @@ try {
     const fallbackShown = await p.waitForFunction(() => $('#dImgLink').hidden && !$('#dImgMissing').hidden, null, { timeout: 8000 }).then(() => true, () => false);
     await p.evaluate(() => closeDetail());
     ok(fallbackShown, '9. UI-8: missing screenshot in capture drawer shows clean fallback note instead of broken image');
+  }
+
+  // ======================================================================= 10. cut the stream while the session is still being finished
+  {
+    // a model that holds its answers until the test lets them through: what Stop starts stays 'building' meanwhile
+    const held = [];
+    let open = false;
+    const gated = http.createServer(async (rq, rs) => {
+      let b = ''; for await (const c of rq) b += c;
+      const send = (body) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(body)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      if (!open) await new Promise((r) => held.push(r));
+      const j = JSON.parse(b || '{}'), sys = j.messages?.find((m) => m.role === 'system')?.content ?? '', user = j.messages?.find((m) => m.role === 'user')?.content;
+      send({ choices: [{ message: { role: 'assistant', content: JSON.stringify(fakeAnswer(sys, user)) } }] });
+    });
+    await new Promise((r) => gated.listen(0, '127.0.0.1', r));
+    const release = () => { open = true; held.splice(0).forEach((r) => r()); };
+    cleanups.push(() => { release(); gated.closeAllConnections?.(); gated.close(); });
+    const before = errors.length + consoleErrors.length;
+    const r = await post('/api/ai', { baseUrl: `http://127.0.0.1:${gated.address().port}/v1`, model: 'fake-model', visionModel: '' });
+    ok(r.status === 200, '10. setup: an AI model is connected (it answers only when the test says so)');
+    await p.evaluate(() => refreshStatus());
+    await view('timeline');
+    await p.click('#startBtn');
+    await p.fill('#sessionName', 'Proc journey');
+    await p.click('#startMenu [data-mode="all"]');
+    await p.waitForFunction(() => S.status?.recording && !recAction, null, { timeout: 15000 });
+    const id = (await api('/api/status')).j.session.id;
+    const since = (await sessions()).find((s) => s.id === id).started_at;
+    await p.evaluate(() => window.__draw('Messenger: Bob Smith — see you at 10'));
+    ok(!!(await until(async () => (await screensSince(since)).length >= 1)), '10. recording: the shared screen arrives');
+    // the analyst cuts the share from the browser's own "Stop sharing" bar
+    await p.evaluate(() => { const t = window.__stream.getVideoTracks()[0]; t.stop(); t.dispatchEvent(new Event('ended')); });
+    const cut = await p.waitForFunction(() => /^Screen share ended — finishing final screenshots and engagements…$/.test($('#toast').textContent) && !$('#toast').hidden, null, { timeout: 15000 }).then(() => true, () => false);
+    ok(cut, `10. cut the stream: the toast says the share ended and what is still being finished (${await p.textContent('#toast')})`);
+    const building = await p.waitForFunction((x) => S.status?.processing?.some((y) => y.id === x && y.stage === 'building'), id, { timeout: 20000 }).then(() => true, () => false);
+    ok(building && !(await api('/api/status')).j.recording, '10. the server says the stopped session is still being built (status.processing)');
+    await p.waitForFunction(() => $('#rec').className === 'rec proc', null, { timeout: 10000 });
+    const pill = await p.evaluate(() => {
+      const dot = $('#rec .rec-dot').getBoundingClientRect(), start = $('#startBtn');
+      return { cls: $('#rec').className, text: $('#recText').textContent, dot: dot.width >= 6 && dot.height >= 6, start: !start.hidden && !start.disabled && start.getBoundingClientRect().width > 20 };
+    });
+    ok(pill.cls === 'rec proc' && pill.text === 'Finishing · building AI' && pill.dot && pill.start,
+      `10. #rec.proc: the pill keeps its dot and says “${pill.text}”, Record stays offered (${JSON.stringify(pill)})`);
+    const msg = 'Building engagements and AI summary for “Proc journey” — new items will appear automatically when ready.';
+    for (const v of ['timeline', 'actions', 'sessions', 'engagement', 'summary']) {
+      await view(v);
+      const b = await p.evaluate(() => ({ visible: !!$('#procBanner').offsetParent && !$('#procBanner').hidden, text: $('#procText').textContent,
+        role: $('#procBanner').getAttribute('role'), live: $('#procBanner').getAttribute('aria-live'), above: $('#procBanner').nextElementSibling === $('#banner') }));
+      ok(b.visible && b.text === msg && b.role === 'status' && b.live === 'polite' && b.above, `10. ${v}: the processing banner shows (${b.text})`);
+      if (v === 'sessions') {
+        const badge = await p.waitForFunction((x) => [...document.querySelectorAll('.sess')].find((li) => li.querySelector('.nm')?.textContent === x)?.querySelector('.badge-proc')?.textContent, 'Proc journey', { timeout: 10000 })
+          .then((h) => h.jsonValue(), () => null);
+        ok(badge === 'Building AI…', `10. Sessions: the row says “${badge}”`);
+      }
+    }
+    // the same session's engagements found so far stay on show with what is still going on (a "Look again" on a session with some)
+    const pid = await importFixture('Case P');
+    ok((await post(`/api/sessions/${pid}/build`, { what: 'all' })).status === 202, '10. setup: “Look again” on a session that already has engagements');
+    await openFromSessions('Case P');
+    await view('engagement');
+    const inline = await p.waitForFunction(() => $('#engBody .proc-inline')?.textContent, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => null);
+    ok(/^Building engagements and the AI summary/.test(inline ?? '') && await p.locator('#engBody .person').count() > 0,
+      `10. Engagement: the people found so far show, with a clear “still building” notice (${inline})`);
+    await view('actions');
+    await p.click('#sessionBack');
+    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    // WCAG AA in every theme: the banner, the pill's text and the Sessions badge
+    await p.evaluate(() => refreshStatus());
+    await view('sessions');
+    await p.waitForSelector('.badge-proc', { timeout: 10000 });
+    const contrast = await p.evaluate(() => {
+      const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return m.slice(0, 3); };
+      const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const token = (n) => { const d = document.createElement('i'); d.style.color = `var(${n})`; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+      const out = {};
+      for (const t of ['dark', 'light', 'black', 'black-light', 'burgundy', 'burgundy-light', 'ink', 'ink-light', 'neon', 'neon-light']) {
+        document.documentElement.setAttribute('data-theme', t);
+        const wash = token('--seaglass-wash'), well = token('--well');
+        const ban = getComputedStyle($('#procText')), pill = getComputedStyle($('#recText')), badge = getComputedStyle(document.querySelector('.badge-proc'));
+        out[t] = Math.min(cr(ban.color, getComputedStyle($('#procBanner')).backgroundColor), cr(pill.color, wash), cr(pill.color, well), cr(badge.color, wash));
+      }
+      applyTheme();
+      return out;
+    });
+    const worst = Math.min(...Object.values(contrast));
+    ok(worst >= 4.5 && contrast.dark >= 4.5 && contrast.light >= 4.5, `10. WCAG AA ≥ 4.5:1 for the banner, #rec.proc and the badge in all 10 themes (worst ${worst.toFixed(2)}: ${JSON.stringify(Object.fromEntries(Object.entries(contrast).map(([k, v]) => [k, +v.toFixed(2)])))})`);
+    await p.screenshot({ path: path.join(OUT, 'processing.png') });
+    // the stage wording the analyst sees before the AI starts (reading the last screenshots, saving the actions)
+    const words = await p.evaluate(() => {
+      const keep = S.status;
+      const at = (x) => { S.status = { ...keep, recording: false, processing: [x] }; renderProcessing(); renderRecControl(); return [$('#recText').textContent, $('#procText').textContent]; };
+      const out = [at({ id: 'x', name: 'Synthetic', stage: 'reading', remaining: 3 }), at({ id: 'x', name: 'Synthetic', stage: 'saving', remaining: 0 })];
+      S.status = keep; renderProcessing(); renderRecControl();
+      return out;
+    });
+    ok(words[0][0] === 'Finishing · reading 3 screenshots' && words[0][1] === 'Reading final screenshots for “Synthetic” (3 left) — more actions and engagements will appear shortly.'
+      && words[1][0] === 'Finishing · saving actions' && words[1][1] === 'Saving final actions for “Synthetic” — updating Timeline and Sessions…', `10. reading / saving wording (${JSON.stringify(words)})`);
+    // the model answers: everything is written, the views refresh by themselves and say so
+    release();
+    const ready = await p.waitForFunction(() => /is ready — all actions, engagements and summary are up to date\.$/.test($('#toast').textContent) && !$('#toast').hidden, null, { timeout: 30000 }).then(() => true, () => false);
+    ok(ready, `10. done: a toast says the session is ready (${await p.textContent('#toast')})`);
+    const said = await p.waitForFunction(() => /is ready|finished/.test($('#announcer').textContent), null, { timeout: 5000 }).then(() => true, () => false);
+    const after = await p.evaluate(() => ({ cls: $('#rec').className, banner: $('#procBanner').hidden, text: $('#recText').textContent, said: $('#announcer').textContent }));
+    ok(after.cls === 'rec off' && after.banner && said, `10. done: #rec back to “rec off”, the banner hidden, announced (${JSON.stringify(after)})`);
+    const gone = await p.waitForFunction(() => !document.querySelector('.badge-proc'), null, { timeout: 10000 }).then(() => true, () => false);
+    ok(gone, '10. done: Sessions refreshed by itself (no badge left, no reload)');
+    const s = (await api(`/api/sessions/${id}`)).j;
+    ok(!!s.summary?.text && s.finalized === true, `10. done: the stopped session has its summary (${s.summary?.text?.slice(0, 40)})`);
+    await view('summary');
+    const sum = await p.waitForFunction(() => !!$('#sumBody .sum-text'), null, { timeout: 10000 }).then(() => true, () => false);
+    ok(sum, '10. Summary shows the finished summary');
+    ok(errors.length + consoleErrors.length === before, `10. no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
+    await post('/api/ai', { baseUrl: '', model: '', visionModel: '', apiKey: '' });
   }
 
   ok(!errors.length, `no page errors over every journey (${errors.join(' | ')})`);

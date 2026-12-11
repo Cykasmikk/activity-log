@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createStore, cleanName, validId, fileBase, shareable } from './sessions.mjs';
 import { createClaudeWatcher } from './appwatch.mjs';
-import { createAiService, LIVE_EVERY_MS } from './ai-service.mjs';
+import { createAiService, withProcessing, LIVE_EVERY_MS } from './ai-service.mjs';
 import { featuresFor } from './features.mjs';
 import { actionLines, engagementLines, screenHits, since } from './ask-agent.mjs';
 import { platformKeys } from './engage.mjs';
@@ -253,7 +253,8 @@ const readActiveSettings = () => readFile(path.join(DATA_DIR, 'store.bin'), 'utf
 let busy = null;   // 'start' | 'stop' while a recorder action is running
 
 async function status() {
-  if (demo) return { ...(await demoStatus()), demo: true, ...demo.status(), busy, last_capture: new Date().toISOString(), audio: 'ok', session: await currentSessionMeta() };
+  // processing: what is still being finished after Stop (here: engagements + summary), null when idle; same shape as event-api.mjs
+  if (demo) return { ...(await demoStatus()), demo: true, ...demo.status(), busy, last_capture: new Date().toISOString(), audio: 'ok', session: await currentSessionMeta(), processing: await svc.processing() };
   const [focus, active] = await Promise.all([readFocusList(), readActiveSettings()]);
   let h = null;
   try { h = await fetch(`${SP}/health`, { signal: AbortSignal.timeout(2500) }).then((r) => r.json()); } catch {}
@@ -265,6 +266,7 @@ async function status() {
     focus,                       // configured focus list (offered in the Start menu)
     active,                      // what the recorder is set to: { only: [...apps] | [], audio_off }
     busy,
+    processing: await svc.processing(),
   };
 }
 
@@ -659,7 +661,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && AI_ROUTE.test(url.pathname)) return aiRoute(req, res, url);
     if (url.pathname === '/api/settings') return send(res, 200, { storage: 'folder', sessionsDir: sessions.dir, defaultSessionsDir: path.resolve(DEFAULT_SESSIONS_DIR),
       isDefault: !settings.sessionsDir, canPick: IS_WINDOWS, recording: !!(await sessions.getCurrent()) });
-    if (url.pathname === '/api/sessions') return send(res, 200, { current: await sessions.getCurrent(), folder: sessions.dir, sessions: await sessions.list() });
+    if (url.pathname === '/api/sessions') return send(res, 200, { current: await sessions.getCurrent(), folder: sessions.dir, sessions: withProcessing(await sessions.list(), await svc.processing()) });
     const sf = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/frame\/(\d+)\.(jpg|png|svg)$/);
     if (sf && validId(sf[1])) {
       let buf;
