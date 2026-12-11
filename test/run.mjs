@@ -102,6 +102,8 @@ if (only !== 'parity') {
   }
   // starts its own web servers (local, then OIDC + production egress with a mock PingIdentity); screenshots in .out/ui-audit
   await suite('ui (web container): enterprise UX click-through, keyboard, OIDC, egress', 'test/ui/enterprise-ux.mjs', []);
+  // its own web server + fake AI: reload/Share again, delete/rename the open session, filters, export→import, AI on/off, Show in Actions
+  await suite('ui (web container): day-to-day journeys (reload, delete, rename, round trip, AI, jump)', 'test/ui/day-to-day.mjs', []);
 }
 
 // ---------------------------------------------------------------- 3. cross-flavour parity

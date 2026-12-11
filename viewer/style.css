@@ -557,6 +557,10 @@ mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inhe
 /* actions an AI model read off the shared screen (not recorded input) */
 .act-seen { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px dashed var(--border-2); border-radius: 4px;
   font-size: 11px; line-height: 17px; color: var(--text-3); vertical-align: 1px; white-space: nowrap; }
+/* done inside a virtual machine or remote desktop (data: in_vm), on Timeline and Actions rows */
+.vm-tag { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 0 6px; border: 1px solid var(--border-2); border-radius: 4px;
+  font-size: 11px; line-height: 17px; color: var(--text-2); vertical-align: 1px; white-space: nowrap; }
+.vm-tag .ic { width: 11px; height: 11px }
 
 /* ---- Engagement + AI summary --------------------------------------------- */
 .main.view-engagement #timeline, .main.view-engagement .more, .main.view-engagement #newPill,

@@ -14,6 +14,15 @@ No runtime npm dependencies were added.
 
 ### Added
 
+- `test/ui/day-to-day.mjs`, registered in `npm test`: day-to-day journeys against the real web
+  container in a real browser:
+  - reload and Share again;
+  - delete and rename the open session;
+  - stale filter and drawer;
+  - export → delete → import with the analyst's decisions;
+  - AI connect and disconnect;
+  - Show in Actions;
+  - reloading each view with no page or console errors.
 - **Neon palette (Patina e26cb54).** *Settings › Appearance* offers Neon as a fifth palette: midnight navy on
   Deep, white on Paper (Neon Paper), with a magenta accent and sunglow warnings. `viewer/patina-tokens.css` is
   copied verbatim from Patina `dist/patina-tokens.css`, which adds `neon` and `neon-light`, a focus ring per
@@ -223,6 +232,25 @@ No runtime npm dependencies were added.
 
 ### Fixed
 
+- **Reloading mid-recording no longer loses the screen share** (web container): a **Share again** button
+  appears in the recording control when the page is recording but no longer sharing. It shares again
+  into the same session before the server's 45 s timeout ends it. The button shows only when the
+  status says so (recording, a screen-share recorder, no share from this or another window), so the
+  other flavours never show it.
+- **Deleting the open session** leaves it cleanly: Timeline, Actions, Engagement and Summary go back to
+  live, or to the other open sessions. The screenshot drawer closes, and no "no such session" errors
+  appear.
+- **Renaming the open session** updates the Timeline and Actions banners at once.
+- **Connecting or disconnecting the AI** in Settings updates Engagement and Summary straight away.
+- **Engagement → Show in Actions**:
+  - It opens the session the engagement came from, and keeps several open sessions open.
+  - It flashes and focuses the nearest action once the actions have loaded, instead of after a fixed
+    600 ms timer.
+  - If nothing is within 2 minutes, it says "Action is outside the current range".
+- **Nothing carries over into a new session or recording**: opening a session, or a new recording
+  starting, clears the app filter and closes the screenshot drawer.
+- **Demo**: after Start, the live view still shows the demo's canned activity.
+- Actions and Timeline rows done inside a virtual machine or remote desktop say so ("in Win11-Lab").
 - **Sessions keep their actions and screenshots after old activity is pruned.** Rebuilding a finished
   session ("Look again") no longer replaces its actions with fewer, and merges screenshots by frame
   instead of wiping them. The post-Stop refresh marks the session `finalized`, so later rebuilds don't

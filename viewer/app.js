@@ -239,16 +239,20 @@ function ingest(list) {
 function resetData() {
   S.events.clear(); S.newest = S.oldest = null; S.canLoadMore = true; S.pending = 0;
   S.collapsed.clear(); S.expanded.clear(); $('#newPill').hidden = true;
+  closeDetail();                     // its screenshot belongs to what was showing
 }
+// A new session or recording starts unfiltered: an app filter left from another one could hide everything in it.
+function clearAppFilter() { S.app = null; localStorage.removeItem('sp.app'); }
 // Actions, Engagement and Summary were read for what was showing. When that changes (another session, day or
 // search, a new recording) drop them, and any answer still on its way, so the old ones never flash up again.
 function flushViews({ actions = true, reload = true } = {}) {
-  if (actions) { S.actions = null; actionsReq++; if (S.view === 'actions') renderActions(); }
+  if (actions) { S.actions = null; S.jumpTo = null; actionsReq++; if (S.view === 'actions') renderActions(); }
   EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.req++;
   if (S.view === 'engagement' || S.view === 'summary') { renderEngagement(); renderSummary(); if (reload) loadEngagement(); }
 }
 // Live shows the recording going on, from its start (Load earlier activity reaches back); with none, the last hour.
 function liveStart() {
+  if (S.status?.demo) return new Date(Date.now() - 60 * 60_000);   // the demo's canned activity is timed before its Start
   const t = S.status?.recording ? Date.parse(S.status.session?.started_at ?? '') : NaN;
   return Number.isNaN(t) ? new Date(Date.now() - 60 * 60_000) : new Date(t);
 }
@@ -325,7 +329,8 @@ async function refreshStatus() {
     statusSeen = now;
     if (was && (was.rec !== now.rec || was.id !== now.id)) {
       // recording started or stopped elsewhere (another tab, the tray, the server ending it): what's shown is stale
-      if (now.rec && S.mode === 'live' && !S.openSessions) { flushViews(); loadInitial(); }
+      // (live follows the new recording, which starts unfiltered; a day, search or session being looked at stays as it is)
+      if (now.rec && S.mode === 'live' && !S.openSessions) { if (was.id !== now.id) clearAppFilter(); flushViews(); loadInitial(); }
       else flushViews({ actions: false });
     }
   }
@@ -382,6 +387,7 @@ function renderRecControl() {
   const rec = $('#rec'), text = $('#recText'), stop = $('#stopBtn'), start = $('#startBtn');
   const busy = recAction || st.busy;          // st.busy: another tab/window is starting/stopping
   const only = st.active?.only || [];
+  if (SHARE.stream && st.recording && st.session?.id) sessionStorage.setItem('sp.shareSession', st.session.id);   // this tab shares into it
   rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : 'off');
 
   if (st.signedOut) text.textContent = 'Signed out';
@@ -396,8 +402,12 @@ function renderRecControl() {
     text.title = (only.length ? `Only windows matching: ${only.join(', ')}${st.active.audio_off ? ' · audio off' : ''}` : 'All apps, plus mic & speaker audio')
       + (st.active?.typing ? ' · typed text is recorded' : '');
   } else { text.textContent = 'Not recording'; text.title = ''; }
+  // st.sharing counts this tab's own share from before a reload (its last frames are still recent): that isn't another window
+  const elsewhere = !!st.sharing && sessionStorage.getItem('sp.shareSession') !== (st.session?.id ?? '');
   if (st.recording && sharesScreen() && !SHARE.stream && !busy)
-    text.textContent += st.sharing ? ' · shared from another window' : ' · waiting for the screen share';
+    text.textContent += elsewhere ? ' · shared from another window' : ' · waiting for the screen share';
+  // after a reload the page has lost its share: offer to share again into the same session before the server ends it
+  $('#reshareBtn').hidden = !(st.recording && sharesScreen() && !SHARE.stream && !elsewhere && !busy && !st.viewerDown);
 
   const controllable = (st.demo || st.can_control) && !st.viewerDown;
   stop.hidden = !controllable || !st.recording || !!busy;
@@ -437,7 +447,7 @@ async function setRecording(action, mode, apps) {
     if (action === 'start' && sharesScreen()) await startShare();      // throws if the share dialog is cancelled
     const r = await post('/api/recording', { action, mode, ...(action === 'restart' ? {} : { typing }), ...(action === 'start' ? { screenshots } : {}),
       ...(apps ? { apps } : {}), ...(name ? { name } : {}) });
-    if (action === 'start') $('#sessionName').value = '';
+    if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
     if (action === 'start' || action === 'restart') {   // first frame can take a few seconds (longer on first ever run)
       let ok = false;
@@ -478,15 +488,29 @@ async function startShare() {
   const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
   await video.play().catch(() => {});
   Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0 });
+  if (S.status?.recording && S.status.session?.id) sessionStorage.setItem('sp.shareSession', S.status.session.id);   // (a new one: renderRecControl)
   track.addEventListener('ended', () => { if (SHARE.stream === stream && S.status?.recording) setRecording('stop'); });
   SHARE.timer = setInterval(shareTick, 2000);
   setTimeout(shareTick, 600);
 }
 function stopShare() {
   clearInterval(SHARE.timer); SHARE.timer = null;
+  sessionStorage.removeItem('sp.shareSession');
   SHARE.stream?.getTracks().forEach((t) => t.stop());
   SHARE.stream = null; SHARE.video = null;
 }
+async function reshare() {
+  const b = $('#reshareBtn');
+  if (SHARE.stream || b.disabled) return;
+  b.disabled = true;
+  try {
+    await startShare();                          // on this click: the browser asks what to share
+    renderRecControl();
+    toast('Sharing again — still recording into the same session');
+  } catch (e) { toast(`Couldn’t share the screen: ${e.message}`, 6000); }
+  finally { b.disabled = false; refreshStatus(); }
+}
+$('#reshareBtn').addEventListener('click', reshare);
 function shareLabel(track) {
   const kind = track.getSettings?.().displaySurface;
   const raw = (track.label || '').trim();
@@ -778,6 +802,8 @@ function snippet(text, needle, n = 260) {
 }
 
 // ------------------------------------------------------------------ rendering
+// done inside a virtual machine or remote desktop (the screen reader saw its guest window)
+const vmTag = (vm) => h('span', { class: 'vm-tag', title: `Done inside the virtual machine or remote desktop “${vm}”` }, icon('monitor'), `in ${truncate(vm, 32)}`);
 function rowEl(r, needle) {
   const ev = r.ev;
   const time = h('span', { class: 't', title: new Date(r.t).toLocaleString() }, fmtTimeS(r.t));
@@ -820,6 +846,7 @@ function rowEl(r, needle) {
       break;
     }
   }
+  if (ev?.in_vm) body.push(vmTag(ev.in_vm));
   const el = h('div', { class: `ev ${cls}` }, time, h('span', { class: 'i' }, icon(ic)), h('span', { class: 's' }, body));
   if (r.type === 'saw' && ev.frame != null) {
     el.classList.add('clickable'); el.title = 'Open capture';
@@ -1048,18 +1075,20 @@ function renderActions() {
   $('#actionCount').textContent = S.actions.error ? '' : `${list.length} action${list.length === 1 ? '' : 's'}`;
   if (S.jsonView) { pre.textContent = actionJson(); }
   if (S.actions.error) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load actions'), h('p', {}, S.actions.error === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to read.' : S.actions.error))); return; }
-  if (!list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No actions in this range'), h('p', {}, S.actions.actions.length ? 'Your filters hide everything — try clearing them.' : 'Nothing you did has been recorded here yet.'))); return; }
+  if (!list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No actions in this range'), h('p', {}, S.actions.actions.length ? 'Your filters hide everything — try clearing them.' : 'Nothing you did has been recorded here yet.'))); showJump(); return; }
   let lastDay = null;
   const rows = [];
   for (const x of list.slice().reverse()) {                    // newest first
     const day = fmtDay(x.time);
     if (day !== lastDay) { rows.push(h('li', { class: 'day' }, day)); lastDay = day; }
     const verb = x.action === 'switched_away' ? 'Switched' : (x.summary.match(/^(Sent to \S+?:|\S+ replied:|\S+( to)?)/) || [''])[0];
-    rows.push(h('li', { class: `ev act-row ${ACTION_CLS[x.action] ?? 'act'}`, 'data-time': x.time },
+    const flash = S.flash && S.flash.time === x.time && Date.now() < S.flash.until ? ' flash' : '';   // survives a re-render (live refresh)
+    rows.push(h('li', { class: `ev act-row ${ACTION_CLS[x.action] ?? 'act'}${flash}`, 'data-time': x.time, tabindex: '-1' },
       h('span', { class: 't', title: new Date(x.time).toLocaleString() }, fmtTimeS(x.time)),
       h('span', { class: 'i' }, icon(ACTION_ICON[x.action] ?? 'cursor')),
       h('span', { class: 's' }, h('span', { class: 'v' }, verb), hl(x.summary.slice(verb.length), needle),
         x.seen ? h('span', { class: 'act-seen', title: 'Read off the shared screen by the AI model, not recorded keystrokes or clicks. Check the screenshot if it matters.' }, 'seen on screen') : '',
+        x.in_vm ? vmTag(x.in_vm) : '',
         x.url && x.action === 'navigated' ? h('span', { class: 'x' }, hl(x.url, needle)) : '',
         (x.action === 'ai_reply' || x.action === 'sent_message') && x.text && x.text.length > 240
           ? h('details', { class: 'act-more' }, h('summary', {}, 'Show full message'), h('div', { class: 'act-full' }, hl(x.text, needle))) : ''),
@@ -1067,6 +1096,21 @@ function renderActions() {
         x._session && S.openSessions?.length > 1 ? h('span', { class: 'act-sess', title: 'Session' }, x._session) : '') : h('span')));
   }
   box.replaceChildren(...rows);
+  showJump();
+}
+// Engagement → "Show in Actions": once the actions it asked for are in (renderActions), bring the nearest one into
+// view and flash it. Only within 2 minutes: further away, it isn't the action the engagement came from.
+function showJump() {
+  if (S.jumpTo == null) return;
+  const t = S.jumpTo; S.jumpTo = null;
+  let best = null, bd = Infinity;
+  for (const li of $('#actionList').querySelectorAll('li[data-time]')) { const d = Math.abs(Date.parse(li.dataset.time) - t); if (d < bd) { bd = d; best = li; } }
+  if (!best || bd > 120_000) { toast('Action is outside the current range'); return; }
+  S.flash = { time: best.dataset.time, until: Date.now() + 1600 };
+  best.classList.add('flash');
+  best.scrollIntoView({ block: 'center' });
+  best.focus({ preventScroll: true });
+  setTimeout(() => { if (S.flash?.time === best.dataset.time) S.flash = null; $('#actionList').querySelectorAll('li.flash').forEach((li) => li.classList.remove('flash')); }, 1600);
 }
 function setView(v, { load = true } = {}) {
   S.view = v; localStorage.setItem('sp.view', v);
@@ -1176,28 +1220,45 @@ function renameSession(s, nm) {
   const finish = async (save) => {
     if (done) return; done = true;
     if (save && input.value.trim() !== (s.name || '')) {
-      const r = await post(`/api/sessions/${s.id}`, { name: input.value });
-      if (!r.ok) toast(`Couldn’t rename: ${(await r.json().catch(() => ({}))).error || r.status}`);
-      else { toast('Session renamed'); refreshStatus(); }
+      const r = await post(`/api/sessions/${s.id}`, { name: input.value }), j = await r.json().catch(() => ({}));
+      if (!r.ok) toast(`Couldn’t rename: ${j.error || r.status}`);
+      else { toast('Session renamed'); renamed(s.id, j.name ?? input.value.trim()); refreshStatus(); }
     }
     loadSessions();
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') { e.stopPropagation(); finish(false); } });
   input.addEventListener('blur', () => finish(true));
 }
+// The session open in the other views was renamed: their banners say the new name at once.
+function renamed(id, name) {
+  for (const x of [...(S.sessionMeta ?? []), ...(S.actions?.loaded ?? []), ...(S.actions?.sessions ?? [])]) if (x.id === id) x.name = name;
+  if (S.mode === 'session') setBanner();
+  renderSessionBanner();
+  if (S.openSessions?.includes(id) && S.openSessions.length > 1 && S.view === 'actions') loadActions();   // rows say which session
+}
 async function deleteSession(s) {
   if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'Its .json and .txt files are removed. The recording itself stays in screenpipe.')}`)) return;
   const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
   toast(r.ok ? 'Session deleted' : `Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
-  SS.sel.delete(s.id); loadSessions();
+  SS.sel.delete(s.id);
+  if (r.ok) {                      // nothing may go on showing (or asking for) the deleted session
+    closeDetail();
+    if (S.openSessions?.includes(s.id)) {
+      const left = S.openSessions.filter((x) => x !== s.id);
+      if (left.length) openSessions(left, { stay: true }); else closeSessions();
+    } else if (EG.id === s.id || S.actions?.loaded?.some((x) => x.id === s.id)) flushViews();
+  }
+  loadSessions();
 }
 // Opening sessions scopes the whole viewer to them: Timeline, stats, Applications and Actions.
-function openSessions(ids) {
+// stay: keep the current view (the Sessions list, after deleting one of several open sessions).
+function openSessions(ids, { stay = false } = {}) {
   S.openSessions = ids; S.sessionMeta = null;
   flushViews({ reload: false });     // loaded for these sessions just below
+  clearAppFilter(); closeDetail();
   S.mode = 'session'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = '';
   $('#liveBtn').setAttribute('aria-pressed', 'false');
-  if (S.view === 'sessions') setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
+  if (S.view === 'sessions' && !stay) setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
   loadSessionTimeline();
 }
 async function openLastSession() {
@@ -1221,7 +1282,7 @@ const sessionBannerText = () => {
 const SESSION_EV = { switched_app: 'app_switch', opened_app: 'app_switch', viewed: 'window_focus', navigated: 'window_focus',
   clicked: 'click', scrolled: 'scroll', typed: 'text', copied: 'copy', pasted: 'paste', ai_reply: 'ai_reply', sent_message: 'sent_message' };
 function actionToEvent(a, s, i) {
-  const ev = { id: `s:${s.id}:${i}`, time: a.time, kind: 'input', app: a.app, fromSession: true };
+  const ev = { id: `s:${s.id}:${i}`, time: a.time, kind: 'input', app: a.app, fromSession: true, ...(a.in_vm ? { in_vm: a.in_vm } : {}) };
   if (a.action === 'said') return { ...ev, kind: 'audio', direction: 'said', text: a.text, app: null };
   if (a.action === 'switched_away') return { ...ev, action: 'app_switch', app: 'Other apps' };
   ev.action = SESSION_EV[a.action] ?? 'click';
@@ -1368,6 +1429,15 @@ function openDrawer(sel) {
   (d.querySelector('textarea') || d.querySelector('[data-close]')).focus();
 }
 function closeDrawer(d) { d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); d.inert = true; }
+// The screenshot drawer, when what it shows is going away (another session, live, a deleted session); other drawers stay.
+function closeDetail() {
+  const d = $('#detail');
+  if (!d?.classList.contains('open')) return;
+  const focused = d.contains(document.activeElement);
+  closeDrawer(d); S.detailIdx = -1;
+  if (!document.querySelector('.drawer.open')) $('#scrim').hidden = true;
+  if (focused) $('#main').focus?.({ preventScroll: true });
+}
 function closeAll() {
   document.querySelectorAll('.drawer.open').forEach(closeDrawer);
   $('#scrim').hidden = true;
@@ -1504,7 +1574,7 @@ async function ask(question) {
 }
 
 // ------------------------------------------------------------------ modes & filters
-function goLive() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
+function goLive() { closeDetail(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
 function goDay(d) { if (!d) return goLive(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function goSearch(q) { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function clearFilters() {
@@ -1836,15 +1906,18 @@ async function engEdit(body) {
   if (!r.ok) toast((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`, 5000);
   await loadEngagement();
 }
+// "Show in Actions": Actions for the session the engagement came from (kept as it is when that session is already
+// open, alone or with others), then renderActions → showJump() flashes the action once those actions are in.
 function jumpTo(time) {
-  if (EG.id && !(S.openSessions?.length === 1 && S.openSessions[0] === EG.id) && EG.id !== S.status?.session?.id) openSessions([EG.id]);
+  const id = EG.id;
+  if (id && !S.openSessions?.includes(id)) {
+    const recordingIt = !!S.status?.recording && id === S.status?.session?.id;
+    if (!recordingIt) openSessions([id]);
+    else if (S.mode !== 'live' || S.openSessions) goLive();       // day or search mode: back to the recording
+  }
+  S.actions = null; actionsReq++;    // what was loaded before may not reach that far: wait for the fresh load
+  S.jumpTo = Date.parse(time);
   setView('actions');
-  setTimeout(() => {
-    const t = Date.parse(time);
-    let best = null, bd = Infinity;
-    for (const li of document.querySelectorAll('#actionList [data-time]')) { const d = Math.abs(Date.parse(li.dataset.time) - t); if (d < bd) { bd = d; best = li; } }
-    if (best) { best.scrollIntoView({ block: 'center' }); best.classList.add('flash'); setTimeout(() => best.classList.remove('flash'), 1600); }
-  }, 600);
 }
 function engRow(d, e, showPlatform = true) {
   return h('li', {},
@@ -2096,6 +2169,7 @@ async function aiPost(body, tested) {
     keyNote(j.hasKey); aiCard(j);
     AIM.saved = { model: j.model ?? '', visionModel: j.visionModel ?? '' }; renderPickers();
     toast(j.baseUrl ? 'AI model saved' : 'AI model disconnected'); refreshStatus();
+    flushViews({ actions: false });   // Engagement and Summary say at once whether the AI can write them
   } catch (e) { aiNote(e.message, 'bad'); announce(e.message); }
 }
 $('#aiUrl').addEventListener('input', () => $('#aiUrl').removeAttribute('aria-invalid'));
