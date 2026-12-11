@@ -18,6 +18,7 @@ import { publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from '../../ai-c
 import { createLogger, requestContext, traceIdFrom, redact, REDACTED, LEVELS } from '../../web/logger.mjs';
 import { loadConfig, safeConfig, ConfigError, aiHostAllowed, isInternalHost, DEFAULTS } from '../../web/config.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
+import { createScreenReader, MAX_QUEUE } from '../../web/vision.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -199,6 +200,148 @@ try {
     const bare = createEventApi({ db, state, flavour: 'web', kv: db.kv, log: quiet, recorder: { ...recorder, capture: undefined } });
     const b = await bare.api(new Request('http://local/api/capture', { method: 'POST', body: 'x' }));
     ok(b.status === 501, 'capture without a recorder that takes pictures is 501');
+  }
+
+  // ---------------------------------------------------------------- screen reader queue (web/vision.mjs)
+  // A slow vision model (e.g. ~35 s a look) must not lose pages visited while it is busy, and Stop must wait for it.
+  {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const jpeg = (tag) => Buffer.from(`\xff\xd8${tag}`, 'latin1');
+    const tagOf = (u) => Buffer.from(u.slice(u.indexOf(',') + 1), 'base64').toString('latin1').slice(2);
+    const PAGES = { al1: ['Chrome', 'Activity Log'], fb: ['Chrome', 'Messenger | Facebook', 'https://www.facebook.com/messages/t/42'],
+      wx: ['Chrome', 'Weather forecast - Sydney', 'https://weather.example/sydney'], al2: ['Chrome', 'Activity Log'] };
+    const makeAi = (delay) => {
+      const looks = [];
+      let release = null;
+      const client = { json: async (_p, content) => {
+        const imgs = content.filter((c) => c.type === 'image_url').map((c) => tagOf(c.image_url.url));
+        looks.push(imgs.join('->'));
+        if (delay === 'gate') await new Promise((r) => { release = r; }); else await sleep(delay);
+        const [app, window, url] = PAGES[imgs.at(-1)] ?? ['Chrome', imgs.at(-1)];
+        return { app, window, url: url ?? null, actions: imgs.at(-1) === 'fb' ? [{ type: 'typed', target: 'Message', text: 'see you at 10', entered: true }] : [], confidence: 0.9 };
+      } };
+      return { client, looks, open: () => release?.() };
+    };
+    const t = (i) => new Date(Date.UTC(2026, 11, 11, 0, 31, 36 + i)).toISOString();
+
+    // slow model: all four pages arrive while the first look is still running
+    let m = makeAi(150);
+    let recorded = [], relabels = [];
+    let r = createScreenReader({ ai: async () => m.client, record: async (e) => recorded.push(e), relabel: async (f, to, x) => relabels.push(x), log: { warn() {} }, settleMs: 5, maxWaitMs: 1000 });
+    for (const [i, k] of ['al1', 'fb', 'wx', 'al2'].entries()) { r.frame(jpeg(k), t(i * 10), 'Shared window'); await sleep(20); }
+    ok(r.stats().queued >= 2, `vision queue: pictures wait in order while the model is busy (${r.stats().queued} queued)`);
+    await r.flush();
+    ok(JSON.stringify(m.looks) === JSON.stringify(['al1', 'al1->fb', 'fb->wx', 'wx->al2']),
+      `vision queue: every page is looked at in order, Facebook kept between the two Activity Log pictures (${m.looks.join(' | ')})`);
+    ok(recorded.some((e) => e.action === 'text' && e.text === 'see you at 10' && e.time === t(10)) && recorded.some((e) => e.window === 'Messenger | Facebook'),
+      'vision queue: the Messenger message is recorded at the time of its picture');
+    ok(relabels.some((x) => x.app === 'Chrome' && x.window === 'Messenger | Facebook' && x.url === 'https://www.facebook.com/messages/t/42'),
+      `relabel gets app, window and url (${JSON.stringify(relabels[1])})`);
+    ok(r.stats().draining === false && r.stats().looks === 4 && r.stats().queued === 0, 'flush(): resolves once the queue is drained');
+
+    // flush() takes the picture that has not settled yet, and reports draining meanwhile
+    m = makeAi('gate'); recorded = [];
+    r = createScreenReader({ ai: async () => m.client, record: async (e) => recorded.push(e), log: { warn() {} }, settleMs: 60_000, maxWaitMs: 120_000 });
+    r.frame(jpeg('fb'), t(0), 'Shared window');
+    ok(r.stats().queued === 1 && m.looks.length === 0, 'a picture still settling is pending, not looked at yet');
+    const f = r.flush();
+    await sleep(10);
+    ok(m.looks.length === 1 && r.stats().draining === true, 'flush(): looks at the unsettled last picture at once and reports draining');
+    m.open(); await f;
+    ok(recorded.some((e) => e.text === 'see you at 10') && r.stats().draining === false, 'flush(): done after the last look');
+
+    // bounded: a long backlog thins interior pictures, never the first or the latest
+    m = makeAi('gate');
+    r = createScreenReader({ ai: async () => m.client, record: async () => {}, log: { warn() {} }, settleMs: 1, maxWaitMs: 1000, maxQueue: 4 });
+    r.frame(jpeg('p0'), t(0), 'w'); await sleep(10);                // the model is now busy with p0
+    for (let i = 1; i <= 9; i++) { r.frame(jpeg(`p${i}`), t(i * (i === 9 ? 30 : 3)), 'w'); await sleep(8); }
+    ok(r.stats().queued === 4 && r.stats().thinned === 5, `queue bounded at its limit (${r.stats().queued} queued, ${r.stats().thinned} thinned; default limit ${MAX_QUEUE})`);
+    const order = [];
+    const drained = r.flush();
+    for (let i = 0; i < 6 && r.stats().draining; i++) { m.open(); await sleep(5); }
+    await drained;
+    for (const l of m.looks) order.push(l.split('->').at(-1));
+    ok(order[0] === 'p0' && order[1] === 'p1' && order.at(-1) === 'p9', `thinning keeps the first and latest transitions (${order.join(', ')})`);
+
+    // reset() (a new recording) cancels the drain and drops late answers for the old session
+    m = makeAi('gate'); recorded = [];
+    r = createScreenReader({ ai: async () => m.client, record: async (e) => recorded.push(e), log: { warn() {} }, settleMs: 1, maxWaitMs: 1000 });
+    r.frame(jpeg('fb'), t(0), 'w'); await sleep(10);
+    const old = r.flush();
+    r.reset();
+    await old;
+    m.open(); await sleep(20);
+    ok(recorded.length === 0 && r.app() === null, 'reset(): ends a pending flush, and the old session’s late answer is thrown away');
+  }
+
+  // ---------------------------------------------------------------- Stop drains the screen reader, then rebuilds the session
+  {
+    const db = openDb(path.join(TMP, 'drain.db'));
+    cleanups.push(() => db.close());
+    const state = { get: async () => db.getState(STATE_DEFAULTS), set: async (x) => db.setState(STATE_DEFAULTS, x) };
+    const fake = await startFakeAi();
+    cleanups.push(() => fake.close());
+    let releaseDrain, drainCalls = 0;
+    const order = [];
+    const recorder = { name: 'web-container', async started() {}, async stopped() { order.push('stopped'); }, async restarted() {}, async windows() { return []; },
+      async storage() { return { kind: 'server', label: 'x' }; },
+      drain: () => { drainCalls++; order.push('drain'); return new Promise((r) => { releaseDrain = r; }); } };
+    const quiet = { warn() {}, error() {}, info() {}, log() {} };
+    const ev = createEventApi({ db, state, flavour: 'web', kv: db.kv, recorder, log: quiet, featureOpts: () => ({ screenReader: true }),
+      aiDefaults: { baseUrl: fake.url, model: 'fake-model', visionModel: 'fake-model', local: true } });
+    const call = async (p, body) => { const r = await ev.api(new Request(`http://local${p}`, { method: 'POST', body: JSON.stringify(body) })); return { status: r.status, j: await r.json().catch(() => null) }; };
+    await call('/api/recording', { action: 'start', name: 'Share test' });
+    const id = (await state.get()).current;
+    const s0 = await db.get('sessions', id);
+    const at = (ms) => new Date(Date.parse(s0.started_at) + ms).toISOString();
+    await db.put('events', { id: newEventId(), time: at(5), kind: 'screen', app: 'Shared screen', window: 'Shared window', text: 'Activity Log Start recording' });
+    await new Promise((r) => setTimeout(r, 200));               // the share ran for a moment (the screen reader's actions are timed within it)
+    const t0 = Date.now();
+    const stop = await call('/api/recording', { action: 'stop' });
+    const took = Date.now() - t0;
+    let s1 = await db.get('sessions', id);
+    ok(stop.status === 200 && took < 2000 && s1.ended_at && s1.count === 0 && drainCalls === 1 && (await state.get()).recording === false,
+      `Stop answers at once (${took} ms) with the session saved, while the screen reader still drains`);
+    // the screen reader catches up after Stop: its actions are timed during the session
+    await db.put('events', { id: newEventId(), time: at(20), seen: true, app: 'Chrome', window: 'Messenger | Facebook', action: 'window_focus', url: 'https://www.facebook.com/messages/t/42' });
+    await db.put('events', { id: newEventId(), time: at(25), seen: true, app: 'Chrome', window: 'Messenger | Facebook', action: 'text', element: 'Message', text: 'see you at 10', entered: true });
+    await new Promise((r) => setTimeout(r, 50));
+    ok(!fake.calls.some((c) => /^Write a short/.test(c)), 'no summary is written while the screen reader is still draining');
+    releaseDrain();
+    await ev.finished();
+    for (let i = 0; i < 100 && !(await db.get('sessions', id)).summary; i++) await new Promise((r) => setTimeout(r, 50));
+    s1 = await db.get('sessions', id);
+    ok(s1.count >= 2 && s1.actions.some((a) => a.text === 'see you at 10') && order.join() === 'stopped,drain',
+      `after the drain the session is rebuilt from the store (${s1.count} actions) before engagements run`);
+    ok(s1.summary?.text && s1.engagements.some((e) => e.platform === 'facebook.com' && e.kind === 'message_sent'),
+      `then engagements and the summary are written from the full session (${s1.engagements.length} engagements)`);
+
+    // rescan of an already-saved session picks up actions that arrived after it was saved
+    await db.put('events', { id: newEventId(), time: at(30), seen: true, app: 'Chrome', window: 'Messenger | Facebook', action: 'text', element: 'Message', text: 'bringing the notes', entered: true });
+    const b = await call(`/api/sessions/${id}/build`, { what: 'all' });
+    const s2 = await db.get('sessions', id);
+    ok(b.status === 202 && s2.actions.some((a) => a.text === 'bringing the notes') && s2.count === s1.count + 1, `Build summary and engagements refreshes a finished session's actions first (${s2.count})`);
+  }
+
+  // ---------------------------------------------------------------- relabel (web/server.mjs): app, window and url on screen rows
+  {
+    const { relabelScreens } = await import('../../web/server.mjs');
+    const db = openDb(path.join(TMP, 'relabel.db'));
+    cleanups.push(() => db.close());
+    const T = (s) => new Date(Date.UTC(2026, 11, 11, 0, 32, s)).toISOString();
+    await db.put('events', { id: 'r1', time: T(1), kind: 'screen', app: 'Shared screen', window: 'Shared window', text: 'Messenger Bob' });
+    await db.put('events', { id: 'r2', time: T(2), kind: 'screen', app: 'Shared screen', window: 'Chrome - Shared window', text: 'Messenger Bob' });
+    await db.put('events', { id: 'r3', time: T(3), kind: 'screen', app: 'Shared screen', window: 'Quarterly report.xlsx', text: 'cells' });
+    await db.put('events', { id: 'r4', time: T(9), kind: 'screen', app: 'Shared screen', window: 'Shared window', text: 'later' });
+    const n = await relabelScreens(db, T(0), T(5), { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42' });
+    const [r1, r2, r3, r4] = await Promise.all(['r1', 'r2', 'r3', 'r4'].map(async (id) => (await db.range(T(0), T(10), { limit: 10, filter: (e) => e.id === id })).list[0]));
+    ok(n === 3 && r1.app === 'Chrome' && r1.window === 'Messenger | Facebook' && r1.url === 'https://www.facebook.com/messages/t/42' && r2.window === 'Messenger | Facebook',
+      `relabel: generic screen rows get the app, window and address the screen reader named (${n} rows)`);
+    ok(r3.app === 'Chrome' && r3.window === 'Quarterly report.xlsx' && r4.app === 'Shared screen', 'relabel: a specific window title is kept; rows outside the range are untouched');
+    ok(await relabelScreens(db, T(0), T(5), { app: 'Chrome', window: 'Messenger | Facebook', url: 'https://www.facebook.com/messages/t/42' }) === 0, 'relabel: running it again changes nothing');
+    const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
+    ok(/relabel: \(from, to, seen\) => relabelScreens\(db, from, to, seen\)/.test(src) && /VISION\.flush\(\)/.test(src) && /DRAIN_MAX_MS = 180_000/.test(src),
+      'web/server.mjs wires relabelScreens into the screen reader; recorder.drain() flushes it within 180 s');
   }
 
   // ---------------------------------------------------------------- /api/ai never leaks the key (ai-service.mjs)

@@ -49,6 +49,19 @@ const VIEWER = path.join(HERE, '..', 'viewer');           // the shared UI (same
 // Tesseract reads icons, buttons and wallpaper as characters too (a browser's back/forward/reload
 // come out as "€ > G"). From its word-by-word output keep only words it's fairly sure of that
 // contain a letter or digit; single characters are mostly icons, so keep only digits, "a" and "I".
+// Screen-text rows recorded before the screen reader named what was on screen carry only the share's labels
+// ("Shared screen", "Shared window", no address). Once it has looked, the rows in [from, to] get the app it named,
+// and its window and address where theirs were only the generic ones.
+const GENERIC_WINDOW = /^(shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+export async function relabelScreens(db, from, to, { app, window, url } = {}) {
+  if (!app || !to) return 0;
+  const generic = (w) => !w || w === 'Shared screen' || GENERIC_WINDOW.test(String(w).trim());
+  const { list } = await db.range(from ?? new Date(Date.parse(to) - 30_000).toISOString(), to, { newestFirst: false, limit: 2000,
+    filter: (e) => e.kind === 'screen' && (e.app !== app || (window && generic(e.window) && e.window !== window) || (url && !e.url)) });
+  for (const e of list) await db.put('events', { ...e, app, ...(window && generic(e.window) ? { window } : {}), ...(url && !e.url ? { url } : {}) });
+  return list.length;
+}
+
 export function cleanOcr(tsv) {
   const lines = new Map();
   for (const row of tsv.split('\n').slice(1)) {
@@ -129,6 +142,7 @@ export async function startServer(cfg, {
 
   // ---------------------------------------------------------------- the recorder: pictures from the page
   const APP = 'Shared screen';
+  const DRAIN_MAX_MS = 180_000;              // longest Stop waits for the screen reader to catch up
   let lastBeat = Date.now();                 // after a restart, give an open page a moment to report in
   let shown = null;                          // title of what's being shared, to notice switches
   let events = null;                         // the API (below); the screen reader uses its AI model
@@ -137,10 +151,8 @@ export async function startServer(cfg, {
     record: (e) => db.put('events', { id: newEventId(), ...e }),
     log: apiLog,
     // pictures taken since the model's previous look show the app it has just named
-    relabel: async (from, to, app) => {
-      const { list } = await db.range(from ?? to, to, { newestFirst: false, limit: 2000, filter: (e) => e.kind === 'screen' && e.app !== app });
-      for (const e of list) await db.put('events', { ...e, app });
-    },
+    // (app, and the window and address too where the row only has the share's generic title)
+    relabel: (from, to, seen) => relabelScreens(db, from, to, seen),
   }) : null;
   async function capture(request, st, { noteFrame }) {
     if (!st.recording) return json(409, { error: 'not recording' });
@@ -156,7 +168,7 @@ export async function startServer(cfg, {
     if (!buf.length) return json(200, { ok: true });            // heartbeat
     if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
     reader?.frame(buf, now, title);
-    const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: reader?.window() ?? title, text: await ocr(buf) };
+    const ev = { id: newEventId(), time: now, app: reader?.app() ?? APP, kind: 'screen', window: title, text: await ocr(buf) };
     noteFrame({ buf, time: now, app: ev.app, window: ev.window, url: reader?.url() ?? undefined });     // for profile pictures
     if (st.screenshots) {
       const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
@@ -176,6 +188,14 @@ export async function startServer(cfg, {
       name: 'web-container',
       async started() { lastBeat = Date.now(); shown = null; VISION?.reset(); },
       async stopped() { shown = null; },
+      // after Stop: let the screen reader finish the pictures it still has (bounded; a new recording cancels it)
+      // (a new recording resets the reader, which ends the wait at once: what is left belongs to the new session)
+      async drain() {
+        if (!VISION) return;
+        let t;
+        await Promise.race([VISION.flush(), new Promise((r) => { t = setTimeout(r, DRAIN_MAX_MS); t.unref?.(); })]);
+        clearTimeout(t);
+      },
       async restarted() {},
       async windows() { return []; },
       async storage() { const usage = dirSize(); return { kind: 'server', label: 'the container’s data volume', usage, quota: volumeSize(usage) }; },

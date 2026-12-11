@@ -203,11 +203,19 @@ names, initials or handles, or a first name alone when exactly one person has th
 topic or conversation; give a lower confidence). Each entry lists what the analyst sent to that person, for context only: names
 MENTIONED inside a message are other people and are never evidence of identity. Reply with JSON only:
 {"matches": [{"a": "<id>", "b": "<id>", "reason": "short reason", "confidence": 0.0-1.0}]}  ([] if none)`;
+// Added to EXTRACT_PROMPT when there are no usable actions (a shared screen the screen reader missed or lagged behind):
+// the model works from the text read off the pictures instead.
+const SCREEN_EXTRACT = `
+THIS TIME THERE ARE NO ACTIONS, only SCREEN TEXT read off pictures of the analyst's shared screen in time order, each with its time, app and window.
+Work out the platform from what is visible (site or app name, page title, web address — e.g. "Chats / Search Messenger" is "messenger.com" or "facebook.com") and give it as its web address key, e.g. "facebook.com", "linkedin.com", "teams.microsoft.com", or "app:<name>" for a desktop app.
+Compare consecutive screen entries in time order: text that newly appears inside an open chat, or appears next to "Sending", "Sent", "Delivered", "Seen", "You:" or in a message box, is a message the analyst sent (kind: "message_sent") to the person named in that chat header. Use the time of the screen entry where it first appears. Ignore browser bookmark bars, unread chat sidebar lists, and the Activity Log app itself.`;
 const SUMMARY_PROMPT = `Write a short, plain summary of an analyst's recorded work session for their own notes, from the activity log.
 Say what the session was about and what the analyst did, in plain past tense (e.g. "Researched a case on the intranet and posted on LinkedIn").
 No judgements, no advice, nothing that isn't in the log (don't say they logged in unless the log shows a sign-in).
 Keep platforms exact: say where each thing happened as the log and ENGAGEMENTS show it. Use people's names exactly as
 ENGAGEMENTS gives them, and never assume two different names are the same person.
+If SCREEN TEXT is given, it is what was on the shared screen during the session (read off pictures): use it to say what the analyst
+looked at or did when the actions are few, but only what it clearly shows, and never describe the Activity Log app itself.
 Reply with JSON only: {"text": "1-3 sentences", "bullets": [{"time": "<ISO time>", "text": "one key thing they did"}] (3-8 bullets, in order)}`;
 const AVATAR_PROMPT = `This is a screenshot from {platform}. Find the profile picture (avatar photo or icon) belonging to each of these people,
 as shown next to their name in a chat header, message, profile page or list: {names}.
@@ -243,7 +251,7 @@ export function createEngager(host) {
   }
 
   // One pass over actions (oldest first) after the state's cursor. Returns engagements added.
-  async function pass(st, actions, { source, final = false } = {}) {
+  async function pass(st, actions, { source, final = false, rescan = false, range = null } = {}) {
     if (!host.ai) return 0;
     const keys = platformKeys(actions);
     const samples = new Map();
@@ -269,9 +277,34 @@ export function createEngager(host) {
       st.engage.cursor = end;
     }
     if (!todo.length && actions.length) st.engage.cursor = actions[actions.length - 1].time;
+    if (!todo.length && (final || rescan)) added += await fromScreens(st, range, { source }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
     if (final) await suggest(st).catch((e) => log.warn(`engagements: matching people failed: ${e.message}`));
     await avatars(st).catch((e) => log.warn(`engagements: profile pictures failed: ${e.message}`));
     return added;
+  }
+
+  // No social actions at all (the screen reader missed or lagged behind the share): read the session's screen text.
+  async function fromScreens(st, range, { source }) {
+    if (!host.screens || !range?.start || !range?.end) return 0;
+    const ctx = pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true });
+    if (!ctx.length) return 0;
+    const known = st.people.slice(0, 60).map((p) => `${p.name} (${p.identities.map((x) => x.platform).join(', ')})`);
+    const content = `SCREEN TEXT (time [app — window] what was on screen):\n${ctx.join('\n---\n')}` +
+      (known.length ? `\n\nPEOPLE ALREADY KNOWN this session (reuse these exact names):\n${known.join('\n')}` : '');
+    const j = await host.ai.json(EXTRACT_PROMPT + SCREEN_EXTRACT, content);
+    const found = (Array.isArray(j?.engagements) ? j.engagements : []).map((f) => ({ ...f, platform: siteKey(f?.platform) })).filter((f) => f.platform);
+    const keep = [];
+    for (const f of found) {
+      const cur = host.platforms.get(f.platform);
+      if (cur && cur.social === false) continue;                   // marked not social (by the analyst or the model): respect it
+      if (!cur) await host.platforms.set(f.platform, { key: f.platform, name: keyName(f.platform).replace(/^www\./, ''), social: true, kind: 'social', source: 'ai' });
+      keep.push(f);
+    }
+    for (const k of new Set(keep.map((f) => f.platform))) {
+      const p = host.platforms.get(k);
+      if (p && !st.platforms.some((x) => x.key === k)) st.platforms.push({ key: p.key, name: p.name, social: p.social, source: p.source });
+    }
+    return applyExtraction(st, { engagements: keep }, { source, kindOf });
   }
 
   async function suggest(st) {
@@ -327,18 +360,24 @@ export function createEngager(host) {
     }
   }
 
-  async function summarise(st, actions) {
+  async function summarise(st, actions, { range = null } = {}) {
     if (!host.ai) throw Object.assign(new Error('No AI model is connected.'), { status: 409 });
     const lines = actions.slice(-400).map((a) => `${a.time} ${a.app ?? ''}: ${a.summary}${a.seen ? ' (seen on screen)' : ''}`);
     const eng = engagementLine(st);
-    const j = await host.ai.json(SUMMARY_PROMPT, `ACTIONS:\n${lines.join('\n') || '(nothing recorded)'}${eng ? `\n\nENGAGEMENTS: ${eng}` : ''}`);
+    // few or no real (non-Activity-Log) actions: what was on screen fills in
+    const ownAction = (a) => /\bactivity log\b/i.test(`${a.target ?? ''} ${a.window ?? ''} ${a.summary ?? ''}`) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(a.url ?? '');
+    const realActions = actions.filter((a) => !ownAction(a) && a.action !== 'switched_app');
+    const screens = realActions.length < 3 && host.screens && range?.start && range?.end
+      ? pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true }) : [];
+    const j = await host.ai.json(SUMMARY_PROMPT, `ACTIONS:\n${lines.join('\n') || '(nothing recorded)'}${eng ? `\n\nENGAGEMENTS: ${eng}` : ''}` +
+      (screens.length ? `\n\nSCREEN TEXT (time [app — window] what was on screen):\n${screens.join('\n---\n')}` : ''));
     const bullets = (Array.isArray(j.bullets) ? j.bullets : []).filter((b) => b && str(b.text, 300)).slice(0, 8)
       .map((b) => ({ ...(b.time && !Number.isNaN(Date.parse(b.time)) ? { time: new Date(b.time).toISOString() } : {}), text: str(b.text, 300) }));
     st.summary = { text: str(j.text, 1200) ?? '', bullets, engagements: eng, model: host.ai.model, generated_at: new Date().toISOString() };
     return st.summary;
   }
 
-  return { pass, summarise, classify, avatars, suggest };
+  return { pass, summarise, classify, avatars, suggest, fromScreens };
 }
 
 // "Bob Smith: messaged on Facebook, connected on LinkedIn; Alice Nguyen: viewed profile on LinkedIn; posted once on LinkedIn"
@@ -363,15 +402,53 @@ export function engagementLine(st) {
 }
 
 // Screen text from the social windows in the chunk, newest per window, for context.
-function pickScreens(screens, keys) {
-  const out = new Map();
-  for (const s of [...screens].reverse()) {
-    if (!s.text) continue;
-    const k = `${s.app}|${s.window}`;
-    if (out.has(k) || out.size >= 6) continue;
-    out.set(k, `[${appName(s.app) ?? ''} — ${s.window ?? ''}]\n${String(s.text).replace(/\s+/g, ' ').slice(0, 800)}`);
+// Screen text for the model, oldest first and spread over the period: at most `max` pictures. Pictures whose window
+// title is generic (a shared screen is often just "Shared window") are never merged by title, only when their text
+// is the same; pictures of a specific window merge when their text is nearly the same. The Activity Log app itself
+// (its own tab being shared) is left out.
+const GENERIC_WINDOW = /^(|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+const words = (t) => new Set(norm(t).split(/[^a-z0-9@.]+/).filter((w) => w.length > 1));
+function nearlySame(a, b) {
+  if (!a.size || !b.size) return a.size === b.size;
+  let both = 0;
+  for (const w of a) if (b.has(w)) both++;
+  return both / (a.size + b.size - both) >= 0.85;
+}
+const OWN_CHROME = /\b(Start recording|Recording everything|Not recording|Filter activity|Load earlier activity|AI summary|Event types|Screen content)\b/;
+const EXT_HINT = /\b(facebook\.com|messenger\.com|search messenger|active now|linkedin\.com|instagram\.com|whatsapp|teams\.microsoft\.com|slack\.com)\b/i;
+export const isOwnScreen = (s) => {
+  const txt = String(s.text ?? '');
+  if (/\bActivity Log\b/.test(txt) && OWN_CHROME.test(txt)) return true;
+  if (EXT_HINT.test(txt)) return false;
+  return /\bactivity log\b/i.test(s.window ?? '') || /\bactivity log\b/i.test(s.app ?? '');
+};
+export function pickScreens(screens, keys = [], { max = 10, withTime = false } = {}) {
+  const list = [...(screens ?? [])].filter((s) => s?.text && String(s.text).trim() && !isOwnScreen(s))
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  const kept = [];
+  for (const s of list) {
+    const w = words(s.text), generic = GENERIC_WINDOW.test(String(s.window ?? '').trim());
+    const dup = kept.find((k) => k.app === s.app && (generic || k.generic
+      ? k.window === s.window && norm(k.s.text) === norm(s.text)
+      : k.window === s.window && nearlySame(k.w, w)));
+    if (dup) { dup.s = s; dup.w = w; continue; }                 // the same screen again: keep its latest text
+    kept.push({ app: s.app, window: s.window, generic, s, w });
   }
-  return [...out.values()];
+  let pick = kept;
+  if (kept.length > max) {                                       // spread over the session, first and last included
+    pick = [];
+    for (let i = 0; i < max; i++) pick.push(kept[Math.round(i * (kept.length - 1) / (max - 1))]);
+  }
+  return pick.map(({ s }) => `${withTime && s.time ? `${s.time} ` : ''}[${appName(s.app) ?? s.app ?? ''} — ${s.window ?? ''}${s.url ? ` <${s.url}>` : ''}]\n${String(s.text).replace(/\s+/g, ' ').slice(0, 1600)}`);
+}
+
+// a platform key from what the model saw: "https://www.facebook.com/messages" -> "facebook.com"
+function siteKey(v) {
+  const t = String(v ?? '').trim().toLowerCase();
+  if (!t || /^(null|none|unknown)$/.test(t)) return '';
+  if (t.startsWith('app:') || t.startsWith('title:')) return t.slice(0, 100);
+  const host = t.replace(/^[a-z]+:\/\//, '').split(/[/?#\s]/)[0].replace(/^www\./, '');
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host.slice(0, 100) : `app:${t.slice(0, 60)}`;
 }
 
 const b64 = (bytes) => {

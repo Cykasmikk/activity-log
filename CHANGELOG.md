@@ -208,6 +208,32 @@ No runtime npm dependencies were added.
 
 ### Fixed
 
+- **Web container: screen-share sessions no longer lose what happened mid-session.** Found on a live container
+  with a slow vision model (~35 s a look), where a session that went Activity Log → Facebook Messenger →
+  Activity Log was saved with 0 actions and summarised as "No activity was recorded". Four causes, four fixes:
+  - `web/vision.mjs` kept only the newest settled picture while the model was busy, so every page visited in
+    between was dropped. It now keeps a first-in-first-out queue (`MAX_QUEUE` = 12) and works through it in
+    order. When the queue is full it thins an interior picture, never the first or the latest. `flush()` looks
+    at the last unsettled picture at once and resolves when the queue is empty. `reset()` (a new recording)
+    ends a pending flush, and late answers for the previous session are discarded. `stats()` also reports
+    `queued`, `thinned` and `draining`.
+  - Stop saved the session and started engagements and the summary before the screen reader had caught up.
+    Stop still saves the session at once and answers promptly. Then, in the background and one session at a
+    time, it waits for `recorder.drain()`, rebuilds the session from the activity store, and only then writes
+    engagements and the summary. In the web container, `drain()` flushes the screen reader, capped at 180 s.
+    *Build summary and engagements* on a finished session also rebuilds its actions first, so sessions
+    already saved empty recover what arrived late.
+  - Screen-text rows recorded before the screen reader named the page now get its app, and its window title
+    and address where theirs were only the share's generic labels ("Shared window", "Chrome - Shared
+    window") (`relabelScreens` in `web/server.mjs`).
+  - `engage.mjs`: screen text under one generic window title is no longer merged into a single entry. Up to 10
+    distinct pictures, spread over the session, are kept, and the Activity Log tab itself is left out. When the
+    final pass or a rescan finds no actions on social sites, engagements are read from the session's screen
+    text instead, and the platform it names is registered as social unless it is already marked not social.
+    With fewer than 3 actions, the summary is written with the screen text too.
+- The shared-screen capture is now 1280 px wide at JPEG quality 0.65 (was 1600 px, 0.7), so the vision model reads
+  each picture faster; OCR stays legible.
+
 - WCAG AA contrast in both light and dark themes:
   - secondary text was 3.9:1 (dark) and 3.5:1 (light), now at least 4.7:1;
   - the primary button was 3.2:1, now 4.8:1;

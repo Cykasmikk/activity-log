@@ -91,13 +91,15 @@ export function createAiService(host) {
   }
 
   // Live: every couple of minutes while recording, new actions on social sites only.
+  // the session's time span, so the engager can read its screen text when actions are thin
+  const spanOf = (s) => ({ start: s.started_at, end: s.ended_at ?? new Date().toISOString() });
   async function live() {
     const id = await host.sessions.currentId();
     if (!id || !(await ai())) return;
     if (building.has(id)) return;
     await queue(id, () => withState(id, async (st, s) => {
       const e = await engager();
-      await e.pass(st, await host.actionsOf(s), { source: 'ai_live' });
+      await e.pass(st, await host.actionsOf(s), { source: 'ai_live', range: spanOf(s) });
     })).catch((e) => log.warn(`engagements (live): ${e.message}`));
   }
   // After recording stops (or on demand): the rest of the session, matches, then the summary.
@@ -111,8 +113,8 @@ export function createAiService(host) {
           const e = await engager();
           const acts = await host.actionsOf(s);
           if (rescan) st.engage.cursor = null;
-          if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true });
-          await e.summarise(st, acts);
+          if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true, rescan, range: spanOf(s) });
+          await e.summarise(st, acts, { range: spanOf(s) });
         });
         building.delete(id);
       } catch (err) {

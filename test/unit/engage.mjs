@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { emptyState, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys } from '../../engage.mjs';
+import { emptyState, applyExtraction, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, namesCompatible, engagementLine, createEngager, platformKeys, pickScreens, isOwnScreen } from '../../engage.mjs';
 import { sanitize, toText, withoutAvatars } from '../../session-format.mjs';
 import { createAiClient } from '../../ai-client.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
@@ -78,3 +78,84 @@ try {
   const sm = await e.summarise(st2, fx.actions);
   ok(sm.text && sm.bullets.length === 2 && sm.model === 'fake-model' && /Bob Smith/.test(sm.engagements), 'summary written with model name and engagement line');
 } finally { fake.close(); }
+
+// ---- screen text when the screen reader missed or lagged behind a shared screen (web container)
+{
+  const T = (m, sec = 0) => new Date(Date.UTC(2026, 11, 11, 0, 31 + m, sec)).toISOString();
+  const AL = 'Activity Log Start recording Not recording Timeline Actions Sessions Engagement AI summary';
+  const shared = [
+    { time: T(0), app: 'Shared screen', window: 'Shared window', text: AL },
+    { time: T(1), app: 'Shared screen', window: 'Shared window', text: 'Messenger Facebook Bob Smith Active now Bob: are we still on for Friday? You: Yes, see you at 10 Type a message' },
+    { time: T(2), app: 'Shared screen', window: 'Shared window', text: 'Facebook Marketplace Weather forecast Sydney 24 sunny' },
+    { time: T(3), app: 'Shared screen', window: 'Shared window', text: 'Messenger Facebook Bob Smith You: Yes, see you at 10 You: bringing the case notes' },
+    { time: T(4), app: 'Shared screen', window: 'Shared window', text: AL + ' Recording everything' },
+  ];
+  const picked = pickScreens(shared, [], { withTime: true });
+  ok(picked.length === 3 && /are we still on for Friday/.test(picked[0]) && /Marketplace/.test(picked[1]) && /case notes/.test(picked[2]) && !picked.some((x) => /Start recording/.test(x)),
+    `pickScreens: distinct pictures under one generic "Shared window" title are all kept, in order; Activity Log itself left out (${picked.length})`);
+  const specific = [
+    { time: T(0), app: 'Chrome', window: 'Inbox | Outlook', text: 'Inbox Alice CASE-48213 benign closing note today' },
+    { time: T(0, 30), app: 'Chrome', window: 'Inbox | Outlook', text: 'Inbox Alice CASE-48213 benign closing note today' },
+    { time: T(1), app: 'Chrome', window: 'Inbox | Outlook', text: 'Sent Items Alice re CASE-48213 closed as benign' },
+  ];
+  ok(pickScreens(specific).length === 2, 'pickScreens: the same specific window with near-identical text is merged, different text kept');
+  const many = Array.from({ length: 30 }, (_, i) => ({ time: T(i), app: 'Shared screen', window: 'Shared window', text: `page number ${i} distinct words ${'x'.repeat(i % 7)}${i}` }));
+  const spread = pickScreens(many);
+  ok(spread.length === 10 && /page number 0 /.test(spread[0]) && /page number 29 /.test(spread[9]), 'pickScreens: at most 10, spread over the session, first and last kept');
+  ok(isOwnScreen({ window: 'Activity Log · sp-viewer', text: '' }) && !isOwnScreen(shared[1])
+    && isOwnScreen({ window: 'Shared window', text: 'Messenger reddit gmail Activity Log Timeline Sessions Engagement Event types' }),
+    'isOwnScreen: the Activity Log tab is recognised even with social bookmarks in the bar, a Messenger chat is not');
+
+  // a scripted model: says what each prompt was given
+  const seen = [];
+  const plat = {};
+  const scripted = { model: 'scripted', async json(system, content) {
+    seen.push({ system, content });
+    if (/^Classify each app/.test(system)) return { platforms: [...String(content).matchAll(/key: (\S+)/g)].map((m) => ({ key: m[1], name: m[1], social: false, kind: 'other' })) };
+    if (/^You read an analyst's activity log/.test(system)) {
+      if (!/THIS TIME THERE ARE NO ACTIONS/.test(system) || !/Bob Smith/.test(content)) return { engagements: [] };
+      return { engagements: [
+        { time: T(1), platform: 'https://www.facebook.com/messages/t/42', kind: 'message_sent', person: 'Bob Smith', text: 'Yes, see you at 10', confidence: 0.8 },
+        { time: T(3), platform: 'facebook.com', kind: 'message_sent', person: 'Bob Smith', text: 'bringing the case notes', confidence: 0.8 },
+        { time: T(2), platform: 'weather.com', kind: 'post', text: 'nope', confidence: 0.2 },
+      ] };
+    }
+    if (/^Write a short, plain summary/.test(system)) return /SCREEN TEXT/.test(content) && /Bob Smith/.test(content)
+      ? { text: 'Messaged Bob Smith on Facebook Messenger about Friday and checked the weather.', bullets: [{ time: T(1), text: 'Messaged Bob Smith on Messenger' }] }
+      : { text: 'No activity was recorded.', bullets: [] };
+    return {};
+  } };
+  plat['weather.com'] = { key: 'weather.com', name: 'Weather', social: false, kind: 'other', source: 'analyst' };
+  const host = { ai: scripted, platforms: { get: (k) => plat[k], set: async (k, v) => { plat[k] = v; }, all: () => Object.values(plat) },
+    screens: async (start, end) => shared.filter((x) => x.time >= start && x.time <= end), log: { warn() {} } };
+  const e = createEngager(host);
+  const range = { start: T(0), end: T(5) };
+  const st3 = emptyState();
+  const added = await e.pass(st3, [], { source: 'ai_final', final: true, range });
+  const fb = st3.engagements.filter((x) => x.platform === 'facebook.com');
+  ok(added === 2 && fb.length === 2 && fb.every((x) => x.kind === 'message_sent' && st3.people.find((p) => p.id === x.person)?.name === 'Bob Smith') && fb[0].source === 'ai_final',
+    `no actions at all: the Messenger chat is read from the screen text (${added} engagements: ${fb.map((x) => x.text).join(' | ')})`);
+  ok(plat['facebook.com']?.social === true && st3.platforms.some((p) => p.key === 'facebook.com') && !st3.engagements.some((x) => x.platform === 'weather.com'),
+    'screen-text fallback registers facebook.com as social, respects a place marked not social');
+  const extractCall = seen.find((x) => /THIS TIME THERE ARE NO ACTIONS/.test(x.system));
+  ok(extractCall && !/Start recording/.test(extractCall.content) && /2026-12-11T00:32:00/.test(extractCall.content), 'the model gets timed screen entries, without the Activity Log app');
+  const st4 = emptyState();
+  await e.pass(st4, [], { source: 'ai_live', range });
+  ok(st4.engagements.length === 0, 'live passes do not read screen text (only the final pass or a rescan)');
+  seen.length = 0;
+  const sum = await e.summarise(st3, [], { range });
+  ok(/Messenger/.test(sum.text) && seen.some((x) => /^Write a short/.test(x.system) && /SCREEN TEXT/.test(x.content)), `no actions: the summary is written from the screen text ("${sum.text}")`);
+  seen.length = 0;
+  const ownOnly = [
+    { time: T(0), app: 'Chrome', action: 'switched_app', summary: 'Switched to Chrome' },
+    { time: T(0), app: 'Chrome', action: 'navigated', url: 'http://localhost:3050/', summary: 'Navigated to localhost' },
+    { time: T(0), app: 'Chrome', action: 'viewed', target: 'Activity Log', summary: "Viewed 'Activity Log'" },
+  ];
+  const sumOwn = await e.summarise(st3, ownOnly, { range });
+  ok(/Messenger/.test(sumOwn.text) && seen.some((x) => /^Write a short/.test(x.system) && /SCREEN TEXT/.test(x.content)),
+    'only Activity Log / localhost actions: summary still falls back to screen text');
+  seen.length = 0;
+  const lots = Array.from({ length: 5 }, (_, i) => ({ time: T(i), app: 'Excel', summary: `Typed 'row ${i}'` }));
+  await e.summarise(st3, lots, { range });
+  ok(!seen.some((x) => /SCREEN TEXT/.test(x.content)), 'with enough actions the summary does not add screen text');
+}

@@ -28,11 +28,19 @@ Typed text is new text in an input, document, chat box or terminal; text that ap
 Never copy text from password, PIN or one-time-code fields: use "text": "[hidden]".
 Do not describe what is on screen, only the user's actions. Be literal; do not guess beyond the pictures.`;
 
-export function createScreenReader({ ai, record, relabel = null, log = console }) {
+// Settled pictures wait in a first-in-first-out queue while the model looks at earlier ones: a large vision
+// model takes ~30 s a look, far longer than a person stays on a page, and keeping only the newest picture
+// dropped every page visited in between. When the queue is full an interior picture is thinned (the one
+// closest in time to the picture before it), so the first and the latest transitions always survive.
+export const MAX_QUEUE = 12;
+
+export function createScreenReader({ ai, record, relabel = null, log = console, settleMs = SETTLE_MS, maxWaitMs = MAX_WAIT_MS, maxQueue = MAX_QUEUE }) {
   let pending = null, firstPendingAt = 0, timer = null;
   let settled = null;                 // last picture the model has looked at
   let current = { app: null, window: null, url: null };
-  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0 };
+  let gen = 0;                        // bumped by reset(): answers that arrive for an earlier session are thrown away
+  let queue = [], working = false, draining = false, waiters = [];
+  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0 };
 
   const dataUrl = (buf) => `data:image/jpeg;base64,${buf.toString('base64')}`;
   async function look(before, after) {
@@ -75,36 +83,47 @@ export function createScreenReader({ ai, record, relabel = null, log = console }
     return evs;
   }
 
-  // One look at a time. If the screen settles again while the model is busy, the next look
-  // compares the last picture the model saw with the newest one, so a backlog merges steps
-  // instead of losing any.
-  let next = null, working = false, done = Promise.resolve(), finish = () => {};
+  // One look at a time, through the queue in order: each look compares the picture the model saw last
+  // with the next one, so the log follows every page the user went to.
+  function enqueue(f) {
+    queue.push(f);
+    while (queue.length > Math.max(2, maxQueue)) {
+      let drop = 1, gap = Infinity;                    // never the first or the latest
+      for (let i = 1; i < queue.length - 1; i++) {
+        const g = Date.parse(queue[i].time) - Date.parse(queue[i - 1].time);
+        if (g < gap) { gap = g; drop = i; }
+      }
+      queue.splice(drop, 1); stats.thinned++;
+    }
+  }
   function settle() {
     clearTimeout(timer); timer = null;
     if (!pending) return;
-    next = pending; pending = null;
-    if (!working) { working = true; done = new Promise((r) => { finish = r; }); work(); }
+    enqueue(pending); pending = null;
+    if (!working) { working = true; work(); }
   }
+  const release = () => { for (const w of waiters.splice(0)) w(); };
   async function work() {
-    while (next) {
-      const after = next; next = null;
-      const before = settled;
+    while (queue.length) {
+      const g = gen, after = queue.shift(), before = settled;
       try {
         const d = await look(before, after);
+        if (g !== gen) continue;                       // the session was reset meanwhile: not ours any more
         settled = after;
         stats.looks++;
         if (typeof d.confidence === 'number' && d.confidence < 0.3) continue;
         const evs = toEvents(d, after.time, after.title);
-        for (const e of evs) await record(e);
-        if (relabel && current.app) await relabel(before?.time ?? null, after.time, current.app).catch(() => {});
+        for (const e of evs) { if (g !== gen) break; await record(e); }
+        if (g === gen && relabel && current.app) await relabel(before?.time ?? null, after.time, { app: current.app, window: current.window, url: current.url }).catch(() => {});
         stats.actions += evs.filter((e) => e.action === 'text' || e.action === 'click').length;
       } catch (e) {
-        settled = after;                           // don't retry the same pair forever
+        if (g !== gen) continue;
+        settled = after;                               // don't retry the same pair forever
         stats.failures++; stats.lastError = e.message;
         log.warn(`screen reader: ${e.message}`);
       }
     }
-    working = false; finish();
+    working = false; draining = false; release();
   }
 
   return {
@@ -113,15 +132,28 @@ export function createScreenReader({ ai, record, relabel = null, log = console }
       if (!pending) firstPendingAt = Date.now();
       pending = { buf, time, title };
       clearTimeout(timer);
-      if (Date.now() - firstPendingAt > MAX_WAIT_MS) settle();
-      else timer = setTimeout(settle, SETTLE_MS);
+      if (Date.now() - firstPendingAt > maxWaitMs) settle();
+      else timer = setTimeout(settle, settleMs);
     },
     // the app currently in front, for labelling screen-text rows
     app: () => current.app,
     window: () => current.window,
     url: () => current.url,
-    reset() { clearTimeout(timer); timer = null; pending = null; next = null; settled = null; current = { app: null, window: null, url: null }; },
-    stats: () => ({ ...stats, waiting: !!next || !!pending }),
-    idle: () => done,
+    // Recording stopped: queue the last picture now (don't wait for the screen to settle), then wait until
+    // every queued picture has been read. Resolves early if reset() starts a new session meanwhile.
+    flush() {
+      clearTimeout(timer); timer = null;
+      if (pending) settle();
+      if (!working) return Promise.resolve();
+      draining = true;
+      return new Promise((r) => waiters.push(r));
+    },
+    reset() {
+      gen++;
+      clearTimeout(timer); timer = null; pending = null; queue = []; settled = null; current = { app: null, window: null, url: null };
+      draining = false; release();
+    },
+    stats: () => ({ ...stats, waiting: queue.length > 0 || !!pending, queued: queue.length + (pending ? 1 : 0), draining }),
+    idle: () => (working ? new Promise((r) => waiters.push(r)) : Promise.resolve()),
   };
 }

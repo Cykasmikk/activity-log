@@ -53,12 +53,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     return s;
   }
   // Rebuild the current session from the events recorded so far (also the autosave).
-  const snapshot = ({ final = false, apps = null } = {}) => locked(async () => {
-    const st = await getState();
-    if (!st.current) return null;
-    const s = await db.get('sessions', st.current);
-    if (!s) { await setState({ current: null }); return null; }
-    const end = new Date().toISOString();
+  // a session's actions (and kept screenshots) from the activity between its start and `end`
+  async function fill(s, end) {
     const { list } = await db.range(s.started_at, end, { newestFirst: false, limit: 200_000 });
     s.actions = toActions(list);
     if (s.screenshots) {
@@ -72,15 +68,48 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       }
       s.captures_bytes = bytes; s.captures_until = end;
     }
+    s.count = s.actions.length;
+    return s;
+  }
+  const snapshot = ({ final = false, apps = null } = {}) => locked(async () => {
+    const st = await getState();
+    if (!st.current) return null;
+    const s = await db.get('sessions', st.current);
+    if (!s) { await setState({ current: null }); return null; }
+    const end = new Date().toISOString();
+    await fill(s, end);
     if (apps?.length) {
       s.scope = { only_apps: [...new Set([...(s.scope?.only_apps ?? []), ...apps])] };
       s.changes = [...(s.changes ?? []), { time: end, only_apps: apps }];
     }
     if (final) { s.ended_at = end; await setState({ current: null }); }
-    s.count = s.actions.length; s.saved_at = end;
+    s.saved_at = end;
     await db.put('sessions', s);
     return s;
   });
+  // A finished session again from the activity store: actions the screen reader wrote after Stop (it reads
+  // pictures well behind real time) and screen rows it relabelled. Keeps everything else (name, engagements…).
+  const refinish = (id) => locked(async () => {
+    const s = await db.get('sessions', id);
+    if (!s?.ended_at || s.imported) return s ?? null;
+    await fill(s, s.ended_at);
+    s.saved_at = new Date().toISOString();
+    await db.put('sessions', s);
+    return s;
+  });
+  // After Stop, in the background and one session at a time: let the recorder finish what it still has
+  // (the web container's screen reader drains its queue), refresh the saved session, THEN write
+  // engagements and the summary, so they see everything that was recorded.
+  let finishing = Promise.resolve();
+  const finishLater = (id) => {
+    if (!id) return finishing;
+    finishing = finishing.then(async () => {
+      try { await recorder.drain?.(); } catch (e) { log.warn(`finishing session ${id}: recorder drain failed: ${e.message}`); }
+      try { await refinish(id); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
+      svc.stopped(id);                                            // engagements + summary, in the background
+    });
+    return finishing;
+  };
   const meta = (s) => {
     const { actions, captures, ...m } = s;
     return { ...m, count: actions?.length ?? 0, screenshot_count: captures?.length ?? 0, file: `${fileBase(s)}.json`,
@@ -99,10 +128,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const st = await getState();
     if (action === 'stop') {
       const id = st.current;
-      if (st.recording) await snapshot({ final: true });
+      if (st.recording) await snapshot({ final: true });           // saved at once: Stop answers promptly
       await setState({ recording: false, current: null });
       await recorder.stopped();
-      svc.stopped(id);                                             // engagements + summary, in the background
+      finishLater(id);                                             // drain, refresh, then engagements + summary
       return;
     }
     if (action === 'restart') {
@@ -111,7 +140,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       await setState({ only: apps, saved: apps });
       return recorder.restarted(await getState());
     }
-    if (st.recording) { await snapshot({ final: true }); svc.stopped(st.current); }   // start while recording = new session
+    if (st.recording) { const prev = st.current; await snapshot({ final: true }); finishLater(prev); }   // start while recording = new session
     const only = apps ?? (mode === 'focus' ? st.saved : []);
     const s = await beginSession({ name, typing, screenshots, apps: only });
     recent.length = 0;
@@ -143,7 +172,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       if (s.id !== (await getState()).current) return s.actions ?? [];
       return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
     },
-    screens: async (start, end) => (await db.range(start, end, { limit: 60, filter: (e) => e.kind === 'screen' && !!e.text })).list,
+    screens: async (start, end, { limit = 60 } = {}) => (await db.range(start, end, { limit: Math.min(Math.max(1, Number(limit) || 60), 400), filter: (e) => e.kind === 'screen' && !!e.text })).list,
     // the newest recent picture of that platform (by the same site/app key the engagements use)
     async frames({ platform, thread }) {
       for (let i = recent.length - 1; i >= 0; i--) {
@@ -186,6 +215,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
 
   async function api(request) {
     const url = new URL(request.url), p = url.pathname, sp = url.searchParams, method = request.method;
+    const bm = method === 'POST' && p.match(/^\/api\/sessions\/([\w-]+)\/build$/);
+    if (bm && validId(bm[1]) && bm[1] !== (await getState()).current) await refinish(bm[1]).catch((e) => log.warn(`refreshing session ${bm[1]} before rebuilding failed: ${e.message}`));
     if (/^\/api\/(ai|platforms|engagement|ask)$|^\/api\/sessions\/[\w-]+\/(engagement|build)$/.test(p)) {
       const mine = await svc.api(request);
       if (mine) return mine;
@@ -270,5 +301,5 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     return json(404, { error: 'not found' });
   }
 
-  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, ai: () => svc.ai() };
+  return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, ai: () => svc.ai(), finished: () => finishing };
 }

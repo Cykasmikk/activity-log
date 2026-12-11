@@ -484,9 +484,10 @@ async function shareTick() {
   try {
     let body = null;
     if (changed) {
-      const scale = Math.min(1, 1600 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
+      // 1280 px wide at JPEG 0.65: still crisp for OCR, and a smaller picture the vision model reads faster
+      const scale = Math.min(1, 1280 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
       c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
+      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.65 });
     }
     const r = await net('/api/capture', { method: 'POST', body, headers: { 'X-SP-Viewer': '1', 'Content-Type': body ? 'image/jpeg' : 'text/plain',
       'X-AL-Title': encodeURIComponent(title), 'X-AL-Surface': surface } });
