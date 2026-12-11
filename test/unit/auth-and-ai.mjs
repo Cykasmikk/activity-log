@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createAuthProvider, safeReturn, parseCookies, groupsOf } from '../../web/auth.mjs';
-import { loadConfig } from '../../web/config.mjs';
+import { loadConfig, aiHostAllowed, isInternalHost } from '../../web/config.mjs';
 import { createAiClient, traceOnly, RETRY_STATUS, modelIds, MAX_MODELS } from '../../ai-client.mjs';
 import { createEventApi, STATE_DEFAULTS } from '../../event-api.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
@@ -692,6 +692,134 @@ try {
     const s = await startServer('prod-bad', { REGION: 'west', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt-4o' });
     ok(s.exitCode === 1 && /egress/.test(s.out) && s.out.trim().split('\n').every((l) => { try { return JSON.parse(l).level; } catch { return false; } }),
       'startup: a public AI_BASE_URL in a production region refuses to start (logged as JSON)');
+  }
+
+  // ====================================================================== Slice 3A (sweep #2): security, egress, secrets
+  // A1-04: Authorization: Basic on API routes shares the sign-in form's failure limit
+  {
+    const basic = createAuthProvider(loadConfig({ AL_PASSWORD: 'correct horse battery' }));
+    const req = (pass, ip = '10.0.0.7') => ({ socket: { remoteAddress: ip }, headers: { authorization: `Basic ${Buffer.from(`api:${pass}`).toString('base64')}` } });
+    const firsts = [];
+    for (let i = 0; i < 10; i++) firsts.push((await basic.authenticate(req(`wrong-${i}`))).status);
+    const locked = await basic.authenticate(req('correct horse battery'));
+    ok(firsts.slice(0, 9).every((s) => s === 401) && firsts[9] === 429 && locked.status === 429 && /too many/.test(locked.body) && locked.headers['Retry-After'] === '300',
+      `A1-04: 10 wrong Basic passwords lock the client out (429 + Retry-After), even the right one waits (${firsts.join(',')} → ${locked.status})`);
+    ok((await basic.authenticate(req('correct horse battery', '10.0.0.8'))).ok, 'A1-04: another client is not locked out');
+    const good = createAuthProvider(loadConfig({ AL_PASSWORD: 'correct horse battery' }));
+    for (let i = 0; i < 5; i++) await good.authenticate(req('nope'));
+    ok((await good.authenticate(req('correct horse battery'))).ok && (await good.authenticate(req('nope'))).status === 401, 'A1-04: a right password before the limit signs in and clears the count');
+  }
+
+  // A1-02: IPv6-embedded link-local, AWS IMDSv6 and metadata host names are never AI endpoints
+  {
+    const bad = ['http://[::ffff:169.254.169.254]/v1', 'http://[::ffff:a9fe:a9fe]/v1', 'http://[64:ff9b::169.254.169.254]/v1', 'http://[64:ff9b::a9fe:a9fe]/v1',
+      'http://[::169.254.169.254]/v1', 'http://[fd00:ec2::254]/v1', 'http://[fe80::1]/v1', 'http://169.254.169.254/v1',
+      'http://metadata/v1', 'http://metadata.google.internal/computeMetadata/v1', 'http://instance-data/v1', 'http://instance-data.ec2.internal/v1', 'http://ip-10-0-0-1.ec2.internal/v1', 'http://METADATA.GOOGLE.INTERNAL./v1'];
+    const refusedAll = bad.filter((u) => aiHostAllowed(u) || aiHostAllowed(u, { allowExternal: true }) || aiHostAllowed(u, { allowedHosts: [new URL(u).hostname] }));
+    ok(!refusedAll.length, `A1-02: metadata / link-local addresses refused under every policy, even allow-listed (${refusedAll.join(' ') || 'all refused'})`);
+    const good = ['http://litellm.ai.svc.cluster.local:4000/v1', 'http://litellm.corp.internal/v1', 'http://[fd00:abcd::1]/v1', 'http://10.1.2.3/v1'];
+    ok(good.every((u) => aiHostAllowed(u)) && !isInternalHost('metadata') && isInternalHost('litellm'), 'A1-02: ordinary internal endpoints are still allowed (.internal, ULA, RFC 1918, single-label services)');
+    const cfgErr = (() => { try { loadConfig({ AI_BASE_URL: 'http://[::ffff:169.254.169.254]/v1', AI_MODEL: 'm' }); return null; } catch (e) { return e; } })();
+    ok(cfgErr && /link-local/.test(JSON.stringify(cfgErr.problems ?? cfgErr.message)), 'A1-02: AI_BASE_URL at an IPv4-mapped metadata address refuses to start');
+  }
+
+  // A1-01 + A1-05: a saved key never goes to another address; the deployment key isn't frozen into the store
+  {
+    const seen = [];
+    const mk = () => http.createServer(async (rq, rs) => {
+      seen.push({ port: rq.socket.localPort, path: rq.url, auth: rq.headers.authorization ?? null });
+      for await (const _ of rq);
+      rs.writeHead(200, { 'Content-Type': 'application/json' });
+      rs.end(JSON.stringify(rq.url.endsWith('/models') ? { object: 'list', data: [{ id: 'm' }] } : { choices: [{ message: { role: 'assistant', content: '{"ok":true}' } }] }));
+    });
+    const A = mk(), B = mk();
+    const pa = await listen(A), pb = await listen(B);
+    cleanups.push(() => A.close(), () => B.close());
+    const urlA = `http://127.0.0.1:${pa}/v1`, urlB = `http://127.0.0.1:${pb}/v1`;
+    const { createAiService } = await import('../../ai-service.mjs');
+    const kvm = new Map();
+    const kv = { get: async (k) => structuredClone(kvm.get(k)), set: async (k, v) => { kvm.set(k, structuredClone(v)); } };
+    const svcWith = (key) => createAiService({ flavour: 'web', kv, log: { warn() {} }, aiDefaults: { baseUrl: urlA, apiKey: key, model: 'm', visionModel: '', local: true },
+      sessions: { get: async () => null, update: async () => {}, currentId: async () => null }, actionsOf: async () => [] });
+    const call = (svc, body) => svc.api(new Request('http://local/api/ai', { method: 'POST', body: JSON.stringify(body) })).then(async (r) => ({ status: r.status, j: await r.json() }));
+    const authOn = (port) => seen.filter((x) => x.port === port).map((x) => x.auth);
+    let svc = svcWith('sk-env-A');
+    seen.length = 0;
+    await call(svc, { listModels: true, baseUrl: urlB });
+    await call(svc, { baseUrl: urlB, model: 'm', test: true });
+    await call(svc, { baseUrl: urlB, model: 'm', apiKey: null, test: true });
+    ok(authOn(pb).length >= 3 && authOn(pb).every((a) => !a || !a.includes('sk-env-A')), `A1-01: list models, Test (no key, and apiKey:null) at another address never send the saved key (${JSON.stringify(authOn(pb))})`);
+    seen.length = 0;
+    let r = await call(svc, { baseUrl: urlB, model: 'm' });                  // Save at B, key box empty
+    await svc.api(new Request('http://local/api/ai'));                       // status check against B
+    ok(r.status === 200 && r.j.hasKey === false && authOn(pb).every((a) => !a || !a.includes('sk-env-A')) && kvm.get('ai').apiKey === '',
+      `A1-01: Save at another address with the key box empty: no key there, none stored (${JSON.stringify(authOn(pb))})`);
+    seen.length = 0;
+    r = await call(svc, { baseUrl: urlB, model: 'm', apiKey: 'sk-typed-B', test: true });
+    ok(authOn(pb).some((a) => a === 'Bearer sk-typed-B'), 'A1-01: a key typed for the new address is used there');
+    seen.length = 0;
+    await call(svc, { listModels: true, baseUrl: urlA });
+    ok(authOn(pa).every((a) => !a), 'A1-01: going back to the first address with an empty box sends no key either (it was dropped on Save)');
+
+    // A1-05: back on the deployment address, key box empty: the env key is used but not stored, so rotation works
+    kvm.clear();
+    svc = svcWith('sk-env-old');
+    r = await call(svc, { baseUrl: urlA, model: 'm', visionModel: 'm' });
+    ok(r.status === 200 && r.j.hasKey === true && !('apiKey' in kvm.get('ai')) && kvm.get('ai').visionModel === 'm', `A1-05: Save at the deployment address keeps the env key out of the store (${JSON.stringify(Object.keys(kvm.get('ai')))})`);
+    const rotated = svcWith('sk-env-rotated');                                // pod restart after the secret rotated
+    seen.length = 0;
+    await rotated.api(new Request('http://local/api/ai'));
+    ok(authOn(pa).length && authOn(pa).every((a) => a === 'Bearer sk-env-rotated'), `A1-05: after a restart the rotated AI_API_KEY is used (${JSON.stringify(authOn(pa))})`);
+    r = await call(rotated, { baseUrl: urlA, model: 'm', apiKey: 'sk-user-own' });
+    ok(kvm.get('ai').apiKey === 'sk-user-own', 'A1-05: a key typed in Settings is still kept');
+    r = await call(rotated, { baseUrl: urlA, model: 'm', apiKey: '' });
+    ok(kvm.get('ai').apiKey === '' && r.j.hasKey === false, 'A1-05: clearing the key in Settings is still kept (no key, not the env one)');
+  }
+
+  // A1-06: a 200 that isn't JSON, or a body that never finishes, is a friendly error, not a crash
+  {
+    const mode = { v: 'html' };
+    const srv = http.createServer(async (rq, rs) => {
+      for await (const _ of rq);
+      if (mode.v === 'html') { rs.writeHead(200, { 'Content-Type': 'text/html' }); return rs.end('<html><body>Proxy sign-in</body></html>'); }
+      rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.write('{"choices":[');   // headers sent, body stalls
+    });
+    const port = await listen(srv);
+    cleanups.push(() => { srv.closeAllConnections?.(); srv.close(); });
+    const c = createAiClient({ baseUrl: `http://127.0.0.1:${port}/v1`, model: 'm', retryBaseMs: 1 });
+    const e1 = await c.chat([{ role: 'user', content: 'hi' }]).then(() => null, (e) => e);
+    ok(e1?.code === 'ai_error' && /valid JSON/.test(e1.message) && !/Unexpected token/.test(e1.message), `A1-06: HTML 200 → ai_error with a plain message (${e1?.message})`);
+    mode.v = 'stall';
+    const e2 = await c.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 400 }).then(() => null, (e) => e);
+    ok(e2?.code === 'ai_off' && /too long/.test(e2.message), `A1-06: a body that times out → ai_off “took too long” (${e2?.code}: ${e2?.message})`);
+  }
+
+  // A2-07: the installable app's offline copy never keeps a sign-in page or a no-store / redirected reply
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'viewer', 'pwa-sw.js'), 'utf8');
+    const store = new Map(), handlers = {};
+    let net = null;
+    const caches = { open: async () => ({ addAll: async () => {}, put: async (k, r) => { store.set(k, await r.text()); } }), keys: async () => [], match: async (k) => (store.has(k) ? new Response(store.get(k)) : undefined) };
+    const self = { addEventListener: (t, fn) => { handlers[t] = fn; }, skipWaiting() {}, clients: { claim() {} } };
+    new Function('self', 'caches', 'fetch', 'location', src)(self, caches, (rq) => net(rq), { origin: 'https://al.example' });
+    const go = async (url, { mode = 'navigate', reply }) => {
+      net = async () => { if (!reply) throw new TypeError('offline'); return reply(); };
+      let p;
+      handlers.fetch({ request: { url, method: 'GET', mode }, respondWith: (x) => { p = x; } });
+      const r = await p; await new Promise((x) => setTimeout(x, 10)); return r;
+    };
+    const resp = (body, init = {}, extra = {}) => Object.assign(new Response(body, init), extra);
+    const basicType = { type: 'basic' };
+    await go('https://al.example/auth/signin?return=/', { reply: () => Object.defineProperty(resp('SIGN-IN PAGE', { headers: { 'Cache-Control': 'no-store' } }), 'type', { value: 'basic' }) });
+    await go('https://al.example/', { reply: () => Object.defineProperty(Object.defineProperty(resp('IDP PAGE'), 'redirected', { value: true }), 'type', { value: 'basic' }) });
+    await go('https://al.example/', { reply: () => Object.defineProperty(resp('NO-STORE APP', { headers: { 'Cache-Control': 'no-store' } }), 'type', { value: 'basic' }) });
+    ok(!store.has('/'), `A2-07: sign-in pages, redirected and no-store replies are not kept as the app (${[...store.keys()].join(',') || 'nothing kept'})`);
+    await go('https://al.example/', { reply: () => Object.defineProperty(resp('THE APP', { headers: { 'Cache-Control': 'no-cache' } }), 'type', { value: 'basic' }) });
+    const offline = await go('https://al.example/sessions', {});
+    ok(store.get('/') === 'THE APP' && (await offline.text()) === 'THE APP', 'A2-07: the app itself is kept, and an offline navigation gets it');
+    ok(/activity-log-shell-v9/.test(src) && basicType.type === 'basic', 'A2-07: the shell cache is versioned v9 (old copies are dropped on activate)');
+    const srvSrc = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8'), winSrc = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
+    ok(/st\[1\], 'no-cache'\)/.test(srvSrc) && /st\[1\], 'no-cache'\)/.test(winSrc), 'A2-07: both servers send the app shell no-cache (cacheable offline), API answers stay no-store');
   }
 } catch (e) {
   failed++;

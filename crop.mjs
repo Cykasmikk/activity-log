@@ -12,11 +12,13 @@ export const AVATAR_PX = 96;
 export async function cropJpeg(buf, { l, t, r, b }, size = AVATAR_PX) {
   const img = decode(buf, { useTArray: true, maxMemoryUsageInMB: 256, formatAsRGBA: true });
   // a little margin, then make it square around the centre
-  let x0 = l * img.width, y0 = t * img.height, x1 = r * img.width, y1 = b * img.height;
-  const side = Math.max(x1 - x0, y1 - y0) * 1.1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  x0 = Math.max(0, Math.round(cx - side / 2)); y0 = Math.max(0, Math.round(cy - side / 2));
-  x1 = Math.min(img.width, Math.round(cx + side / 2)); y1 = Math.min(img.height, Math.round(cy + side / 2));
-  const w = x1 - x0, h = y1 - y0;
+  const bx0 = l * img.width, by0 = t * img.height, bx1 = r * img.width, by1 = b * img.height;
+  // a square around the box, a little larger; near an edge it is shifted inside the picture rather than cut off, so
+  // the face stays undistorted (as the extension's canvas crop does). Only a picture smaller than the square limits it.
+  const side = Math.round(Math.min(Math.max(bx1 - bx0, by1 - by0) * 1.1, img.width, img.height));
+  const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+  const x0 = Math.max(0, Math.min(img.width - side, Math.round(cx - side / 2))), y0 = Math.max(0, Math.min(img.height - side, Math.round(cy - side / 2)));
+  const w = side, h = side;
   if (w < 8 || h < 8) throw new Error('box too small');
   const out = new Uint8Array(size * size * 4);
   // box-filter downscale (averages the source pixels behind each output pixel)

@@ -111,7 +111,12 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
         : r.status === 404 && /model/i.test(body) ? `The AI model “${vision ? vModel : model}” isn’t available there.` : `The AI model answered ${r.status}: ${body}`),
       { code: r.status === 401 || r.status === 403 ? 'ai_auth' : 'ai_error' });
     }
-    return r.json();
+    // reading the body can still time out (same deadline), and a 200 can be an HTML error page from a proxy
+    let text;
+    try { text = await r.text(); } catch (e) {
+      throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'The AI model took too long to answer.' : `Can’t reach the AI model at ${where}.`), { code: 'ai_off' });
+    }
+    try { return JSON.parse(text); } catch { throw Object.assign(new Error('The AI model’s answer wasn’t valid JSON (is the address an OpenAI-compatible endpoint?).'), { code: 'ai_error' }); }
   }
 
   // Ask for a JSON object; tolerant of models that wrap it in text or <think> blocks.

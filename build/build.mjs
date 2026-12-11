@@ -66,7 +66,7 @@ fs.writeFileSync(path.join(EXT, 'index.html'), html);
 
 // ---------------------------------------------------------------- Windows (no admin)
 const WIN = path.join(DIST, 'ActivityLog-windows'), APP = path.join(WIN, 'app');
-for (const f of ['sp-viewer.mjs', 'actions.mjs', 'sessions.mjs', 'session-format.mjs', 'features.mjs', 'appwatch.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'crop.mjs',
+for (const f of ['sp-viewer.mjs', 'actions.mjs', 'sessions.mjs', 'session-format.mjs', 'features.mjs', 'appwatch.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'crop.mjs', 'sp-support.mjs',
   'vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE',
   'start-screenpipe.ps1', 'stop-screenpipe.ps1', 'list-windows.ps1', 'pick-folder.ps1', 'watch-claude.ps1']) copy(r(f), path.join(APP, f));
 copy(r('windows/ActivityLog.ps1'), path.join(APP, 'ActivityLog.ps1'));

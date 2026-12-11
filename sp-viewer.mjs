@@ -19,6 +19,7 @@ import { createAiService, LIVE_EVERY_MS } from './ai-service.mjs';
 import { featuresFor } from './features.mjs';
 import { actionLines, engagementLines, screenHits, since } from './ask-agent.mjs';
 import { platformKeys } from './engage.mjs';
+import { createScreenSource, createRecorderHealth, mergeCaptures } from './sp-support.mjs';
 import { cropJpeg } from './crop.mjs';
 import { toActions, isSelf, cleanScreenText, isSecretField, attributeTyping, hideUnseenTyping, joinTypingChunks } from './actions.mjs';
 
@@ -283,7 +284,7 @@ function runScript(name, args = []) {
     p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${name} exited with code ${code}`))));
   });
 }
-const spUp = () => fetch(`${SP}/health`, { signal: AbortSignal.timeout(1000) }).then(() => true).catch(() => false);
+const spUp = (ms = 1000) => fetch(`${SP}/health`, { signal: AbortSignal.timeout(ms) }).then(() => true).catch(() => false);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // action: start | stop | restart (= stop, then start with a new selection: used to add or
@@ -412,9 +413,15 @@ async function saveCaptures(s, end) {
   return added;
 }
 // autosave + adopt a recorder started outside the viewer
+// The recorder counts as gone only after 3 health checks in a row fail (each waits up to 3 s): one slow answer from
+// a busy screenpipe must not end a named session (and its "Keep screenshots") and start an unnamed one.
+const health = createRecorderHealth({ downAfter: 3 });
 async function sessionTick() {
   if (busy) return;
-  const up = demo ? demo.status().recording : await spUp();
+  const answered = demo ? demo.status().recording : await spUp(3000);
+  const said = demo ? (answered ? 'up' : 'down') : health.check(answered);
+  if (said === 'unsure') return;                   // maybe a hiccup: keep the session open, check again next tick
+  const up = said === 'up';
   const cur = await sessions.getCurrent();
   if (up && !cur) {
     const a = demo ? { only: demo.status().active.only, typing: false } : await readActiveSettings();
@@ -453,6 +460,20 @@ async function actions({ start, end, only, max = 20_000 }) {
   return toActions(all.values());
 }
 
+// screen text for the AI across a whole session, and pictures for it (sp-support.mjs, same rules as event-api.mjs)
+const screenSource = createScreenSource({
+  feed: (q) => feed({ ...q, only: [] }),
+  screenpipeFrame: async (e) => {
+    const r = await sp(`/frames/${e.frame}`, { timeout: 15000 }).catch(() => null);
+    if (!r?.ok || !/jpe?g/i.test(r.headers.get('content-type') ?? '')) return null;
+    return Buffer.from(await r.arrayBuffer());
+  },
+  session: async (id) => (validId(id) ? sessions.get(id).catch(() => null) : null),
+  savedFrame: async (id, file) => { try { return await readFile(path.join(sessions.framesDir(id), path.basename(file))); } catch { return null; } },
+  enabled: () => !demo,
+});
+const screensAcross = screenSource.screens, framesFor = screenSource.frames;
+
 // ---------------------------------------------------------------- AI (ai-service.mjs, shared by every version)
 // Model settings live in viewer-settings.json (`kv`); AI_BASE_URL / AI_MODEL / AI_API_KEY / AI_VISION_MODEL
 // give defaults. Nothing is sent anywhere until a model is connected in Settings › AI model.
@@ -470,21 +491,8 @@ const svc = createAiService({
     if (s.id !== await sessions.getCurrent()) return s.actions ?? [];
     return actions({ start: s.started_at, end: new Date().toISOString(), only: s.scope?.only_apps ?? [] });
   },
-  screens: async (start, end) => (await feed({ start, end, limit: 120, only: [] })).filter((e) => e.kind === 'screen' && e.text).slice(0, 60),
-  // the newest screenpipe picture of that site/app near the moment, for profile pictures
-  async frames({ platform, thread, time }) {
-    if (demo) return [];
-    const t = Date.parse(time ?? new Date().toISOString());
-    const evs = await feed({ start: new Date(t - 3 * 60_000).toISOString(), end: new Date(t + 60_000).toISOString(), limit: 200, only: [] });
-    for (const e of evs.filter((x) => x.kind === 'screen' && x.frame != null).slice(0, 40)) {
-      const [key] = platformKeys([{ app: e.app, url: e.url, target: e.window, window: e.window }]);
-      if (key !== platform && !(thread && e.window?.includes(thread))) continue;
-      const r = await sp(`/frames/${e.frame}`, { timeout: 15000 }).catch(() => null);
-      if (!r?.ok || !/jpe?g/i.test(r.headers.get('content-type') ?? '')) continue;
-      return [{ buf: Buffer.from(await r.arrayBuffer()), time: e.time, frame: e.frame }];
-    }
-    return [];
-  },
+  screens: (start, end, opts) => screensAcross(start, end, opts),
+  frames: (q) => framesFor(q),
   askSource: () => ({
     async actions({ minutes_ago = 120, kind = 'all' }) {
       const { only } = await readActiveSettings();            // focus mode: the model only sees those apps
@@ -531,8 +539,8 @@ const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['a
   '/icons/icon-192.png': ['icons/icon-192.png', 'image/png'], '/icons/icon-512.png': ['icons/icon-512.png', 'image/png'],
   '/icons/maskable-512.png': ['icons/maskable-512.png', 'image/png'], '/icons/icon.svg': ['icons/icon.svg', 'image/svg+xml'] };
 
-const send = (res, code, body, type = 'application/json') => {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+const send = (res, code, body, type = 'application/json', cache = 'no-store') => {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
 const iso = (v, fallback) => (v && !isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : fallback);
@@ -581,21 +589,30 @@ const server = http.createServer(async (req, res) => {
       const ss = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/screenshots$/);
       if (ss && validId(ss[1])) {
         if (!demo && !(await spUp())) return send(res, 409, { error: 'Screenshots can only be copied while the recorder is running (they come from its database).' });
-        if (ss[1] === await sessions.getCurrent()) {        // the running session: just switch it on
-          const cur = await sessions.get(ss[1]); cur.screenshots = true; await sessions.save(cur);
+        if (ss[1] === await sessions.getCurrent()) {        // the running session: just switch it on (the autosave copies them)
+          const on = await locked(async () => { const cur = await sessions.get(ss[1]); if (!cur) return false; cur.screenshots = true; await sessions.save(cur); return true; });
+          if (!on) return send(res, 404, { error: 'no such session' });
           await snapshotSession().catch(() => {});
           const s2 = await sessions.get(ss[1]);
-          return send(res, 200, { ok: true, saved: s2.captures?.length ?? 0, bytes: s2.captures_bytes ?? 0 });
+          return send(res, 200, { ok: true, saved: s2?.captures?.length ?? 0, bytes: s2?.captures_bytes ?? 0 });
         }
+        // A finished session: the pictures are copied from screenpipe outside the session lock (it can take minutes),
+        // then merged into the session as it is now, under the lock, so a rename or engagement save meanwhile stays.
         const s2 = await sessions.get(ss[1]);
         if (!s2) return send(res, 404, { error: 'no such session' });
         if (s2.imported) return send(res, 409, { error: 'Imported sessions were recorded on another PC; their screenshots aren’t here.' });
-        s2.screenshots = true;
+        const copy = { ...s2, captures: [...(s2.captures ?? [])], screenshots: true };
         let added;
-        try { added = await saveCaptures(s2, s2.ended_at ?? new Date().toISOString()); }
+        try { added = await saveCaptures(copy, copy.ended_at ?? new Date().toISOString()); }
         catch (e) { return send(res, e.status === 503 ? 503 : 500, { error: e.message }); }
-        await sessions.save(s2);
-        return send(res, 200, { ok: true, added, saved: s2.captures.length, bytes: s2.captures_bytes ?? 0 });
+        const merged = await locked(async () => {
+          const fresh = await sessions.get(ss[1]);
+          if (!fresh) return null;
+          await sessions.save(mergeCaptures(fresh, copy));
+          return fresh;
+        });
+        if (!merged) return send(res, 404, { error: 'no such session' });
+        return send(res, 200, { ok: true, added, saved: merged.captures.length, bytes: merged.captures_bytes ?? 0 });
       }
       const sm = url.pathname.match(/^\/api\/sessions\/([\w-]+)$/);
       if (sm && validId(sm[1])) {                      // rename: { name }
@@ -631,7 +648,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     const st = STATIC[url.pathname];
-    if (st) return send(res, 200, await readFile(path.join(HERE, 'viewer', st[0])), st[1]);
+    // the app shell (no activity data): always revalidated, but the installable app may keep it for offline use
+    if (st) return send(res, 200, await readFile(path.join(HERE, 'viewer', st[0])), st[1], 'no-cache');
     const fm = url.pathname.match(/^\/fonts\/([\w.-]+\.woff2)$/);
     if (fm) {
       try { return send(res, 200, await readFile(path.join(HERE, 'viewer', 'fonts', fm[1])), 'font/woff2'); }
@@ -654,7 +672,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') {
         if (req.headers['x-sp-viewer'] !== '1') return send(res, 403, { error: 'forbidden' });
         if (sg[1] === await sessions.getCurrent()) return send(res, 409, { error: 'this session is still recording' });
-        return (await sessions.remove(sg[1])) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'no such session' });
+        if (!(await sessions.remove(sg[1]))) return send(res, 404, { error: 'no such session' });
+      svc.forget(sg[1]);
+      return send(res, 200, { ok: true });
       }
       if (sg[1] === await sessions.getCurrent() && url.searchParams.get('fresh') === '1') await snapshotSession().catch(() => {});
       const s = await sessions.get(sg[1]);

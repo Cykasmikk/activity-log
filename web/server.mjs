@@ -55,6 +55,14 @@ const VIEWER = path.join(HERE, '..', 'viewer');           // the shared UI (same
 // Titles that name no page (the share's own labels, a bare browser or new tab) and the host windows of virtual
 // machines / remote desktops are always replaced by the window the reader saw (event-api replaceableWindow, the
 // same rule relabelFrames uses). vm: the VM the reader saw the user working inside, stamped on the rows as in_vm.
+// The page's title for what it shares (X-AL-Title, URI-encoded): a malformed encoding is kept as sent rather than
+// failing the picture; control characters are dropped and it's cut at 200 characters without splitting one in two.
+export function shareTitle(raw) {
+  let t = String(raw ?? '');
+  try { t = decodeURIComponent(t); } catch { /* not valid percent-encoding: the raw header */ }
+  t = t.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return Array.from(t).slice(0, 200).join('').trim() || 'Shared window';
+}
 export async function relabelScreens(db, from, to, { app, window, url, vm = null } = {}) {
   if (!app || !to) return 0;
   const w = (e) => !!window && e.window !== window && replaceableWindow(e.window);
@@ -160,7 +168,7 @@ export async function startServer(cfg, {
   async function capture(request, st, { noteFrame }) {
     if (!st.recording) return json(409, { error: 'not recording' });
     lastBeat = Date.now();
-    const title = decodeURIComponent(request.headers.get('x-al-title') ?? '').slice(0, 200) || 'Shared window';
+    const title = shareTitle(request.headers.get('x-al-title'));
     const now = new Date().toISOString();
     const reader = VISION && (await events.ai()) ? VISION : null;
     if (title !== shown && !reader) {               // (with the screen reader, it names the app itself)
@@ -227,7 +235,7 @@ export async function startServer(cfg, {
 
   // ---------------------------------------------------------------- http
   const HOSTS = new Set(cfg.hosts);
-  const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SECURITY }); res.end(body); };
+  const send = (res, code, body, type = 'application/json', cache = 'no-store') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': cache, ...SECURITY }); res.end(body); };
   // the sign-in page brings its own, stricter Content-Security-Policy; everything else gets SECURITY as is
   const reply = (res, r) => { res.writeHead(r.status, { ...r.headers, ...SECURITY, ...(r.headers?.['Content-Security-Policy'] ? { 'Content-Security-Policy': r.headers['Content-Security-Policy'] } : {}) }); res.end(r.body ?? ''); };
   const internalError = (res, requestId) => send(res, 500, JSON.stringify({ error: 'internal server error', requestId }));
@@ -299,7 +307,8 @@ export async function startServer(cfg, {
         return res.end();
       }
       const st = STATIC[url.pathname];
-      if (st && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(VIEWER, st[0])), st[1]);
+      // the app shell (no activity data): always revalidated, but the installable app may keep it for offline use
+      if (st && req.method === 'GET') return send(res, 200, fs.readFileSync(path.join(VIEWER, st[0])), st[1], 'no-cache');
       const fm = req.method === 'GET' && url.pathname.match(FONT_PATH);
       if (fm) {
         const fp = path.join(VIEWER, 'fonts', fm[1]);
@@ -362,6 +371,10 @@ export async function startServer(cfg, {
         if (!done) { log.warn('shutdown: screen reader did not finish in time', { queued_pictures: VISION.stats().queued, waited_ms: left }); VISION.reset(); }
       }
       await state.get().then((st) => st.recording && snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
+      // a session stopped just before: let its post-Stop refresh (drain, refinish, finalize) finish within the grace period
+      const rest = Math.max(0, deadline - Date.now());
+      const finished = await Promise.race([events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
+      if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { waited_ms: rest });
       try { db.close(); } catch (e) { log.error('closing the database failed', { err: e }); }
       log.info('shutdown complete', { signal });
     })();

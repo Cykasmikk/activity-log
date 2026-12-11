@@ -44,13 +44,17 @@ export function screenHits(list, limit = 15) {
 
 export function dbSource(db, { engagementsNow = async () => ({ people: [], engagements: [] }) } = {}) {
   return {
+    // Newest first, without screen-text rows (they're most of the store and become no actions), then back in time
+    // order: a long window that hits the cap loses its oldest activity, never the latest.
     async actions({ minutes_ago = 120, kind = 'all' }) {
-      const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { newestFirst: false, limit: 50_000 });
-      return actionLines(toActions(list), kind);
+      const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { newestFirst: true, limit: 50_000, filter: (e) => e.kind !== 'screen' });
+      return actionLines(toActions(list.reverse()), kind);
     },
+    // every word must appear in the text, window title, app, address or VM name
     async screenText({ query = '', minutes_ago = 120, limit = 15 }) {
       const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
-      const filter = (e) => e.kind === 'screen' && e.text && (!words.length || words.every((w) => `${e.text} ${e.window ?? ''}`.toLowerCase().includes(w)));
+      const hay = (e) => [e.text, e.window, e.app, e.url, e.in_vm].filter(Boolean).join(' ').toLowerCase();
+      const filter = (e) => e.kind === 'screen' && e.text && (!words.length || words.every((w) => hay(e).includes(w)));
       const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { limit: 200, filter });
       return screenHits(list, limit);
     },

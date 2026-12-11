@@ -43,6 +43,21 @@ export function createAiService(host) {
     client ??= createAiClient({ ...c, ...(host.aiClientOptions ?? {}) });
     return client;
   }
+  // A key kept for one address is never sent to another: when Settings leaves the key box empty (no apiKey, or
+  // null) and the address changes, the new address gets no key (listing models, Test and Save alike).
+  const keyGiven = (b) => 'apiKey' in b && b.apiKey !== null;
+  function keyFor(cur, next, b) {
+    if (!keyGiven(b) && next.baseUrl !== cur.baseUrl) next.apiKey = '';
+    return next;
+  }
+  // What Save keeps. The deployment's own key (AI_API_KEY, from the secret store) is left out while it's the one in
+  // use (the deployment's address, no key typed), so a rotated secret still takes effect after a restart instead
+  // of the old key being frozen in the store. A key typed in Settings, or one cleared there, is kept as before.
+  function stored(next, b) {
+    const d = host.aiDefaults;
+    if (!keyGiven(b) && d?.baseUrl && next.baseUrl === d.baseUrl && next.apiKey === (d.apiKey ?? '')) { const { apiKey, ...rest } = next; return rest; }
+    return next;
+  }
   // withModels: also the endpoint's model list (Settings asks for it; /api/status, polled every few seconds, doesn't)
   async function aiStatus({ withModels = false } = {}) {
     const c = await config(), a = await ai();
@@ -73,9 +88,30 @@ export function createAiService(host) {
 
   // ---------------------------------------------------------------- passes over a session
   // One at a time per session: passes and the analyst's edits never overwrite each other.
+  // one chain per session; its entry goes once nothing more is queued behind it (no map growing with every session)
   const chains = new Map();
-  const queue = (id, fn) => { const p = (chains.get(id) ?? Promise.resolve()).then(fn, fn); chains.set(id, p.catch(() => {})); return p; };
+  const queue = (id, fn) => {
+    const p = (chains.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = p.catch(() => {}).finally(() => { if (chains.get(id) === tail) chains.delete(id); });
+    chains.set(id, tail);
+    return p;
+  };
   const building = new Map();          // session id -> { what, started, waiting?, error? }
+  // a failed build's error is shown until a new build (or a day goes by); at most this many sessions remember one
+  const MAX_ERRORS = 200, ERROR_TTL_MS = 864e5;
+  function failed(id, entry) {
+    building.set(id, { ...entry, at: Date.now() });
+    const errs = [...building].filter(([, b]) => b.error);
+    for (const [k, b] of errs) if (Date.now() - (b.at ?? 0) > ERROR_TTL_MS) building.delete(k);
+    for (const [k] of errs.slice(0, Math.max(0, errs.length - MAX_ERRORS))) building.delete(k);
+  }
+  const buildingOf = (id) => {
+    const b = building.get(id);
+    if (b?.error && Date.now() - (b.at ?? 0) > ERROR_TTL_MS) { building.delete(id); return null; }
+    if (!b) return null;
+    const { at, ...shown } = b;
+    return shown;
+  };
   const reruns = new Map();            // session id -> the build to run once the one in flight is done
 
   async function withState(id, fn) {
@@ -126,7 +162,7 @@ export function createAiService(host) {
         building.delete(id);
       } catch (err) {
         log.warn(`engagements (build): ${err.message}`);
-        building.set(id, { what, error: err.message });
+        failed(id, { what, error: err.message });
       }
       const r = reruns.get(id);
       if (r) { reruns.delete(id); build(id, r.what, { rescan: r.rescan }); }
@@ -154,25 +190,24 @@ export function createAiService(host) {
       const b = await request.json().catch(() => ({}));
       const okUrl = host.aiClientOptions?.validateUrl;
       const egress = () => json(400, { error: 'That address isn’t one of this deployment’s allowed AI endpoints.', code: 'ai_egress' });
+      const cur = await config();
       if (b.listModels === true) {                    // which models does this address offer? (nothing saved; no model needed)
         let probe;
-        try { probe = mergeAiSettings(await config(), { baseUrl: b.baseUrl ?? '', ...('apiKey' in b ? { apiKey: b.apiKey } : {}), model: 'list' }); }
+        try { probe = keyFor(cur, mergeAiSettings(cur, { baseUrl: b.baseUrl ?? '', ...('apiKey' in b ? { apiKey: b.apiKey } : {}), model: 'list' }), b); }
         catch (e) { return json(e.status ?? 400, { error: e.message }); }
         if (!probe.baseUrl) return json(400, { error: 'Enter the endpoint address first.' });
         if (okUrl && okUrl(probe.baseUrl) !== true) return egress();
-        // a key saved for another address is not sent to this one
-        const key = 'apiKey' in b && b.apiKey !== null ? probe.apiKey : probe.baseUrl === (await config()).baseUrl ? probe.apiKey : '';
-        return json(200, await createAiClient({ baseUrl: probe.baseUrl, apiKey: key, ...(host.aiClientOptions ?? {}) }).listModels());
+        return json(200, await createAiClient({ baseUrl: probe.baseUrl, apiKey: probe.apiKey, ...(host.aiClientOptions ?? {}) }).listModels());
       }
       let next;
-      try { next = mergeAiSettings(await config(), b); } catch (e) { return json(e.status ?? 400, { error: e.message }); }
+      try { next = keyFor(cur, mergeAiSettings(cur, b), b); } catch (e) { return json(e.status ?? 400, { error: e.message }); }
       if (okUrl && next.baseUrl && okUrl(next.baseUrl) !== true) return egress();
       if (b.test) {                                   // try it without saving
         if (!aiConfigured(next)) return json(400, { error: 'Enter the address and model first.' });
         return json(200, await createAiClient({ ...next, ...(host.aiClientOptions ?? {}) }).check());
       }
       cfg = next; client = null; seen = { at: 0, v: null };
-      await host.kv.set('ai', cfg);
+      await host.kv.set('ai', stored(next, b));
       return json(200, { ...pub(cfg), status: await aiStatus({ withModels: true }) });
     }
     if (p === '/api/platforms') {
@@ -192,12 +227,13 @@ export function createAiService(host) {
       if (!s) return json(404, { error: 'no such session' });
       const st = stateOf(s);
       return json(200, { session: id, recording: id === await host.sessions.currentId(), ended: !!s.ended_at, ...st,
-        line: engagementLine(st), building: building.get(id) ?? null, ai: !!(await ai()), version: s.engagement_version ?? 0 });
+        line: engagementLine(st), building: buildingOf(id), ai: !!(await ai()), version: s.engagement_version ?? 0 });
     }
     const m = p.match(/^\/api\/sessions\/([\w-]+)\/(engagement|build)$/);
     if (m && method === 'POST') {
       const id = m[1], b = await request.json().catch(() => ({}));
       if (m[2] === 'build') {
+        if (!(await host.sessions.get(id))) return json(404, { error: 'no such session' });
         if (!(await ai())) return json(409, { error: 'Connect an AI model in Settings first.' });
         if (id === await host.sessions.currentId()) return json(409, { error: 'The summary is written when recording stops.' });
         return json(202, { started: build(id, b.what === 'summary' ? 'summary' : 'all', { rescan: b.what !== 'summary' }) });
@@ -238,7 +274,9 @@ export function createAiService(host) {
     return { people: st.people, engagements: st.engagements.filter((e) => e.time >= start) };
   }
 
-  return { api, live, pending, stopped, build, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+  // a deleted session: forget its build state
+  const forget = (id) => { building.delete(id); reruns.delete(id); };
+  return { api, live, pending, stopped, build, forget, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
 }
 
 // engagement.actions = indexes of the session actions at the same moment (for linking back).

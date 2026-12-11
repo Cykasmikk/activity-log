@@ -68,11 +68,35 @@ const list = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boole
 
 function ipv4Parts(h) { return net.isIPv4(h) ? h.split('.').map(Number) : null; }
 const isLoopback = (h) => h === 'localhost' || h.endsWith('.localhost') || h === '[::1]' || h === '::1' || ipv4Parts(h)?.[0] === 127;
+// An IPv6 address as its eight 16-bit groups (an embedded dotted IPv4 tail included), or null.
+function ipv6Groups(v6) {
+  if (!net.isIPv6(v6)) return null;
+  let s = v6.toLowerCase().replace(/%.*$/, '');
+  const tail = s.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (tail) { const q = tail[1].split('.').map(Number); s = s.slice(0, -tail[1].length) + `${((q[0] << 8) | q[1]).toString(16)}:${((q[2] << 8) | q[3]).toString(16)}`; }
+  const [head, rest] = s.split('::');
+  const a = head ? head.split(':') : [], b = rest !== undefined && rest ? rest.split(':') : [];
+  const groups = rest === undefined ? a : [...a, ...Array(8 - a.length - b.length).fill('0'), ...b];
+  return groups.length === 8 ? groups.map((g) => parseInt(g || '0', 16)) : null;
+}
+// Cloud metadata services by name (AWS, GCP, and the bare "metadata" many clouds resolve): never an AI endpoint.
+const METADATA_HOST = /^(metadata|metadata\.google\.internal|instance-data|instance-data\.ec2\.internal|.+\.ec2\.internal)$/;
+// Link-local and cloud metadata addresses, however they're written: 169.254.0.0/16, fe80::/10, 169.254.x.x embedded
+// in IPv6 (IPv4-mapped ::ffff:a9fe:xxxx, NAT64 64:ff9b::a9fe:xxxx, IPv4-compatible ::a9fe:xxxx), AWS IMDS over
+// IPv6 (fd00:ec2::254) and the metadata host names. Checked before any "internal" allow rule.
 const isLinkLocal = (h) => {
-  const p = ipv4Parts(h);
+  const name = String(h ?? '').toLowerCase().replace(/\.$/, '');
+  if (METADATA_HOST.test(name)) return true;
+  const p = ipv4Parts(name);
   if (p) return p[0] === 169 && p[1] === 254;
-  const v6 = h.replace(/^\[|\]$/g, '');
-  return net.isIPv6(v6) && /^fe[89ab]/i.test(v6);
+  const g = ipv6Groups(name.replace(/^\[|\]$/g, ''));
+  if (!g) return false;
+  if ((g[0] & 0xffc0) === 0xfe80) return true;                                          // fe80::/10
+  if (g[0] === 0xfd00 && g[1] === 0x0ec2 && g.slice(2, 7).every((x) => x === 0) && g[7] === 0x254) return true;   // fd00:ec2::254
+  const v4 = g[6] === 0xa9fe;                                                           // 169.254 in the low 32 bits
+  if (v4 && g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) return true;   // ::ffff:169.254/112, ::169.254
+  if (v4 && g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return true;    // 64:ff9b::169.254/112
+  return false;
 };
 
 // Cluster-internal or private-network hosts: never public SaaS.

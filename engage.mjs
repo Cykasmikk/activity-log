@@ -38,7 +38,7 @@ const TAB_CHANGE = /^(navigated|viewed|window_focus)$/;
 export function platformKeys(actions) {
   const site = new Map(), tab = new Map();    // browser app -> current site; -> the current address-less tab's key
   return actions.map((a) => {
-    const app = a.app ?? '', title = a.target ?? a.window;
+    const app = appName(a.app) ?? '', title = a.target ?? a.window;
     if (a.url) { const u = cleanUrl(a.url); if (u) { site.set(app, u.site); tab.delete(app); } }
     else if (BROWSERS.test(app) && title && TAB_CHANGE.test(a.action ?? '')) {
       // the tab changed, without an address, to a web app that lives somewhere else (github.com, then a Messenger tab):
@@ -60,8 +60,10 @@ export function platformKeys(actions) {
   });
 }
 // Virtual machines and remote desktops: the host sees one window; what happened inside is only on screen.
-export const VM_APPS = /\b(hyper-?v|virtual machine connection|virtualbox(vm)?|vmware|vmconnect|vmplayer|qemu|kvm|remote desktop|parallels|citrix|vnc|novnc|guacamole|kasm|proxmox|vsphere|mstsc|msrdc|virt-viewer|remote-viewer)\b/i;
-export const isVmAction = (a) => !!(a?.vm || a?.in_vm || VM_APPS.test(a?.app ?? ''));
+export const VM_APPS = /\b(hyper-?v|virtual machine connection|virtualbox(vm)?|vmware|vmconnect|vmplayer|vmrc|qemu|kvm|remote desktop|parallels|citrix|wfica32|cdviewer|vnc\w*|novnc|tvnviewer|guacamole|kasm|proxmox|vsphere|mstsc|msrdc|virt-viewer|remote-viewer)\b/i;
+// a VM console in a browser tab (noVNC, Guacamole, Kasm, Proxmox on :8006, vSphere/ESXi web consoles, VMRC links)
+export const VM_CONSOLE_URL = /novnc|vnc\.html|guacamole|kasm|:8006\b|console=kvm|\/ui\/webconsole|vmrc/i;
+export const isVmAction = (a) => !!(a?.vm || a?.in_vm || VM_APPS.test(a?.app ?? '') || VM_APPS.test(appName(a?.app) ?? '') || VM_CONSOLE_URL.test(a?.url ?? ''));
 const keyName = (k) => (k.startsWith('app:') || k.startsWith('title:') ? k.slice(k.indexOf(':') + 1) : k);
 
 // ---------------------------------------------------------------- people
@@ -534,6 +536,10 @@ export const isOwnScreen = (s) => {
   if (EXT_HINT.test(txt)) return false;
   return /\bactivity log\b/i.test(s.window ?? '') || /\bactivity log\b/i.test(s.app ?? '');
 };
+// a picture of Activity Log itself (its window, or a page it serves on this machine): never someone else's chat
+const OWN_URL = /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i;
+export const OWN_PLATFORM = /^(localhost|127\.0\.0\.1)(:\d+)?$|\bactivity log\b/i;
+export const isOwnFrame = (f) => isOwnScreen(f ?? {}) || OWN_URL.test(String(f?.url ?? '').trim());
 export function pickScreens(screens, keys = [], { max = 10, withTime = false } = {}) {
   const list = [...(screens ?? [])].filter((s) => s?.text && String(s.text).trim() && !isOwnScreen(s))
     .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));

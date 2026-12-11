@@ -85,17 +85,20 @@ async function handlePage(m, tab) {
     case 'text': if (st.typing) return record({ ...base, action: 'text', element: String(m.element ?? '').slice(0, 120), role: m.role,
       text: m.role === 'password' ? '[redacted]' : String(m.text ?? '').slice(0, 2000), entered: !!m.entered }); return;
     case 'copy': case 'paste': if (st.typing) return record({ ...base, action: m.t, element: m.element, text: String(m.text ?? '').slice(0, 500) }); return;
-    case 'screen': return onScreen(st, tab, String(m.text ?? '').slice(0, 1500));
+    case 'screen': return onScreen(st, tab, String(m.text ?? '').slice(0, 1500), { canvas: m.canvas === true });
   }
 }
 // Visible text (and, with "Keep screenshots", a picture) of the tab you're looking at.
-async function onScreen(st, tab, text) {
+// canvas: a VM/remote-desktop console drawing on a canvas: recorded even with no (or the same) text, since the
+// picture is the only record of what happened inside it.
+async function onScreen(st, tab, text, { canvas = false } = {}) {
+  if (!canvas && !text) return;
   const w = await chrome.windows.get(tab.windowId).catch(() => null);
   if (!tab.active || !w?.focused) return;
   const f = await focusGet(), now = Date.now();
   if (now - (f.screenAt[tab.id] ?? 0) < 2000) return;      // safety net; the page script paces itself (8 s)
   f.screenAt[tab.id] = now;
-  const ev = { kind: 'screen', window: tab.title, url: httpUrl(tab.url), text };
+  const ev = { kind: 'screen', window: tab.title, url: httpUrl(tab.url), text, ...(canvas ? { canvas: true } : {}) };
   if (st.screenshots && now - f.shotAt > 3000) {
     try {
       const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 60 });
@@ -185,20 +188,25 @@ chrome.action.onClicked.addListener(openViewer);
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   // pages that were already open before install don't have the page script yet
   for (const t of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
-    chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content.js'] }).catch(() => {});
+    chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ['content.js'] }).catch(() => {});
   }
   if (reason === 'install') openViewer();
-  chrome.alarms.create('autosave', { periodInMinutes: 0.5 });
-  chrome.alarms.create('engage', { periodInMinutes: LIVE_EVERY_MS / 60_000 });
-  chrome.alarms.create('prune', { periodInMinutes: 24 * 60, delayInMinutes: 1 });
+  await ensureAlarms();
   badge((await state()).recording);
 });
 chrome.runtime.onStartup.addListener(async () => {
   const st = await state();
   badge(st.recording);
-  chrome.alarms.create('autosave', { periodInMinutes: 0.5 });
-  chrome.alarms.create('engage', { periodInMinutes: LIVE_EVERY_MS / 60_000 });
+  await ensureAlarms();
 });
+// The three alarms, each created only if it's missing (re-creating one would restart its period). Run on install,
+// on browser start and every time the service worker wakes: an alarm lost (e.g. "prune" after an update that
+// didn't go through onInstalled) comes back.
+const ALARMS = { autosave: { periodInMinutes: 0.5 }, engage: { periodInMinutes: LIVE_EVERY_MS / 60_000 }, prune: { periodInMinutes: 24 * 60, delayInMinutes: 1 } };
+async function ensureAlarms(api = chrome.alarms) {
+  for (const [name, opts] of Object.entries(ALARMS)) if (!(await api.get(name))) await api.create(name, opts);
+}
+ensureAlarms().catch(() => {});
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name === 'autosave') { if ((await state()).recording) await snapshot().catch(() => {}); }
   if (a.name === 'prune') await prune(KEEP_DAYS);

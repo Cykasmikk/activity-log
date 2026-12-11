@@ -35,6 +35,9 @@ const VM_HOSTS = [
   [/^(vmware|vmware-vmx|vmplayer)\.exe$/i, 'VMware', (t) => t.replace(/ - VMware.*$/, '') || null],
   [/^(remote-viewer|virt-viewer|virt-manager)\.exe$/i, 'QEMU/KVM', (t) => t.replace(/ - (Remote|Virt|Virtual Machine) .*$/i, '').replace(/ on QEMU\/KVM.*$/i, '') || null],
   [/^(mstsc|msrdc)\.exe$/i, 'Remote Desktop', (t) => t.replace(/ - Remote Desktop Connection$/, '') || null],
+  [/^(vncviewer|tvnviewer|tightvnc|realvnc-vncviewer|uvnc_viewer)\.exe$/i, 'VNC', (t) => t.replace(/\s+[-–—(]\s*(Tight|Real|Ultra)?VNC.*$/i, '').replace(/^VNC Viewer\s*[-–—]\s*/i, '') || null],
+  [/^(wfica32|cdviewer|selfservice)\.exe$/i, 'Citrix', (t) => t.replace(/\s+[-–—]\s+(Desktop Viewer|Citrix.*)$/i, '') || null],
+  [/^vmrc\.exe$/i, 'VMware', (t) => t.replace(/ - VMware Remote Console.*$/i, '') || null],
 ];
 export function vmOf(app, title = '') {
   for (const [re, kind, name] of VM_HOSTS) if (re.test(app ?? '')) return { kind, name: (name(title ?? '') ?? '').trim() || null };
@@ -44,9 +47,14 @@ export function vmOf(app, title = '') {
 // a VM's name as the screen reader gave it: short, trimmed, or nothing
 export const vmName = (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, 80) : undefined);
 
+// Display name for an app: raw Windows process names ("slack.exe", "vmconnect.exe") and display names ("Slack",
+// "Hyper-V") come out the same, so a platform or VM is one key whichever recorder named it.
 export function appName(a) {
   if (!a) return null;
-  return APP_NAMES[a.toLowerCase()] ?? a.replace(/\.exe$/i, '').replace(/^./, (c) => c.toUpperCase());
+  if (APP_NAMES[a.toLowerCase()]) return APP_NAMES[a.toLowerCase()];
+  const exe = /\.exe$/i.test(a) ? a : `${a}.exe`;
+  for (const [re, kind] of VM_HOSTS) if (re.test(exe)) return kind;
+  return APP_NAMES[exe.toLowerCase()] ?? a.replace(/\.exe$/i, '').replace(/^./, (c) => c.toUpperCase());
 }
 
 const TITLE_SUFFIX = /\s+[-–—]\s+(Google Chrome|Microsoft​? Edge|Mozilla Firefox|Brave|Opera|Discord|Visual Studio Code|Cursor|Notepad|Spotify Premium|Claude)$/i;

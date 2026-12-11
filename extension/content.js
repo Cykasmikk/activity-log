@@ -1,5 +1,5 @@
-// Activity Log page script: runs in each web page (top frame) and tells the extension what you
-// did there. Only active while recording. Never reads password, card or one-time-code fields:
+// Activity Log page script: runs in each web page, frames included (a VM console or web app embedded in a page is
+// an iframe), and tells the extension what you did there. Only active while recording. Never reads password, card or one-time-code fields:
 // for those it reports only that something was typed.
 (() => {
   if (window.__activityLog) return;
@@ -124,10 +124,11 @@
   }
   // At most one capture every 8 s; a change inside that window is captured when it ends.
   const GAP = 8000;
+  const TOP = window === window.top;
   let lastText = '', screenTimer = null, sentAt = 0;
   function screenSoon(ms) { if (screenTimer) return; screenTimer = setTimeout(() => { screenTimer = null; screenNow(); }, ms); }
   function screenNow() {
-    if (!on || document.hidden) return;
+    if (!on || document.hidden || !TOP) return;        // a frame's text is part of its page: only the top frame reports it
     const wait = sentAt + GAP - Date.now();
     if (wait > 0) return screenSoon(wait);
     const t = visibleText();
@@ -135,6 +136,25 @@
     lastText = t; sentAt = Date.now();
     send({ t: 'screen', text: t });
   }
+  // A VM or remote desktop console in the page (noVNC, Guacamole, Kasm, Proxmox, vSphere) draws on a <canvas> or
+  // plays a <video>: no DOM text changes while the user works in it. While one fills a good part of the view
+  // (35 %+), report the screen every GAP anyway, so the extension takes its picture (and a screen row).
+  const bigCanvas = () => {
+    const area = innerWidth * innerHeight;
+    if (!area) return false;
+    for (const el of document.querySelectorAll('canvas, video')) {
+      const b = el.getBoundingClientRect();
+      const w = Math.max(0, Math.min(b.right, innerWidth) - Math.max(b.left, 0)), h = Math.max(0, Math.min(b.bottom, innerHeight) - Math.max(b.top, 0));
+      if (w * h >= 0.35 * area && getComputedStyle(el).visibility !== 'hidden') return true;
+    }
+    return false;
+  };
+  setInterval(() => {
+    if (!on || document.visibilityState !== 'visible' || Date.now() - sentAt < GAP || !bigCanvas()) return;
+    const t = visibleText();
+    lastText = t; sentAt = Date.now();
+    send({ t: 'screen', text: t || '', canvas: true });
+  }, GAP);
   new MutationObserver(() => { if (on && !document.hidden) screenSoon(4000); })
     .observe(document.documentElement, { subtree: true, childList: true, characterData: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastText = ''; screenSoon(700); } });

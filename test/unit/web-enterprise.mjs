@@ -587,6 +587,128 @@ try {
       'DD-11: the flush is bounded by the grace period and logs the pictures left on timeout');
   }
 
+  // ---------------------------------------------------------------- Slice 3A (sweep #2): backend reliability
+  // A1-03: shutdown waits for a just-stopped session's post-Stop refresh (drain → refinish → finalized)
+  {
+    const { startServer: start } = await import('../../web/server.mjs');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let looks = 0;
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      if (/^You watch screenshots/.test(sys)) { looks++; await sleep(600); return send({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ app: 'Chrome', window: 'Teams | Dana', actions: [{ type: 'typed', target: 'Message', text: 'stopped then shut down', entered: true }] }) } }] }); }
+      send({ choices: [{ message: { role: 'assistant', content: '{}' } }] });
+    });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => ai.close());
+    const data = path.join(TMP, 'a103');
+    const cfg = loadConfig({ AL_DATA: data, AL_PORT: String(await freePortEarly()), AL_SHUTDOWN_GRACE_MS: '8000', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model' });
+    const lg = Object.fromEntries(['debug', 'info', 'warn', 'error'].map((k) => [k, () => {}])); lg.child = () => lg;
+    const app = await start(cfg, { log: lg, drainDelayMs: 0 });
+    const H = { 'x-sp-viewer': '1', host: `localhost:${app.port}` };
+    const post = (p, body, h = {}) => fetch(`http://127.0.0.1:${app.port}${p}`, { method: 'POST', headers: { ...H, ...h }, body });
+    await post('/api/recording', '{"action":"start","name":"Stop then shutdown"}', { 'content-type': 'application/json' });
+    await post('/api/capture', new Uint8Array([0xff, 0xd8, 9, 9]), { 'content-type': 'image/jpeg', 'x-al-title': 'Shared%20window' });
+    const stop = await post('/api/recording', '{"action":"stop"}', { 'content-type': 'application/json' });
+    await app.shutdown('test');                                  // right after Stop, while the reader is still draining
+    const db2 = openDb(path.join(data, 'activity-log.db'));
+    const s = (await db2.all('sessions')).find((x) => x.name === 'Stop then shutdown');
+    db2.close();
+    ok(stop.status === 200 && looks === 1 && s?.finalized === true && s.actions.some((a) => a.text === 'stopped then shut down'),
+      `A1-03: shutdown right after Stop lets the session finish refreshing (finalized=${s?.finalized}, ${s?.actions?.length ?? 0} actions)`);
+  }
+
+  // A1-08: the shared window's title header: bad encodings, control characters, emoji at the cut
+  {
+    const { shareTitle } = await import('../../web/server.mjs');
+    const long = '😀'.repeat(250);
+    ok(shareTitle('%E0%A4%A') === '%E0%A4%A' && shareTitle('100%') === '100%', 'A1-08: a malformed X-AL-Title is kept as sent, not a 500');
+    ok(shareTitle(encodeURIComponent('Inbox\u0000\u001b[31m\u007f - Outlook')) === 'Inbox [31m - Outlook' && !/[\u0000-\u001f\u007f]/.test(shareTitle('%0D%0AInjected: x')), 'A1-08: control characters are dropped');
+    const t = shareTitle(encodeURIComponent(long));
+    ok(Array.from(t).length === 200 && !/[\ud800-\udfff](?![\udc00-\udfff])/.test(t.replace(/[\ud800-\udbff][\udc00-\udfff]/g, '')), 'A1-08: cut at 200 characters without splitting an emoji');
+    ok(shareTitle(null) === 'Shared window' && shareTitle('%20%20') === 'Shared window', 'A1-08: empty or blank → "Shared window"');
+  }
+
+  // A1-07: building an unknown session is a 404; build bookkeeping doesn't grow without bound
+  {
+    const { createAiService } = await import('../../ai-service.mjs');
+    const fake = await startFakeAi();
+    cleanups.push(() => fake.close());
+    const store = new Map([['2026-12-11_10-00-00', { id: '2026-12-11_10-00-00', started_at: '2026-12-11T00:00:00.000Z', ended_at: '2026-12-11T00:10:00.000Z', actions: [] }]]);
+    let boom = false;
+    const svc = createAiService({ flavour: 'web', log: { warn() {}, error() {}, info() {}, log() {} },
+      kv: { get: async () => undefined, set: async () => {} }, aiDefaults: { baseUrl: fake.url, model: 'fake-model', local: true },
+      sessions: { get: async (id) => structuredClone(store.get(id)), update: async (id, fn) => { const s = store.get(id); if (s) fn(s); }, currentId: async () => null },
+      actionsOf: async () => { if (boom) throw new Error('boom'); return []; }, screens: async () => [], frames: async () => [] });
+    const build = (id) => svc.api(new Request(`http://local/api/sessions/${id}/build`, { method: 'POST', body: '{"what":"all"}' }));
+    const r404 = await build('2020-01-01_00-00-00');
+    ok(r404.status === 404 && (await r404.json()).error === 'no such session', 'A1-07: building a session that doesn\'t exist is 404 “no such session”');
+    const eng = async (id) => (await (await svc.api(new Request(`http://local/api/engagement?session=${id}`))).json()).building;
+    ok((await build('2026-12-11_10-00-00')).status === 202, 'A1-07: building a real one starts (202)');
+    for (let i = 0; i < 100 && (await eng('2026-12-11_10-00-00')); i++) await new Promise((r) => setTimeout(r, 20));
+    boom = true;
+    for (let i = 0; i < 230; i++) store.set(`e-${i}`, { id: `e-${i}`, started_at: '2026-12-11T00:00:00.000Z', ended_at: '2026-12-11T00:10:00.000Z', actions: [] });
+    for (let i = 0; i < 230; i++) { svc.build(`e-${i}`); await new Promise((r) => setTimeout(r, 2)); }   // 230 sessions whose build fails
+    for (let i = 0; i < 100 && !(await eng('e-229'))?.error; i++) await new Promise((r) => setTimeout(r, 20));
+    const src = fs.readFileSync(path.join(ROOT, 'ai-service.mjs'), 'utf8');
+    ok(/MAX_ERRORS = 200/.test(src) && /chains\.delete\(id\)/.test(src) && /forget = \(id\)/.test(src), 'A1-07: failed builds are capped (200) and expire; finished per-session chains are dropped; deleting a session forgets it');
+    const errs = await Promise.all([0, 100, 229].map((i) => eng(`e-${i}`).catch(() => 'n/a')));
+    ok(errs[0] == null && errs[2]?.error, `A1-07: only the newest 200 failed builds are remembered (oldest gone: ${JSON.stringify(errs[0])}, newest: ${errs[2]?.error ? 'error kept' : JSON.stringify(errs[2])})`);
+    svc.forget('e-229');
+    ok((await eng('e-229')) == null, 'A1-07: forget(id) (session deleted) drops its build state');
+  }
+
+  // A2-03 / A2-06 / A2-11 / A2-01 (Windows app helpers, sp-support.mjs)
+  {
+    const { createScreenSource, createRecorderHealth, mergeCaptures } = await import('../../sp-support.mjs');
+    // A2-03: screen text across the whole session, not its last minutes
+    const start = Date.UTC(2026, 11, 11, 0, 0), hour = 3600_000;
+    const rows = Array.from({ length: 240 }, (_, i) => ({ id: `f${i}`, kind: 'screen', time: new Date(start + i * 15_000).toISOString(), app: 'VMware', window: 'Lab', text: `t${i}` }));
+    const asked = [];
+    const feed = async ({ start: s, end: e, limit }) => { asked.push(limit); return rows.filter((x) => x.time >= s && x.time <= e).reverse().slice(0, limit); };
+    const src = createScreenSource({ feed, screenpipeFrame: async () => null, session: async () => null, savedFrame: async () => null });
+    const got = await src.screens(new Date(start).toISOString(), new Date(start + hour).toISOString(), { limit: 60 });
+    const first = Math.min(...got.map((x) => Date.parse(x.time))), last = Math.max(...got.map((x) => Date.parse(x.time)));
+    ok(got.length === 60 && first - start < 6 * 60_000 && start + hour - last < 6 * 60_000 && asked.length === 12 && got[0].time > got.at(-1).time,
+      `A2-03: Windows screen text spans the whole session in 12 slices, newest first (${got.length} rows, ${Math.round((first - start) / 60_000)}–${Math.round((last - start) / 60_000)} min)`);
+    ok((await src.screens(new Date(start).toISOString(), new Date(start + hour).toISOString(), { limit: 10 })).length === 10, 'A2-03: limit is honoured');
+    // A2-01: frames() with a session: saved JPEGs, ±30 s, just-after first, max, own screens skipped, null platform OK
+    const T = (s) => new Date(start + s * 1000).toISOString();
+    const sess = { id: '2026-12-11_00-00-00', captures: [
+      { time: T(95), app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/1', file: '1.jpg', frame: 1 },
+      { time: T(101), app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/1', file: '2.jpg', frame: 2 },
+      { time: T(100), app: 'Chrome', window: 'Activity Log', url: 'http://localhost:3040/', file: '3.jpg', frame: 3 },
+      { time: T(103), app: 'VMware', window: 'Win11-Lab - VMware Workstation', file: '4.jpg', frame: 4 },
+      { time: T(400), app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/1', file: '5.svg', frame: 5 },
+    ] };
+    const read = [];
+    const fsrc = createScreenSource({ feed: async () => [], screenpipeFrame: async () => null, session: async (id) => (id === sess.id ? sess : null),
+      savedFrame: async (id, file) => { read.push(file); return new Uint8Array([0xff, 0xd8, Number(file[0])]); } });
+    let f = await fsrc.frames({ platform: 'facebook.com', time: T(100), sessionId: sess.id, max: 2 });
+    ok(f.length === 2 && f[0].frame === 2 && f[1].frame === 1 && !read.includes('3.jpg'), `A2-01: Windows frames(): that platform's pictures within 30 s, just after first, max 2, own screens skipped (${f.map((x) => x.frame)})`);
+    f = await fsrc.frames({ platform: null, time: T(102), sessionId: sess.id, max: 2 });
+    ok(f.length === 2 && f.map((x) => x.frame).join() === '4,2', `A2-01: no platform (inside a VM): the nearest pictures of anything (${f.map((x) => x.frame)})`);
+    f = await fsrc.frames({ platform: 'linkedin.com', time: T(100), sessionId: sess.id, max: 2 });
+    ok(f.length === 2 && f.every((x) => x.frame !== 3), 'A2-01: platform not seen near then: the nearest non-own pictures');
+    ok(!(await fsrc.frames({ platform: 'facebook.com', time: T(400), sessionId: sess.id })).some((x) => x.frame === 5), 'A2-01: only JPEG screenshots go to the AI');
+    // A2-11: three missed health checks in a row before the recorder counts as gone
+    const h = createRecorderHealth({ downAfter: 3 });
+    ok([h.check(false), h.check(false), h.check(true), h.check(false), h.check(false), h.check(false)].join() === 'unsure,unsure,up,unsure,unsure,down',
+      'A2-11: one or two slow health checks keep the session; the third in a row ends it');
+    const win = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
+    ok(/spUp\(3000\)/.test(win) && /createRecorderHealth\(\{ downAfter: 3 \}\)/.test(win) && /said === 'unsure'\) return/.test(win), 'A2-11: sessionTick waits 3 s per check and uses the 3-strike rule');
+    // A2-06: screenshots copied outside the lock merge into the session as it is now
+    const fresh = { id: 'x', name: 'Renamed meanwhile', people: [{ id: 'p1' }], captures: [{ time: T(5), frame: 10, file: '10.jpg' }], captures_bytes: 100, captures_until: T(10) };
+    const copy = { captures: [{ time: T(5), frame: 10, file: '10.jpg' }, { time: T(1), frame: 9, file: '9.jpg' }, { time: T(20), frame: 11, file: '11.jpg' }], captures_bytes: 300, captures_until: T(30) };
+    const m = mergeCaptures(fresh, copy);
+    ok(m.name === 'Renamed meanwhile' && m.people.length === 1 && m.captures.map((x) => x.frame).join() === '9,10,11' && m.captures_bytes === 300 && m.captures_until === T(30) && m.screenshots === true,
+      'A2-06: “Keep screenshots” on a finished session merges into the fresh copy (a rename or engagements saved meanwhile stay)');
+    ok(/const merged = await locked\(async \(\) => \{\s*const fresh = await sessions\.get\(ss\[1\]\);\s*if \(!fresh\) return null;/.test(win) && /const on = await locked\(/.test(win),
+      'A2-06: sp-viewer saves screenshots under the session lock (404 if deleted meanwhile)');
+  }
+
   // VM-1: the screen reader drops a stale address on a tab/app change and passes the VM to relabel
   {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -679,7 +801,9 @@ try {
     r = await call('/api/ai', 'POST', { model: 'other-model', apiKey: null });
     j = JSON.parse(r.text);
     ok(r.status === 200 && j.model === 'other-model' && j.hasKey === true && !r.text.includes(SECRET), 'POST /api/ai saves; apiKey:null keeps the key, still masked');
-    ok(!JSON.stringify(await db.kv.get('ai')).includes('undefined') && (await db.kv.get('ai')).apiKey === SECRET, 'the key is kept server-side only');
+    // A1-05: the deployment's own key (AI_API_KEY) isn't copied into the store, so a rotated secret wins after a restart
+    ok(!JSON.stringify(await db.kv.get('ai')).includes('undefined') && !('apiKey' in (await db.kv.get('ai'))) && !JSON.stringify(await db.kv.get('ai')).includes(SECRET),
+      'the deployment key is used server-side but not frozen into the settings store');
   }
 
   // ---------------------------------------------------------------- the real web/server.mjs over HTTP

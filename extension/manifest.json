@@ -8,7 +8,7 @@
   "background": { "service_worker": "background.js", "type": "module" },
   "permissions": ["tabs", "storage", "unlimitedStorage", "alarms", "scripting", "favicon"],
   "host_permissions": ["<all_urls>"],
-  "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "content_scripts": [{ "matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle", "all_frames": true, "match_about_blank": true }],
   "incognito": "not_allowed",
   "minimum_chrome_version": "116"
 }

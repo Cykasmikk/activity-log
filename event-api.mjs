@@ -20,7 +20,7 @@ import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable } from './session-format.mjs';
 import { createAiService } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
-import { platformKeys, isOwnScreen } from './engage.mjs';
+import { platformKeys, isOwnScreen, isOwnFrame, OWN_PLATFORM } from './engage.mjs';
 
 export const STATE_DEFAULTS = { recording: false, only: [], saved: [], typing: false, screenshots: false, current: null };
 
@@ -33,9 +33,8 @@ const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(
 const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
 
 // Activity Log's own screens (its window, chrome, or served from this machine): never a picture of someone else's chat.
-const OWN_URL = /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i;
-const OWN_PLATFORM = /^(localhost|127\.0\.0\.1)(:\d+)?$|\bactivity log\b/i;
-export const isOwnFrame = (f) => isOwnScreen(f ?? {}) || OWN_URL.test(String(f?.url ?? '').trim());
+// (isOwnFrame / OWN_PLATFORM live in engage.mjs: the Windows app's frames() uses the same rule)
+export { isOwnFrame };
 // Window titles that say nothing about what the user is looking at, so the screen reader's reading replaces them
 // (same rule as the web container's relabelScreens): the share's own labels, a bare browser or new tab, and the
 // host window of a virtual machine or remote desktop (the guest window inside it is what the user works in).
@@ -148,6 +147,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (!s) return false;
     for (const c of s.captures ?? []) await db.del('frames', c.frame);
     await db.del('sessions', id);
+    svc.forget?.(id);
     return true;
   }
 

@@ -210,9 +210,15 @@ export function createAuthProvider(cfg, {
       async authenticate(req) {
         const authz = header(req, 'authorization');
         if (authz !== undefined) {                               // API clients and curl: HTTP Basic, as always
+          // the same per-client limit as the sign-in form: after 10 wrong passwords in 5 minutes even the right one waits
+          const k = clientOf(req), retry = { 'Retry-After': String(Math.ceil(WINDOW_MS / 1000)) };
+          if (limited(k)) return fail({ ...json(429, { error: 'too many failed sign-in attempts; try again later' }, retry) });
           const [scheme, b64] = String(authz).split(' ');
           const pass = /^basic$/i.test(scheme ?? '') ? Buffer.from(b64 ?? '', 'base64').toString().split(':').slice(1).join(':') : '';
-          if (pass && sameSecret(pass, want, compareKey)) return { ok: true, user: { sub: 'password', name: 'password user', groups: [], via: 'basic' } };
+          if (pass && pass.length <= 1024 && sameSecret(pass, want, compareKey)) { tries.delete(k); return { ok: true, user: { sub: 'password', name: 'password user', groups: [], via: 'basic' } }; }
+          failedTry(k);
+          log.info('password sign-in failed', { via: 'basic' });
+          if (limited(k)) return fail({ ...json(429, { error: 'too many failed sign-in attempts; try again later' }, retry) });
           return fail({ status: 401, headers: { 'WWW-Authenticate': BASIC_CHALLENGE }, body: '' });
         }
         const s = session(req);

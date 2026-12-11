@@ -373,4 +373,91 @@ try {
   ok(lines.some((l) => /\[VM: Win11-Lab\]/.test(l)) && !lines.some((l) => /Excel[^\n]*\[VM:/.test(l)), 'VM-4 Ask AI actionLines(): VM actions are marked');
   const hits = screenHits([{ time: T3(1), kind: 'screen', app: 'Firefox', window: 'Jira', text: 'Board TODO triage', in_vm: ' Win11-Lab ' }, { time: T3(2), kind: 'screen', app: 'Excel', window: 'Budget', text: 'Totals Q3' }]).hits;
   ok(hits[0]?.in_vm === 'Win11-Lab' && !('in_vm' in (hits[1] ?? {})), 'VM-4 Ask AI screenHits(): screen text from inside a VM says which VM');
+
+  // Sweep #2: A2-01 (.exe normalisation in platformKeys), A2-04 (browser VM consoles & VNC/Citrix/VMRC),
+  // A2-09/A2-10 (dbSource newest-first + in_vm/app/url search), A2-12 (cropJpeg shifts edge squares), sp-support.mjs.
+  {
+    const { vmOf } = await import('../../actions.mjs');
+    const { dbSource } = await import('../../ask-agent.mjs');
+    const { cropJpeg } = await import('../../crop.mjs');
+    const { createScreenSource, createRecorderHealth, mergeCaptures } = await import('../../sp-support.mjs');
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
+    const decodeJpeg = req('../../vendor/jpeg-js/decoder.js');
+
+    const kExe = platformKeys([
+      { app: 'slack.exe', action: 'viewed', target: 'Acme - Slack' },
+      { app: 'chrome.exe', action: 'viewed', target: 'Messenger | Emily M' },
+      { app: 'vmconnect.exe', action: 'viewed', target: 'Lab on HOST - Virtual Machine Connection' },
+    ]);
+    ok(kExe[0] === 'app:slack' && kExe[1] === 'title:messenger' && kExe[2] === 'app:hyper-v',
+      `A2-01 platformKeys(): raw Windows .exe names key identically to display names (${JSON.stringify(kExe)})`);
+
+    ok(isVmAction({ app: 'Chrome', target: 'Proxmox VE', url: 'https://pve.lan:8006/?console=kvm&novnc=1' })
+      && isVmAction({ app: 'Chrome', target: 'Ubuntu — Apache Guacamole', url: 'https://guac.corp/guacamole/#/client/1' })
+      && isVmAction({ app: 'vncviewer.exe' }) && isVmAction({ app: 'wfica32.exe' }) && isVmAction({ app: 'vmrc.exe' }),
+      'A2-04 isVmAction(): browser-hosted VM consoles (noVNC/Guacamole/Proxmox) and VNC/Citrix/VMRC clients detected');
+    ok(vmOf('vncviewer.exe', 'ProdBox - RealVNC Viewer')?.kind === 'VNC'
+      && vmOf('wfica32.exe', 'CorpDesktop - Citrix Viewer')?.kind === 'Citrix'
+      && vmOf('vmrc.exe', 'Win11 - VMware Remote Console')?.kind === 'VMware',
+      'A2-04 vmOf(): VNC, Citrix, and VMware Remote Console recognised');
+
+    // A2-09 & A2-10: dbSource newest-first excluding screen rows + screenText matches app/url/in_vm
+    let gotOpts = null;
+    const fakeDb = {
+      async range(s, e, opts) {
+        gotOpts = opts;
+        const rows = [
+          { time: T3(20), kind: 'input', app: 'Chrome', action: 'click', element: 'Send' },
+          { time: T3(10), kind: 'screen', app: 'Firefox', window: 'Board', url: 'https://jira.corp/board', in_vm: 'Win11-Lab', text: 'sprint backlog' },
+          { time: T3(5), kind: 'input', app: 'Chrome', action: 'window_focus', window: 'Messenger', url: 'https://messenger.com/t/1' },
+        ];
+        const filtered = opts.filter ? rows.filter(opts.filter) : rows;
+        return { list: opts.newestFirst ? filtered : [...filtered].reverse() };
+      },
+    };
+    const src = dbSource(fakeDb);
+    const actRes = await src.actions({ minutes_ago: 120 });
+    ok(gotOpts?.newestFirst === true && actRes.count >= 1, 'A2-09 dbSource.actions(): reads newest-first excluding screen rows');
+    const hitVm = await src.screenText({ query: 'Win11-Lab', minutes_ago: 120 });
+    const hitUrl = await src.screenText({ query: 'jira.corp', minutes_ago: 120 });
+    ok(hitVm.hits.length === 1 && hitUrl.hits.length === 1, 'A2-10 dbSource.screenText(): matches VM name, app, and site URL');
+
+    // A2-12: cropJpeg shifts an edge box inside image bounds so a square marker stays circular/square (not squashed)
+    const W = 200, H = 100, rgba = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, nearTop = y < 20 && x >= 80 && x < 100;
+      rgba[i] = nearTop ? 240 : 20; rgba[i + 1] = nearTop ? 40 : 20; rgba[i + 2] = nearTop ? 40 : 20; rgba[i + 3] = 255;
+    }
+    const sampleJpg = Buffer.from(encodeJpeg({ data: rgba, width: W, height: H }, 95).data);
+    // edge box at very top (t=0, b=0.1 -> 20x10 px box near y=0): side = round(20*1.1)=22, shifted to y0=0..22, x0=79..101
+    const cropped = await cropJpeg(sampleJpg, { l: 0.4, t: 0, r: 0.5, b: 0.1 }, 44);
+    const dec = decodeJpeg(cropped, { useTArray: true });
+    // red block (20x20 px inside 22x22 square) should fill ~90% of height (y < 40) AND not stretch vertically past ~95%
+    let redRows = 0;
+    for (let y = 0; y < dec.height; y++) { const idx = (y * dec.width + Math.floor(dec.width / 2)) * 4; if (dec.data[idx] > 150 && dec.data[idx + 1] < 100) redRows++; }
+    ok(dec.width === 44 && dec.height === 44 && redRows >= 34 && redRows <= 42,
+      `A2-12 cropJpeg(): edge box shifts square inside bounds without distorting aspect ratio (redRows=${redRows}/44)`);
+
+    // A2-02/03/06/11: sp-support.mjs helpers
+    const health = createRecorderHealth({ downAfter: 3 });
+    ok(health.check(false) === 'unsure' && health.check(false) === 'unsure' && health.check(false) === 'down' && health.check(true) === 'up',
+      'A2-11 createRecorderHealth(): requires 3 consecutive missed checks before declaring down');
+    const merged = mergeCaptures({ name: 'Renamed', captures: [{ frame: 1, time: T3(1) }], captures_bytes: 100, captures_until: T3(1) },
+      { name: 'Old', captures: [{ frame: 1, time: T3(1) }, { frame: 2, time: T3(2) }], captures_bytes: 250, captures_until: T3(2) });
+    ok(merged.name === 'Renamed' && merged.captures.length === 2 && merged.captures_bytes === 250,
+      'A2-06 mergeCaptures(): preserves rename while merging newly copied captures');
+    const sliceStarts = [];
+    const spSrc = createScreenSource({
+      feed: async ({ start, end }) => { sliceStarts.push(start); return [{ id: `e-${start}`, kind: 'screen', time: start, app: 'vmconnect.exe', window: 'Lab', text: `screen ${start}`, frame: 9 }]; },
+      screenpipeFrame: async () => sampleJpg,
+      session: async () => ({ id: 's1', captures: [{ time: T3(5), app: 'Chrome', window: 'Messenger', url: 'https://messenger.com/t/1', file: '1.jpg', frame: 1 }] }),
+      savedFrame: async () => sampleJpg,
+    });
+    const sc = await spSrc.screens(T3(0), new Date(Date.parse(T3(0)) + 30 * 60_000).toISOString(), { limit: 120 });
+    ok(sliceStarts.length >= 4 && sc.length >= 4, `A2-03 sp-support screens(): slices across the whole session (${sliceStarts.length} slices)`);
+    const fr = await spSrc.frames({ platform: 'messenger.com', time: T3(5), sessionId: 's1', max: 2 });
+    ok(fr.length === 1 && fr[0].frame === 1, 'A2-02 sp-support frames(): returns saved session capture matching platform');
+  }
 }
