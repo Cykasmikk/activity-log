@@ -1,5 +1,5 @@
 'use strict';
-// Activity log UI. Talks only to sp-viewer.mjs (same origin). All user data is
+// Activity log UI. Talks only to the web container's /api (web/server.mjs, same origin). All user data is
 // rendered with textContent / DOM nodes, never innerHTML.
 
 // ------------------------------------------------------------------ helpers
@@ -71,7 +71,7 @@ function applyTheme(mode = savedTheme(), palette = savedPalette()) {
   const next = currentTheme() === 'dark' ? 'light' : 'dark', btn = $('#themeBtn');
   btn.setAttribute('aria-label', `Switch to ${next} theme`); btn.title = `Switch to ${next} theme`;
   btn.querySelector('use').setAttribute('href', next === 'light' ? '#i-sun' : '#i-moon');
-  // the installed app's title bar follows the page (the extension build has no theme-color tag)
+  // the installed app's title bar (and the browser's, where it uses theme-color) follows the page
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--ground').trim());
   syncLook();
 }
@@ -475,7 +475,7 @@ function renderRecControl() {
   rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : finishing ? 'proc' : 'off');
 
   if (st.signedOut) text.textContent = 'Signed out';
-  else if (st.viewerDown) text.textContent = T('serverDown', 'Viewer server stopped — run node sp-viewer.mjs');
+  else if (st.viewerDown) text.textContent = T('serverDown', 'Can’t reach the server — trying again');
   else if (busy === 'start') text.textContent = 'Starting recorder…';
   else if (busy === 'stop') text.textContent = 'Stopping…';
   else if (busy === 'restart') text.textContent = 'Switching windows…';
@@ -537,7 +537,7 @@ async function setRecording(action, mode, apps) {
     if (action === 'start' || action === 'restart') {   // first frame can take a few seconds (longer on first ever run)
       let ok = false;
       for (let i = 0; i < 40 && !ok; i++) { await new Promise((res) => setTimeout(res, 1500)); recAction = action; await refreshStatus(); ok = S.status?.recording; }
-      if (!ok) throw new Error('the recorder didn’t report in within a minute — check %USERPROFILE%\\.screenpipe\\recorder.log.err');
+      if (!ok) throw new Error('the recording didn’t start within a minute — try again');
       const only = S.status.active?.only || [];
       if (action === 'start') statusSeen = { rec: true, id: S.status.session?.id ?? null };
       recAction = null; renderRecControl();       // it's recording: say so, and offer Stop, now (not after one more status round trip)
@@ -656,7 +656,8 @@ async function shareTick() {
 }
 
 // ---- window picker ("choose what to record", like Teams' share-a-window) ----
-// screenpipe's include list is "case-insensitive contains on app name OR window title", so:
+// (Needs a recorder that can list windows: pick_scope true. The Windows recorder at tag archive/multi-flavour
+// matched its include list as "case-insensitive contains on app name OR window title", so:)
 //  - a WINDOW is selected by its title (e.g. "ha - hands up - Notepad"); it's recorded while its
 //    title still contains that text (renaming the file / switching channel stops it),
 //  - a WHOLE APP is selected by its process name (all its windows, current and future),
@@ -1038,7 +1039,7 @@ function emptyState() {
     h('div', { class: 'empty-actions' },
       (st.demo || st.can_control) ? h('button', { class: 'btn btn-start', onclick: (e) => { e.stopPropagation(); window.scrollTo({ top: 0 }); openMenu(); } },
         h('span', { class: 'start-dot' }), 'Start recording…')
-        : h('p', {}, 'Run start-screenpipe.ps1 to begin.'),
+        : h('p', {}, 'Recording can’t be started from this page.'),
       h('button', { class: 'btn', onclick: () => openLastSession() }, icon('inbox'), 'Open last session')));
   return h('div', { class: 'empty-state' }, big('inbox'),
     h('h3', {}, S.mode === 'day' ? 'No activity recorded that day' : 'Waiting for activity…'),
@@ -1183,7 +1184,7 @@ function renderActions() {
   const list = visibleActions();
   $('#actionCount').textContent = S.actions.error ? '' : `${list.length} action${list.length === 1 ? '' : 's'}`;
   if (S.jsonView) { pre.textContent = actionJson(); }
-  if (S.actions.error) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load actions'), h('p', {}, S.actions.error === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to read.' : S.actions.error))); return; }
+  if (S.actions.error) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load actions'), h('p', {}, S.actions.error))); return; }
   if (!list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No actions in this range'), h('p', {}, S.actions.actions.length ? 'Your filters hide everything — try clearing them.' : 'Nothing you did has been recorded here yet.'))); showJump(); return; }
   let lastDay = null;
   const rows = [];
@@ -1457,8 +1458,8 @@ async function loadSessionTimeline() {
   catch (e) { if (gen === feedGen) { S.loading = false; setBanner(e.message, true); render(); } return; }
   if (gen !== feedGen) return;
   S.sessionMeta = list; setBanner();
-  // Prefer the original captures (screenshots, screen text) while screenpipe is running and still
-  // has them, limited to the apps that session recorded. Otherwise rebuild from the saved actions.
+  // Prefer the original captures (screenshots, screen text) while the recorder still has them,
+  // limited to the apps that session recorded. Otherwise rebuild from the saved actions.
   // Saved screenshots ("Keep screenshots") win: they're scoped and survive the recorder being off.
   if (list.some((s) => s.captures?.length)) {
     for (const s of list) {
@@ -1543,7 +1544,7 @@ function setBanner(msg, warn) {
   if (!msg && S.mode === 'live') { b.hidden = true; return; }
   b.className = 'banner' + (warn ? ' warn' : '');
   if (warn) {
-    b.replaceChildren(h('span', {}, icon('alert'), msg === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to show yet.' : msg),
+    b.replaceChildren(h('span', {}, icon('alert'), msg),
       h('button', { class: 'btn btn-sm', onclick: loadInitial }, 'Try again'));
     announce(b.textContent.replace(/Try again$/, ''));
   } else if (S.mode === 'day') {
@@ -1991,10 +1992,10 @@ $('#helpScrim').addEventListener('click', (e) => { if (e.target === e.currentTar
 document.addEventListener('keydown', (e) => { if (!$('#helpScrim').hidden && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeStorageHelp(); } }, true);
 
 // ------------------------------------------------------------------ flavours
-// The same UI runs as the Windows app (served by sp-viewer.mjs, installable as a PWA) and inside
-// the browser extension (served by its background worker). It never branches on the flavour:
-// status.features (built by features.mjs) says what this copy can do (caps), why not (why), and
-// the few words that differ (text). Elements that need a capability carry data-needs="<cap>".
+// The UI never branches on the flavour (today only the web container; others may be added again,
+// see features.mjs): status.features (built by features.mjs) says what this copy can do (caps),
+// why not (why), and the few words that depend on it (text). Elements that need a capability carry
+// data-needs="<cap>"; build/build.mjs refuses a comparison of the flavour by name.
 let flavourDone = null;
 function applyFlavour(f) {
   if (!f || flavourDone === JSON.stringify(f)) return;

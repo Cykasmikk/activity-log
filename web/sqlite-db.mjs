@@ -1,5 +1,5 @@
-// SQLite store for the web container, with the same interface as the extension's IndexedDB
-// store (extension/db.js), so event-api.mjs runs on either.
+// SQLite store for the web container. It implements the store interface event-api.mjs expects (the
+// browser extension's IndexedDB store at tag archive/multi-flavour implemented the same one).
 // Stores: events (by time), frames (screenshots), sessions; plus recording state.
 //
 // Multi-tenant: every row has an owner. openDb(file) returns the single-user store (owner "local"), which

@@ -1,0 +1,752 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "ul",
+   "id": "setCaps",
+   "cls": "set-caps",
+   "box": "0,0,548,950",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,0,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,10,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,11,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,14,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Websites you visit, clicks and scrolling",
+   "box": "26,9,396,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "A web page can’t see your other tabs. Share a tab or window to record what’s on it.",
+   "box": "26,29,396,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "part",
+   "box": "0,58,548,56",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Partly",
+   "box": "2,68,16,16",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,69,14,14",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-alert",
+   "box": "4,71,11,10",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Desktop apps outside the browser",
+   "box": "26,67,375,37",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Only what you share, as pictures and on-screen text; app names aren’t known.",
+   "box": "26,87,375,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "part",
+   "box": "0,116,548,56",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Partly",
+   "box": "2,126,16,16",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,127,14,14",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-alert",
+   "box": "4,129,11,10",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Choose what to record (apps, windows or sites)",
+   "box": "26,125,362,37",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "One screen, window or tab at a time, chosen in your browser’s share dialog.",
+   "box": "26,145,362,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,174,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,184,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,185,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,188,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "What you type (optional)",
+   "box": "26,183,254,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "A web page can’t see keys pressed in other windows.",
+   "box": "26,203,254,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "part",
+   "box": "0,232,548,56",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Partly",
+   "box": "2,242,16,16",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,243,14,14",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-alert",
+   "box": "4,245,11,10",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Password fields never stored",
+   "box": "26,241,413,37",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Password boxes show dots, but anything else visible on the shared screen is recorded.",
+   "box": "26,261,413,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "yes",
+   "box": "0,290,548,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Yes",
+   "box": "2,300,16,16",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,301,14,14",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-check",
+   "box": "5,305,9,7",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Text on screen (searchable)",
+   "box": "26,299,146,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "yes",
+   "box": "0,330,548,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Yes",
+   "box": "2,340,16,16",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,341,14,14",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-check",
+   "box": "5,345,9,7",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Keep screenshots with a session (optional)",
+   "box": "26,339,223,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,370,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,380,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,381,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,384,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Save screenshots after a session has ended",
+   "box": "26,379,350,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Screenshots exist only if “Keep screenshots” was ticked before recording.",
+   "box": "26,398,350,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,428,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,438,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,439,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,442,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Speech from the microphone and speakers",
+   "box": "26,437,225,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Not recorded yet.",
+   "box": "26,456,225,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,486,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,496,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,497,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,500,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "AI chat replies (Claude desktop app)",
+   "box": "26,495,191,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Shows as screen text only.",
+   "box": "26,514,191,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "yes",
+   "box": "0,544,548,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Yes",
+   "box": "2,554,16,16",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,555,14,14",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-check",
+   "box": "5,558,9,7",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Sessions: save, open, rename, delete",
+   "box": "26,553,192,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "yes",
+   "box": "0,583,548,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Yes",
+   "box": "2,593,16,16",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,594,14,14",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-check",
+   "box": "5,598,9,7",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Share sessions as files (JSON / TXT) and import them",
+   "box": "26,592,277,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,623,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,633,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,634,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,637,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Choose the folder sessions are saved in",
+   "box": "26,632,234,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Sessions are kept in the container’s data volume.",
+   "box": "26,652,234,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "yes",
+   "box": "0,681,548,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=Yes",
+   "box": "2,691,16,16",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,692,14,14",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-check",
+   "box": "5,696,9,7",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Install as an app (own window and taskbar icon)",
+   "box": "26,690,255,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,721,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,731,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,732,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,735,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Ask AI about your activity",
+   "box": "26,730,206,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Connect an AI model in Settings › AI model.",
+   "box": "26,750,206,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,779,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,789,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,790,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,793,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Engagement: people you messaged, posted to or viewed, grouped by person",
+   "box": "26,788,399,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Connect an AI model in Settings › AI model.",
+   "box": "26,808,399,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,837,548,56",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,847,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,848,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,851,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "AI summary of each session",
+   "box": "26,846,206,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Connect an AI model in Settings › AI model.",
+   "box": "26,866,206,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "li",
+   "cls": "no",
+   "box": "0,895,548,55",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|9px 2px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "cap-mark",
+   "attrs": "aria-label=No",
+   "box": "2,905,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "3,906,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "6,909,8,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Profile pictures of the people you engaged with",
+   "box": "26,904,245,37",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Connect an AI model in Settings › AI model.",
+   "box": "26,924,245,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  }
+ ],
+ "needs": []
+}

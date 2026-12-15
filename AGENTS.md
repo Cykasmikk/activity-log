@@ -7,15 +7,12 @@ secrets or group names: use the placeholders already in the repo and say what ne
 ## 1. What this repository is
 
 Activity Log records what an analyst does (apps, windows, typed/clicked steps, optional screenshots) into
-sessions, with an optional AI model for Ask AI, engagements and summaries. It ships as **four flavours that
-must stay identical** in UI, features, API answers and data format:
-
-| Flavour | Runs as | Built from |
-|---|---|---|
-| Windows app | `sp-viewer.mjs` + screenpipe recorder, in the browser | source tree |
-| Installable app (PWA) | the Windows app installed as its own window | `viewer/manifest.webmanifest`, `viewer/pwa-sw.js` |
-| Browser extension | Chrome/Edge MV3 (IndexedDB) | `extension/` + shared modules (`dist/extension`) |
-| Web container | `web/server.mjs` on SQLite, records a shared screen | `web/` + shared modules (`dist/web`, `web/Dockerfile`) |
+sessions, with an optional AI model for Ask AI, engagements and summaries. It ships as **one flavour, the web
+container**: `web/server.mjs` on SQLite, recording a screen, window or tab the analyst shares (built from `web/` +
+`viewer/` + the shared modules into `dist/web`, image from `web/Dockerfile`); browsers can install it as an app
+(PWA: `viewer/manifest.webmanifest`, `viewer/pwa-sw.js`). The Windows app (with its own PWA install) and the browser
+extension were dropped by owner decision; their last code is at git tag `archive/multi-flavour` and may be re-added
+later through the seams in rules 1–6.
 
 Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VKS/VCF, behind Istio
 (STRICT mTLS), signing in with PingIdentity (PingFederate) OIDC, using LiteLLM → vLLM, in three regions
@@ -23,32 +20,33 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 
 ## 2. Hard rules (MUST / MUST NOT)
 
-### Parity (from PARITY.md — `node build/build.mjs` enforces most of it)
+### One UI, one feature list (from PARITY.md — `node build/build.mjs` enforces most of it)
 1. **One UI.** All UI lives in `viewer/` (`index.html`, `app.js`, `style.css`). MUST NOT add UI files to `web/`
-   or `extension/` (the build fails: `WEB_ALLOWED` / `EXT_ALLOWED` in `build/build.mjs`). New non-UI files
-   in `web/` must be added to `WEB_ALLOWED`, the `dist/web` copy list in `build/build.mjs`, the `COPY` line in
-   `web/Dockerfile` **and** `.dockerignore` (`!web/<file>`), or the image build breaks.
-2. **One feature list.** What each flavour can do comes from `CAPABILITIES` in `features.mjs`. A feature one
-   flavour can't have: set it `false` with a `why`, mark its UI `data-needs="<key>"` or check `can('<key>')`.
-   MUST NOT test the flavour by name in `app.js` (the build fails).
-3. **Wording differs only through `TEXT` in `features.mjs`.** Nothing else may differ.
-4. **One API.** Every `/api/...` route `viewer/app.js` calls must be answered by `sp-viewer.mjs` (Windows) and by
-   `event-api.mjs` (extension + web container); AI routes by `ai-service.mjs`, which both use unchanged.
-5. **One data format.** Sessions go through `session-format.mjs`; a session from any flavour opens in any other.
-6. **A new screen or dialog** needs a `snap(...)` in `test/parity.mjs`.
-7. `viewer/` DOM and pixels change **only** in a UI slice the owner has approved, and only if all four flavours
-   still match: `node test/run.mjs --only parity` must report "all flavours match" (it compares the DOM, styles
-   and pixels of every snapped screen across flavours). Enterprise-only UI must be driven by data other flavours
-   never send (e.g. `status.account` from `web/server.mjs`, a `401 {"error":"not signed in"}`), never by the flavour
-   name. Text colours must stay WCAG AA (4.5:1) in light and dark; keep focus rings, `aria-*` and keyboard paths.
+   (the build fails: `WEB_ALLOWED` in `build/build.mjs`; git-ignored local files such as `web/.env` don't count).
+   New non-UI files in `web/` must be added to `WEB_MODULES` in `build/build.mjs`, the `COPY` line in
+   `web/Dockerfile` **and** `.dockerignore` (`!web/<file>`); the build checks the three stay in sync.
+2. **One feature list.** What the flavour can do comes from `CAPABILITIES` in `features.mjs`. A feature it can't
+   have: set it `false` with a `why`, mark its UI `data-needs="<key>"` or check `can('<key>')`.
+   MUST NOT test the flavour by name in `app.js` (the build fails), so a flavour can be added back.
+3. **Wording that depends on the flavour only through `TEXT` in `features.mjs`.**
+4. **One API.** Every `/api/...` route `viewer/app.js` calls must be answered by `event-api.mjs`; AI routes by
+   `ai-service.mjs` (checked at build time).
+5. **One data format.** Sessions go through `session-format.mjs`.
+6. **A new screen or dialog** needs a `snap(...)` (and an entry in `SCREENS`) in `test/ui/web-regression.mjs`.
+7. `viewer/` DOM and pixels change **only** in a UI slice the owner has approved: `node test/run.mjs --only ui`
+   compares the DOM, styles and pixels of every snapped screen with `test/baselines/web/`; an approved change
+   regenerates them with `node test/ui/web-regression.mjs --update` in the same change. Enterprise-only UI must be
+   driven by data single-user mode never sends (e.g. `status.account` from `web/server.mjs`, a
+   `401 {"error":"not signed in"}`), never by the flavour name. Text colours must stay WCAG AA (4.5:1) in light
+   and dark; keep focus rings, `aria-*` and keyboard paths.
 
 ### Code
 8. **Zero runtime npm dependencies.** Pure Node.js 22 ESM, built-ins only (`node:crypto`, `node:sqlite`,
    `node:http`, ...). `package.json` may only have `devDependencies` (the test driver `playwright-core`).
    MUST NOT add `dependencies`, bundlers, transpilers or vendored libraries (except the existing `vendor/jpeg-js`).
 9. `ai-client.mjs`, `ai-service.mjs`, `event-api.mjs`, `engage.mjs`, `ask-agent.mjs`, `actions.mjs`,
-   `session-format.mjs`, `features.mjs` run in Node **and** in the extension's service worker/page:
-   no `node:` imports, no `process`, no `Buffer` there. `ai-client.mjs` has no imports at all.
+   `session-format.mjs`, `features.mjs` stay loadable outside Node (a future browser extension reuses them):
+   no `node:` imports, no `process`, no `Buffer` there (the build checks). `ai-client.mjs` has no imports at all.
 10. **Configuration** for the web container is read **only** through `web/config.mjs` (`loadConfig`), which
     validates everything and never echoes secrets. Add a new variable there, in `.env.example`, and in the
     Kubernetes ConfigMap/ExternalSecret.
@@ -63,7 +61,7 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     throwaway keys at run time). Secrets come from the secret store via External Secrets.
 
 ### Sign-in and security
-16. Sign-in modes (`OIDC_MODE`): `none` (localhost only; what the parity tests use), `basic` (`AL_PASSWORD`),
+16. Sign-in modes (`OIDC_MODE`): `none` (localhost only; what the UI regression tests use), `basic` (`AL_PASSWORD`),
     `proxy` (trusted headers behind Istio/PingAccess), `oidc` (PingIdentity: Authorization Code + PKCE S256 for
     browsers, JWT bearer for API clients). Logic lives in `web/auth.mjs`. MUST NOT weaken token checks:
     RS256/384/512 and ES256/384/512 only (never `none`/HS*), key type must match the alg, exact `iss`,
@@ -115,7 +113,7 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     read another user's events, frames or recording state. Holding groups come only from
     `holdingGroupsOf()` / `isAdminUser()` in `web/config.mjs` (`SECURITY_GROUP_PREFIX`, `SECURITY_GROUPS`,
     `OIDC_ADMIN_GROUPS`): directory-wide groups (All-Staff) must never become data-holding groups. Single-user
-    modes (`none`, `basic`) and the other flavours stay exactly as before (owner `local`, sharing `501`).
+    modes (`none`, `basic`) stay exactly as before (owner `local`, sharing `501`).
 27. **Oracle Object Storage only through `web/s3-store.mjs`** (S3 Compatibility API, our own SigV4 on
     `node:crypto` + `fetch`; MUST NOT add an AWS/OCI SDK). Every request: path style, RFC 3986 keys, real
     `x-amz-content-sha256` (never `UNSIGNED-PAYLOAD`), every `x-amz-meta-*` header signed (lowercase keys,
@@ -128,11 +126,10 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 ## 3. Layout
 
 ```
-viewer/                 shared UI (all flavours)          features.mjs     capabilities + per-flavour wording
-event-api.mjs           shared /api (extension + web)     ai-service.mjs   AI routes (all flavours)
+viewer/                 the UI                            features.mjs     capabilities + flavour wording (TEXT)
+event-api.mjs           the /api (shared module)          ai-service.mjs   AI routes (shared module)
 ai-client.mjs           OpenAI-compatible client (retry, trace headers, egress validateUrl)
-session-format.mjs      session file format               sp-viewer.mjs    Windows app server
-extension/              browser extension recorder        windows/         Windows installer
+session-format.mjs      session file format               crop.mjs         profile-picture crops (vendor/jpeg-js)
 web/server.mjs          web container server (probes, auth gate, JSON logs, graceful shutdown)
 web/config.mjs          validated env config              web/logger.mjs   JSON logger + redaction
 web/auth.mjs            none | basic | proxy | oidc        web/sqlite-db.mjs  SQLite store (owners, forActor, S3 sync)
@@ -142,16 +139,17 @@ deploy/k8s/base         StatefulSet, Service, ConfigMap, ExternalSecret, PDB, Ne
 deploy/k8s/components/vks   VKS/VCF securityContext       deploy/k8s/overlays/{east,central,west}
 deploy/gitops/argocd    AppProject + ApplicationSet       deploy/gitops/flux   GitRepository + Kustomizations
 .gitlab-ci.yml          lint → test → security → build → deploy
-build/build.mjs         builds dist/ and enforces parity  test/              unit, flavour and parity tests
+build/build.mjs         builds dist/web + build guards    test/              unit, UI and UI-regression tests
+test/baselines/web/     UI regression baselines (DOM, styles, pixels; regenerate with --update)
 docs/jira-onboarding.md onboarding epic + stories         .env.example / .npmrc.example  templates (no secrets)
-docs/architecture.md    Mermaid diagrams (flavours, runtime, OIDC, egress, CI/GitOps, regions, security-group
+docs/architecture.md    Mermaid diagrams (runtime, OIDC, egress, CI/GitOps, regions, security-group
                         segregation, SQLite + Object Storage)                                  CHANGELOG.md  Keep a Changelog
 ```
 
 ## 4. Verify before you finish (run all; every one must exit 0)
 
 ```sh
-node build/build.mjs                          # dist/ + parity guards
+node build/build.mjs                          # dist/web + build guards
 node test/unit/engage.mjs                     # engagements, people, AI summary
 node test/unit/web-enterprise.mjs             # web container characterization, logger, config
 node test/unit/auth-and-ai.mjs                # OIDC/proxy/basic, hardened server, AI retry + egress
@@ -161,8 +159,8 @@ node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a r
 kustomize build deploy/k8s/overlays/east   > /dev/null
 kustomize build deploy/k8s/overlays/central > /dev/null
 kustomize build deploy/k8s/overlays/west   > /dev/null
-node test/run.mjs --only parity               # cross-flavour parity (needs Chromium; ~2 min)
-npm test                                      # everything (~10 min) before a merge request
+node test/run.mjs --only ui                   # web UI regression vs test/baselines/web (needs Chromium; ~1 min)
+npm test                                      # everything (~5 min) before a merge request
 ```
 
 Container check (on a developer machine; at work use Harbor):
@@ -174,10 +172,10 @@ docker run --rm --user 1000680000:0 --read-only --tmpfs /tmp --cap-drop ALL --se
 
 ## 5. Definition of done
 
-- All commands in section 4 pass; no new FAIL lines; parity reports all flavours match.
+- All commands in section 4 pass; no new FAIL lines; the UI regression suite matches its baselines.
 - No new runtime dependency, no public egress, no secret, no `console.*` in enterprise modules.
 - New behaviour has tests next to the existing ones (`test/unit/*.mjs`, registered in `test/run.mjs`).
 - New settings: `web/config.mjs` + `.env.example` + ConfigMap/ExternalSecret + overlays where regional.
-- Multi-user changes keep the single-user flavours identical (parity) and are covered in
+- Multi-user changes keep single-user mode identical (UI regression baselines) and are covered in
   `test/unit/s3-and-segregation.mjs` / `test/ui/segregation.mjs`.
 - Report honestly what you ran and what you did not (e.g. no cluster access, no real IdP).

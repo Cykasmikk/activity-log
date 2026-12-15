@@ -59,7 +59,7 @@ const find = (docs, kind, name) => docs.find((d) => d.kind === kind && (!name ||
   const sources = df.split('\n').filter((l) => /^COPY /.test(l)).flatMap((l) => l.replace(/^COPY\s+/, '').split(/\s+/).filter((t) => !t.startsWith('--')).slice(0, -1));
   const blocked = sources.filter((s) => !allowed.some((a) => s === a || (a.endsWith('/') && s.startsWith(a))));
   ok(ignore[0] === '*' && sources.length > 15 && !blocked.length, `.dockerignore lets every COPY source into the build context${blocked.length ? `: missing ${blocked.join(', ')}` : ''}`);
-  const webFiles = read('build/build.mjs').match(/for \(const f of \[([^\]]+)\]\) copy\(r\('web', f\)/)?.[1].match(/'([^']+\.mjs)'/g).map((s) => `web/${s.slice(1, -1)}`) ?? [];
+  const webFiles = read('build/build.mjs').match(/const WEB_MODULES = \[([^\]]+)\]/)?.[1].match(/'([^']+\.mjs)'/g).map((s) => `web/${s.slice(1, -1)}`) ?? [];
   ok(webFiles.length >= 6 && webFiles.every((f) => sources.includes(f)), `Dockerfile copies every web module the build ships (${webFiles.length})`);
 
   const compose = read('web/compose.yaml');
@@ -218,7 +218,7 @@ if (hasKustomize) {
   ok(images.length >= 6 && images.every((i) => i.startsWith('${HARBOR_REGISTRY}/')) && /SECURE_ANALYZERS_PREFIX: \$\{HARBOR_REGISTRY\}\//.test(code) && /TRIVY_DB_REPOSITORY: \$\{HARBOR_REGISTRY\}\//.test(code),
     `CI: all ${images.length} tool images, GitLab analyzers and Trivy DBs come from Harbor`);
   ok(/ARTIFACTORY_NPM_URL/.test(code) && /_authToken=\\\$\{ARTIFACTORY_NPM_TOKEN\}/.test(code) && /npm ci/.test(code), 'CI: npm through Artifactory, token referenced (never written to .npmrc)');
-  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only parity/.test(code), 'CI: build, all unit suites and parity run');
+  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests', 's3-and-segregation'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only ui\b/.test(code), 'CI: build, all unit suites and the web UI regression suite run');
   ok(/template: Jobs\/SAST\.gitlab-ci\.yml/.test(code) && /template: Jobs\/Secret-Detection\.gitlab-ci\.yml/.test(code) && /trivy fs/.test(code) && /trivy image --input image\.tar --exit-code 1/.test(code), 'CI: SAST, secret detection, Trivy filesystem + image CVE gate');
   ok(/\/kaniko\/executor/.test(code) && /--no-push/.test(code) && /crane push image\.tar/.test(code) && /\$\{CI_COMMIT_SHORT_SHA\}/.test(code) && /immutable/.test(code), 'CI: Kaniko build, scan before push, immutable short-SHA tag');
   ok(REGIONS.every((r) => code.includes(`deploy:${r}:`) && code.includes(`REGION: ${r}`)) && /kustomize edit set image/.test(code) && /@\$\{IMAGE_DIGEST\}/.test(code) && /\[skip ci\]/.test(code), 'CI: GitOps bump per region pins tag@digest');

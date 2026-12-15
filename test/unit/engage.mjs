@@ -377,12 +377,11 @@ try {
   ok(hits[0]?.in_vm === 'Win11-Lab' && !('in_vm' in (hits[1] ?? {})), 'VM-4 Ask AI screenHits(): screen text from inside a VM says which VM');
 
   // Sweep #2: A2-01 (.exe normalisation in platformKeys), A2-04 (browser VM consoles & VNC/Citrix/VMRC),
-  // A2-09/A2-10 (dbSource newest-first + in_vm/app/url search), A2-12 (cropJpeg shifts edge squares), sp-support.mjs.
+  // A2-09/A2-10 (dbSource newest-first + in_vm/app/url search), A2-12 (cropJpeg shifts edge squares).
   {
     const { vmOf } = await import('../../actions.mjs');
     const { dbSource } = await import('../../ask-agent.mjs');
     const { cropJpeg } = await import('../../crop.mjs');
-    const { createScreenSource, createRecorderHealth, mergeCaptures } = await import('../../sp-support.mjs');
     const { createRequire } = await import('node:module');
     const req = createRequire(import.meta.url);
     const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
@@ -442,25 +441,6 @@ try {
     ok(dec.width === 44 && dec.height === 44 && redRows >= 34 && redRows <= 42,
       `A2-12 cropJpeg(): edge box shifts square inside bounds without distorting aspect ratio (redRows=${redRows}/44)`);
 
-    // A2-02/03/06/11: sp-support.mjs helpers
-    const health = createRecorderHealth({ downAfter: 3 });
-    ok(health.check(false) === 'unsure' && health.check(false) === 'unsure' && health.check(false) === 'down' && health.check(true) === 'up',
-      'A2-11 createRecorderHealth(): requires 3 consecutive missed checks before declaring down');
-    const merged = mergeCaptures({ name: 'Renamed', captures: [{ frame: 1, time: T3(1) }], captures_bytes: 100, captures_until: T3(1) },
-      { name: 'Old', captures: [{ frame: 1, time: T3(1) }, { frame: 2, time: T3(2) }], captures_bytes: 250, captures_until: T3(2) });
-    ok(merged.name === 'Renamed' && merged.captures.length === 2 && merged.captures_bytes === 250,
-      'A2-06 mergeCaptures(): preserves rename while merging newly copied captures');
-    const sliceStarts = [];
-    const spSrc = createScreenSource({
-      feed: async ({ start, end }) => { sliceStarts.push(start); return [{ id: `e-${start}`, kind: 'screen', time: start, app: 'vmconnect.exe', window: 'Lab', text: `screen ${start}`, frame: 9 }]; },
-      screenpipeFrame: async () => sampleJpg,
-      session: async () => ({ id: 's1', captures: [{ time: T3(5), app: 'Chrome', window: 'Messenger', url: 'https://messenger.com/t/1', file: '1.jpg', frame: 1 }] }),
-      savedFrame: async () => sampleJpg,
-    });
-    const sc = await spSrc.screens(T3(0), new Date(Date.parse(T3(0)) + 30 * 60_000).toISOString(), { limit: 120 });
-    ok(sliceStarts.length >= 4 && sc.length >= 4, `A2-03 sp-support screens(): slices across the whole session (${sliceStarts.length} slices)`);
-    const fr = await spSrc.frames({ platform: 'messenger.com', time: T3(5), sessionId: 's1', max: 2 });
-    ok(fr.length === 1 && fr[0].frame === 1, 'A2-02 sp-support frames(): returns saved session capture matching platform');
   }
 }
 

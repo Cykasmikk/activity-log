@@ -870,8 +870,8 @@ try {
     const offline = await go('https://al.example/sessions', {});
     ok(store.get('/') === 'THE APP' && (await offline.text()) === 'THE APP', 'A2-07: the app itself is kept, and an offline navigation gets it');
     ok(/activity-log-shell-v9/.test(src) && basicType.type === 'basic', 'A2-07: the shell cache is versioned v9 (old copies are dropped on activate)');
-    const srvSrc = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8'), winSrc = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
-    ok(/st\[1\], 'no-cache'\)/.test(srvSrc) && /st\[1\], 'no-cache'\)/.test(winSrc), 'A2-07: both servers send the app shell no-cache (cacheable offline), API answers stay no-store');
+    const srvSrc = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
+    ok(/st\[1\], 'no-cache'\)/.test(srvSrc), 'A2-07: the server sends the app shell no-cache (cacheable offline), API answers stay no-store');
   }
 } catch (e) {
   failed++;

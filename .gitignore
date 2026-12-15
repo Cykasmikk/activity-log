@@ -1,6 +1,7 @@
 .env
 hf-cache/
-# personal activity data and local settings
+# personal activity data and local settings (sessions/, app-events/ and viewer-settings*.json were written by the
+# Windows app, now at tag archive/multi-flavour; kept ignored so local recordings can never be committed)
 sessions/
 sessions-demo/
 app-events/

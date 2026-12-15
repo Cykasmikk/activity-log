@@ -1,25 +1,24 @@
 // The /api the shared viewer UI talks to, answered from a store of recorded events.
-// Used by:  the browser extension  (IndexedDB, inside its background worker: extension/background.js)
-//           the web container      (SQLite, inside web/server.mjs)
-// so both answer every call the same way. The Windows app answers the same routes from
-// screenpipe (sp-viewer.mjs). build/build.mjs fails if a route the UI calls is missing anywhere.
+// Used by the web container (SQLite, inside web/server.mjs). It stays free of Node-only APIs so another
+// flavour (e.g. a browser extension on IndexedDB, as at tag archive/multi-flavour) can host it again.
+// build/build.mjs fails if a route the UI calls is missing.
 //
 // A host supplies:
 //   db        put/get/del/all/count(store, …), range(start, end, {limit, filter, newestFirst}),
 //             deleteBefore(time). Stores: events (by time), frames (screenshots), sessions.
 //             Optional (the web container's per-user store, web/sqlite-db.mjs forActor): sessionIdTaken(id),
 //             access(id) → { owner, owner_name, visibility, shared_groups, access }, updateSharing(id, groups).
-//             Without them (single user, extension) sessions are answered exactly as before and sharing is 501.
+//             Without them (single user) sessions are answered exactly as before and sharing is 501.
 //             Store errors carrying a status (400/403/404/409) are answered with it.
 //   state     async get() / set(partial) of { recording, only, saved, typing, screenshots, current }
-//   flavour   'extension' | 'web' (features.mjs)
+//   flavour   'web' (a key of FLAVOURS in features.mjs)
 //   kv        { get(name), set(name, value) }: per-install settings (AI model, platform list)
 //   recorder  { name, started(st), stopped(), restarted(st), windows(), storage() } — the parts
 //             that depend on how this flavour records. Optional: capture(request, state, api) answers
 //             /api/capture (pictures sent by a page sharing its screen), sharing(), reader() for status.
 //   crop      optional (buf, box) → jpeg: cuts profile pictures out of screenshots
 //   aiDefaults, featureOpts   optional, passed to ai-service.mjs
-// AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs, shared with the Windows app.
+// AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs.
 import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable } from './session-format.mjs';
 import { createAiService, withProcessing } from './ai-service.mjs';
@@ -37,7 +36,7 @@ const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(
 const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
 
 // Activity Log's own screens (its window, chrome, or served from this machine): never a picture of someone else's chat.
-// (isOwnFrame / OWN_PLATFORM live in engage.mjs: the Windows app's frames() uses the same rule)
+// (isOwnFrame / OWN_PLATFORM live in engage.mjs)
 export { isOwnFrame };
 // Window titles that say nothing about what the user is looking at, so the screen reader's reading replaces them
 // (same rule as the web container's relabelScreens): the share's own labels, a bare browser or new tab, and the
@@ -212,7 +211,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     for (const f of await db.all('frames')) if (!keep.has(f.id) && f.time < cutoff) await db.del('frames', f.id);
   }
 
-  // ---------------------------------------------------------------- AI (shared with the Windows app)
+  // ---------------------------------------------------------------- AI (ai-service.mjs)
   // Recent pictures (not kept unless "Keep screenshots" is on), for profile pictures.
   const recent = [];
   // Pictures for the AI to look at (profile pictures, sent messages read off chat bubbles):

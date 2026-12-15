@@ -1,0 +1,172 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "nav",
+   "cls": "side-nav",
+   "attrs": "aria-label=Views",
+   "box": "0,0,232,208",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|10px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "id": "viewSeg",
+   "cls": "nav-list",
+   "attrs": "aria-label=View",
+   "box": "10,10,212,188",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "nav-btn",
+   "attrs": "title=Timeline",
+   "box": "10,10,212,36",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "20,20,17,17",
+   "style": "13px|600|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-clock",
+   "box": "22,22,13,13",
+   "style": "13px|600|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "nav-label",
+   "text": "Timeline",
+   "box": "47,20,49,16",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "nav-btn",
+   "attrs": "title=Actions",
+   "box": "10,48,212,36",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "20,58,17,17",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-list",
+   "box": "23,61,11,9",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "nav-label",
+   "text": "Actions",
+   "box": "47,58,42,16",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "nav-btn",
+   "attrs": "title=Sessions",
+   "box": "10,86,212,36",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "20,96,17,17",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-folder",
+   "box": "22,99,13,10",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "nav-label",
+   "text": "Sessions",
+   "box": "47,96,50,16",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "nav-btn",
+   "attrs": "title=Engagement",
+   "box": "10,124,212,36",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "20,134,17,17",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-users",
+   "box": "22,136,13,11",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "nav-label",
+   "text": "Engagement",
+   "box": "47,134,72,16",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "nav-btn",
+   "attrs": "title=AI summary",
+   "box": "10,162,212,36",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "20,172,17,17",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "23,174,12,13",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "nav-label",
+   "text": "AI summary",
+   "box": "47,172,68,16",
+   "style": "13px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  }
+ ],
+ "needs": []
+}

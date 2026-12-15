@@ -1,68 +1,50 @@
-# Keeping the flavours the same
+# Keeping the UI consistent
 
-Activity Log ships as:
+Activity Log ships as one flavour: the **web container** (`web/server.mjs` on SQLite, a Docker image you open in
+any browser and can install as an app; it records a screen, window or tab you share). The Windows app and the
+browser extension were dropped; their last code is at git tag `archive/multi-flavour`, and the seams below are kept
+so a flavour can be added again without touching the UI.
 
-| Flavour | What it is | Built from |
-|---|---|---|
-| **Windows app** | Local server (`sp-viewer.mjs`) + screenpipe recorder, opened in the browser | source tree |
-| **Installable app (PWA)** | The Windows app installed as its own window | same server, `viewer/manifest.webmanifest` |
-| **No-admin Windows install** | The Windows app copied into your user profile by PowerShell | `dist/ActivityLog-windows` |
-| **Browser extension** | Records this browser only; its background worker serves the same `/api` | `dist/extension` |
-| **Web container** | Docker image you open in any browser; records a screen, window or tab you share | `web/`, `dist/web` |
+**Rule: a change is finished only when `npm test` passes.** It builds the container, runs the unit and UI suites,
+then drives every screen and dialog and requires each to match its committed baseline in `test/baselines/web/`
+element for element (structure, text, computed styles, position) and pixel for pixel.
 
-**Rule: a change is finished only when `npm test` passes.** It builds every flavour, tests each
-one, then opens the same session file in all of them and requires the screens to match element
-for element and pixel for pixel.
+## The seams that stay
 
-## How the flavours stay the same
-
-1. **One UI.** `viewer/index.html`, `app.js` and `style.css` are used by every flavour unchanged.
-   The build fails if UI files appear in `extension/` or `web/`, or if the extension's page differs from
-   `viewer/index.html` by more than its three loader lines.
-2. **One feature list.** `features.mjs` says what each flavour can do (`CAPABILITIES`) and the few
-   words that differ (`TEXT`: a browser has *sites and tabs*, not *apps and windows*). The UI reads
-   it from `/api/status` and never checks which flavour it is: the build fails if `app.js`
-   compares the flavour by name.
-3. **One API.** Every `/api/...` route the UI calls must be answered by `sp-viewer.mjs` (Windows,
-   from screenpipe) and by `event-api.mjs` (checked at build time). `event-api.mjs` is one
-   implementation shared by the extension (IndexedDB) and the web container (SQLite), so those two
-   can't answer differently; each adds only how it records.
-4. **One AI.** Settings, Ask AI, Engagement and AI summary are `ai-service.mjs`, used unchanged by
-   `sp-viewer.mjs` and `event-api.mjs`; each flavour only says where its data and pictures come from.
-   Whether they're on depends on a model being connected, never on the flavour.
-5. **One data format.** Sessions use `session-format.mjs` everywhere, so a session from any
-   flavour opens in any other.
+1. **One UI.** `viewer/index.html`, `app.js` and `style.css`. The build fails if files other than the server's
+   appear in `web/` (git-ignored local files such as `web/.env` are not shipped and don't count).
+2. **One feature list.** `features.mjs` says what the flavour can do (`CAPABILITIES`) and the few words that depend
+   on how it records (`TEXT`). The UI reads it from `/api/status` and never checks which flavour it is: the build
+   fails if `app.js` compares the flavour by name. Use `can('<key>')` or `data-needs="<key>"`.
+3. **One API.** Every `/api/...` route the UI calls must be answered by `event-api.mjs` (checked at build time); AI
+   routes by `ai-service.mjs`.
+4. **Shared modules stay browser-safe.** `actions`, `ai-client`, `ai-service`, `event-api`, `engage`, `ask-agent`,
+   `session-format` and `features` have no `node:` imports, no `process`, no `Buffer` (checked at build time), so a
+   future extension can load them again.
+5. **One data format.** Sessions go through `session-format.mjs`.
 
 ## Adding or changing something
 
-- **A feature every flavour can have:** build it in `viewer/`, `sp-viewer.mjs` and `event-api.mjs`. Done.
-- **A feature one flavour can't have:** add it to `CAPABILITIES` in `features.mjs` with `false` and
-  a `why` for that flavour, and put `data-needs="<key>"` on its UI (or check `can('<key>')` in
-  `app.js`). It then shows in Settings › *What this version can do* with the reason, the same way
-  in every flavour.
-- **Wording that must differ:** add it to `TEXT` in `features.mjs`: an element selector, or
-  `msg:<id>` used through `T('<id>', 'default')` in `app.js`. Nothing else may differ.
-- **A new screen or dialog:** add a `snap(...)` for it in `test/parity.mjs` so it's compared too.
+- **A feature:** build it in `viewer/` and `event-api.mjs` (or `ai-service.mjs`).
+- **A feature the flavour can't have (yet):** add it to `CAPABILITIES` with `false` and a `why`, and put
+  `data-needs="<key>"` on its UI (or check `can('<key>')`). It shows in Settings › *What this version can do*.
+- **A new screen or dialog:** add a `snap(...)` for it (and its name to `SCREENS`) in `test/ui/web-regression.mjs`,
+  then `node test/ui/web-regression.mjs --update` and commit the new baseline.
+- **A UI change that is meant to happen:** regenerate the baselines with `--update` in the same change and check the
+  new PNGs/JSON in the diff. Only in a UI slice the owner has approved.
+- **Adding a flavour back:** see the comment at the top of `features.mjs`.
 
 ## Commands
 
 ```
 npm install                      # once: the test driver (playwright-core)
 npx playwright-core install chromium chromium-headless-shell   # once, if no Chromium is installed
-npm run build                    # dist/: extension + Windows install, with the parity checks
-npm test                         # everything (about 10 minutes)
-npm run test:parity              # build checks + cross-flavour comparison only (about 2 minutes)
-node test/run.mjs --keep         # keep test/.out: logs, snapshots, screenshots of every flavour
+npm run build                    # dist/web, with the build guards
+npm test                         # everything (about 5 minutes)
+npm run test:ui                  # build guards + web UI regression only (about 1 minute; alias: --only parity)
+node test/run.mjs --update       # rewrite test/baselines/web/ from the current UI
+node test/run.mjs --keep         # keep test/.out: logs, snapshots, screenshots
 ```
 
-When the comparison fails it prints the first differing elements (text, style or position) and
-the two screenshot paths in `test/.out/parity/<flavour>/`.
-
-## What the comparison does not cover
-
-- The app bar's recording status (depends on the machine running the tests, not the flavour).
-- Recording itself, which is different by nature (screenpipe vs the browser). Each recorder has
-  its own tests (`test/flavours/`, `test/ui/`), and both must produce the same action types
-  (`toActions` in `actions.mjs` is shared).
-- Running the PowerShell installer: run `windows/Install-ActivityLog.ps1` with `-InstallDir` /
-  `-DataDir` pointing at a test folder when the installer changes.
+When the comparison fails it prints the first differing elements (text, style or position) and the baseline and
+current screenshot paths (`test/.out/web-regression/`).

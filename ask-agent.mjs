@@ -1,8 +1,7 @@
 // "Ask AI about your activity", the same agent in every flavour. The model (ai-client.mjs) calls
 // tools; a flavour supplies where their answers come from:
 //   source = { actions({minutes_ago, kind}), screenText({query, minutes_ago, limit}), engagements({minutes_ago, person}) }
-// dbSource(db) is that source for backends that keep events themselves (extension, web container);
-// the Windows app builds one from screenpipe (sp-viewer.mjs).
+// dbSource(db) is that source for backends that keep events themselves (the web container).
 import { toActions, cleanScreenText, vmName } from './actions.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer

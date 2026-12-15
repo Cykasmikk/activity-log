@@ -1,0 +1,126 @@
+{
+ "flavour": "web",
+ "storage": "server",
+ "ask": false,
+ "ai": false,
+ "caps": {
+  "record_browser": false,
+  "record_desktop": "partly",
+  "pick_scope": "partly",
+  "typing": false,
+  "password_safe": "partly",
+  "screen_text": true,
+  "screenshots": true,
+  "save_shots_later": false,
+  "audio": false,
+  "ai_chat": false,
+  "sessions": true,
+  "share": true,
+  "choose_folder": false,
+  "install_app": true,
+  "ask": false,
+  "engagement": false,
+  "ai_summary": false,
+  "profile_pictures": false
+ },
+ "why": {
+  "record_browser": "A web page can’t see your other tabs. Share a tab or window to record what’s on it.",
+  "record_desktop": "Only what you share, as pictures and on-screen text; app names aren’t known.",
+  "pick_scope": "One screen, window or tab at a time, chosen in your browser’s share dialog.",
+  "typing": "A web page can’t see keys pressed in other windows.",
+  "password_safe": "Password boxes show dots, but anything else visible on the shared screen is recorded.",
+  "save_shots_later": "Screenshots exist only if “Keep screenshots” was ticked before recording.",
+  "audio": "Not recorded yet.",
+  "ai_chat": "Shows as screen text only.",
+  "choose_folder": "Sessions are kept in the container’s data volume.",
+  "ask": "Connect an AI model in Settings › AI model.",
+  "engagement": "Connect an AI model in Settings › AI model.",
+  "ai_summary": "Connect an AI model in Settings › AI model.",
+  "profile_pictures": "Connect an AI model in Settings › AI model."
+ },
+ "text": {
+  "#startMenu [data-mode=\"all\"] b": "Share and record…",
+  "#startMenu [data-mode=\"all\"] small": "Pick a screen, window or tab in your browser’s share dialog",
+  "#shotsOpt + span small": "Keeps a picture of what you share each time it changes, so you can review it later. Screenshots show private messages too and use disk space (very roughly 5–25 MB per hour).",
+  "#settingsSub": "Stored in the container.",
+  "#setBrowser .set-help": "In the container’s data volume (/data), on the machine running it. Nothing is sent anywhere else. Use JSON on a session in the Sessions tab to keep a copy as a file.",
+  "msg:deleteSession": "It is removed from the container, with its screenshots. This can’t be undone.",
+  "msg:serverDown": "Can’t reach the server — trying again",
+  ".tag-local@title": "Recordings stay in this deployment’s storage, not in a public cloud"
+ },
+ "capture": "screen-share",
+ "list": [
+  {
+   "key": "record_browser",
+   "label": "Websites you visit, clicks and scrolling"
+  },
+  {
+   "key": "record_desktop",
+   "label": "Desktop apps outside the browser"
+  },
+  {
+   "key": "pick_scope",
+   "label": "Choose what to record (apps, windows or sites)"
+  },
+  {
+   "key": "typing",
+   "label": "What you type (optional)"
+  },
+  {
+   "key": "password_safe",
+   "label": "Password fields never stored"
+  },
+  {
+   "key": "screen_text",
+   "label": "Text on screen (searchable)"
+  },
+  {
+   "key": "screenshots",
+   "label": "Keep screenshots with a session (optional)"
+  },
+  {
+   "key": "save_shots_later",
+   "label": "Save screenshots after a session has ended"
+  },
+  {
+   "key": "audio",
+   "label": "Speech from the microphone and speakers"
+  },
+  {
+   "key": "ai_chat",
+   "label": "AI chat replies (Claude desktop app)"
+  },
+  {
+   "key": "sessions",
+   "label": "Sessions: save, open, rename, delete"
+  },
+  {
+   "key": "share",
+   "label": "Share sessions as files (JSON / TXT) and import them"
+  },
+  {
+   "key": "choose_folder",
+   "label": "Choose the folder sessions are saved in"
+  },
+  {
+   "key": "install_app",
+   "label": "Install as an app (own window and taskbar icon)"
+  },
+  {
+   "key": "ask",
+   "label": "Ask AI about your activity"
+  },
+  {
+   "key": "engagement",
+   "label": "Engagement: people you messaged, posted to or viewed, grouped by person"
+  },
+  {
+   "key": "ai_summary",
+   "label": "AI summary of each session"
+  },
+  {
+   "key": "profile_pictures",
+   "label": "Profile pictures of the people you engaged with"
+  }
+ ]
+}

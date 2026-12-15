@@ -58,7 +58,7 @@ export function traceOnly(h) {
   return out;
 }
 
-// Options beyond the saved settings (all optional; the extension and Windows app pass none):
+// Options beyond the saved settings (all optional):
 //   traceHeaders  object, or function returning one: trace headers sent with every call (allow-listed names only)
 //   validateUrl   (url) => boolean: refuse to call an address the deployment's egress policy doesn't allow
 //   retries       extra tries on 429/502/503/504 (default 2, at most 2); never on any other answer
