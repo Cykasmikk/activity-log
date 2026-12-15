@@ -9,23 +9,16 @@
   },
   {
    "d": 1,
-   "tag": "input",
-   "attrs": "aria-label=Select Parity fixture",
-   "box": "18,25,16,16",
-   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|0px"
-  },
-  {
-   "d": 1,
    "tag": "div",
    "cls": "sess-main",
-   "box": "48,12,662,42",
+   "box": "14,12,696,42",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 2,
    "tag": "div",
    "cls": "sess-title",
-   "box": "48,12,662,21",
+   "box": "14,12,696,21",
    "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -33,7 +26,7 @@
    "tag": "span",
    "cls": "nm",
    "text": "Parity fixture",
-   "box": "48,12,79,21",
+   "box": "14,12,79,21",
    "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -41,7 +34,7 @@
    "tag": "span",
    "cls": "badge-imp",
    "text": "Imported",
-   "box": "135,14,56,18",
+   "box": "101,14,56,18",
    "style": "10.5px|600|rgb(216, 235, 233)|rgb(19, 64, 64)|rgb(216, 235, 233)|1px 7px|9px"
   },
   {
@@ -50,14 +43,14 @@
    "cls": "sess-sub",
    "text": "Friday 20 November 10:10 am · 30 min · 16 actions · Chrome, Claude · typing ·",
    "attrs": "title=2026-11-20_10-10-00_parity-fixture.json",
-   "box": "48,36,662,18",
+   "box": "14,36,696,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "code",
    "text": "2026-11-20_10-10-00",
-   "box": "439,39,121,13",
+   "box": "405,39,121,13",
    "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -135,7 +128,7 @@
    "d": 2,
    "tag": "button",
    "cls": "btn btn-sm",
-   "attrs": "title=Delete this session’s files aria-label=Delete Parity fixture",
+   "attrs": "title=Delete this session for good aria-label=Delete Parity fixture",
    "box": "980,19,35,28",
    "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
   },

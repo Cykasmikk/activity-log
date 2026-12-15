@@ -10,6 +10,8 @@
 //                                     the owner shared it with; write/delete/share: owner or admin only (403)
 //   frames by id                      the actor's own, or one a readable session of the frame's owner shows
 // Sessions are private to their owner until shared (updateSharing). Not readable = undefined (no existence leak).
+// deleteSession(id) is the hard delete: the session, its owner's activity and screenshots in its window (never anyone
+// else's), its Object Storage copy; audienceOf(id) (root store) says who may read a session, for the live push.
 //
 // Hybrid storage: with { s3 } (web/s3-store.mjs) ended, finalized or shared sessions are copied, with their kept
 // frames, to Oracle Object Storage in the background (flushS3() waits for that); deleting deletes there too;
@@ -111,11 +113,14 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     evAsc: q('SELECT data FROM events WHERE owner = ? AND time >= ? AND time <= ? ORDER BY time ASC, id ASC'),
     evDesc: q('SELECT data FROM events WHERE owner = ? AND time >= ? AND time <= ? ORDER BY time DESC, id DESC'),
     evBefore: q('DELETE FROM events WHERE owner = ? AND time < ?'),
+    evWindowDel: q('DELETE FROM events WHERE owner = ? AND time >= ? AND time <= ?'),
     frPut: q('INSERT INTO frames (id, time, size, type, blob, owner) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET time = excluded.time, size = excluded.size, type = excluded.type, blob = excluded.blob WHERE frames.owner = excluded.owner'),
     frInsertIgnore: q('INSERT OR IGNORE INTO frames (id, time, size, type, blob, owner) VALUES (?, ?, ?, ?, ?, ?)'),
     frGet: q('SELECT id, time, size, type, blob, owner FROM frames WHERE id = ?'),
     frDel: q('DELETE FROM frames WHERE id = ? AND owner = ?'),
     frDelAny: q('DELETE FROM frames WHERE id = ?'),
+    // a deleted session's frame, unless another session still shows it
+    frDelUnshown: q('DELETE FROM frames WHERE id = ? AND owner = ? AND id NOT IN (SELECT frame FROM session_frames)'),
     frAll: q('SELECT id, time, size FROM frames WHERE owner = ?'),
     frCount: q('SELECT COUNT(*) AS n FROM frames WHERE owner = ?'),
     // sessions of the frame's own owner that show this frame (a session can't lend someone else's frame)
@@ -249,6 +254,43 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
           scheduleDelete(row);
         }
       },
+      // Hard delete (owner or admin): the session, its owner's activity in its window (screen rows too: a session is
+      // what was recorded between its Start and Stop), their screenshots no other session shows, and its Object
+      // Storage copy. Never another person's rows, nothing outside the window, and for an imported session none of
+      // the owner's own live activity (it wasn't recorded into it). undefined = not readable (404, no hint),
+      // 403 = read-only, 409 = its owner is still recording it.
+      // Answers { counts: { events, frames }, audience: { owner, visibility, shared_groups }, window } — who could read
+      // it, taken before it went (for the live push), and no content.
+      async deleteSession(id) {
+        const row = S.seRow.get(id);
+        if (!row || !canRead(row)) return undefined;
+        if (!canWrite(row)) throw httpError(403, 'only the owner of this session can delete it');
+        const st = S.kvGet.get(row.owner === LOCAL_OWNER ? 'state' : `state:${row.owner}`);
+        let cur = null; try { cur = st ? JSON.parse(st.v).current : null; } catch { /* no state */ }
+        if (cur === id) throw httpError(409, 'this session is still recording');
+        let s = {}; try { s = JSON.parse(row.data); } catch { /* a broken row still goes */ }
+        const start = typeof s.started_at === 'string' ? s.started_at : null;
+        const end = [s.ended_at, s.saved_at, s.started_at].find((x) => typeof x === 'string') ?? null;
+        const counts = tx(() => {
+          const frames = new Set(frameIdsOf(s));
+          let events = 0;
+          if (!s.imported && start && end) {
+            for (const r of S.evAsc.all(row.owner, start, end)) {
+              let e; try { e = JSON.parse(r.data); } catch { continue; }
+              const f = typeof e.frame === 'string' && /^\d{1,17}$/.test(e.frame) ? Number(e.frame) : e.frame;
+              if (Number.isSafeInteger(f) && f >= 0) frames.add(f);
+            }
+            events = S.evWindowDel.run(row.owner, start, end).changes;
+          }
+          S.seDel.run(id); S.sfDel.run(id);
+          let gone = 0;
+          for (const f of frames) gone += S.frDelUnshown.run(f, row.owner).changes;
+          return { events, frames: gone };
+        });
+        scheduleDelete(row);
+        return { counts, audience: { owner: row.owner, visibility: row.visibility, shared_groups: parseGroups(row.shared_groups) },
+          window: s.imported ? null : { start, end, owner: row.owner } };
+      },
       async all(name) {
         if (name === 'events') return S.evAll.all(me).map(parse);
         if (name === 'sessions') return readableRows().map((row) => (plain ? parse(row) : { ...parse(row), ...annotate(row) }));
@@ -312,6 +354,11 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
   const { access: _access, updateSharing: _updateSharing, actor: _actor, ...base } = scoped(LOCAL_ACTOR, { plain: true });
   const store = {
     ...base,
+    // Who may read a session ({ owner, visibility, shared_groups }), for the live push; no content. undefined = no such session.
+    audienceOf(id) {
+      const row = typeof id === 'string' ? S.seRow.get(id) : undefined;
+      return row ? { owner: row.owner, visibility: row.visibility, shared_groups: parseGroups(row.shared_groups) } : undefined;
+    },
     // Retention for every user at once: raw activity older than `cutoffIso`, and screenshots older than
     // `framesBeforeIso` (default: two days ago) that no saved session shows. Returns { events, frames } deleted.
     async pruneAll(cutoffIso, { framesBeforeIso = new Date(Date.now() - 2 * 864e5).toISOString() } = {}) {

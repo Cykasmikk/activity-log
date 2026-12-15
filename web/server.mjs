@@ -20,6 +20,10 @@
 //       REGION, OIDC_*, AL_SESSION_SECRET, AI_ALLOW_EXTERNAL, AI_ALLOWED_HOSTS, AL_SHUTDOWN_GRACE_MS, LOG_LEVEL:
 //                    production settings, see config.mjs (sign-in modes: auth.mjs).
 //
+// Live push: GET /api/stream (Server-Sent Events, live.mjs) tells each signed-in person's open tabs when a session
+// they can read is deleted or changed, so every tab drops or refreshes it at once. Deleting a session writes an
+// audit line ({ event: 'audit', action: 'session.delete', actor, session, counts }, no content).
+//
 // Probes (no Host check, no sign-in): GET /healthz (alive) and GET /readyz (database answers, sign-in ready,
 // not shutting down). Logs are JSON lines (logger.mjs), one per request with request_id/trace_id; the
 // request id is echoed in X-Request-Id and trace headers are passed on to the AI model.
@@ -34,6 +38,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './sqlite-db.mjs';
+import { createLiveHub, liveActor, LOCAL_ACTOR } from './live.mjs';
 import { createS3Store } from './s3-store.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
@@ -103,6 +108,8 @@ const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-r
 const MAX_BODY = { '/api/capture': 7 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
 const TRACE_IN = ['traceparent', 'tracestate', 'baggage', 'b3', 'x-b3-traceid', 'x-b3-spanid', 'x-b3-parentspanid', 'x-b3-sampled', 'x-b3-flags', 'x-ot-span-context'];
 const QUIET = new Set(['/healthz', '/readyz', '/api/capture', '/api/status', '/api/feed']);   // polled: logged at debug
+const LIVE_PER_PERSON = 6;                 // open tabs per person on /api/stream (more get 429 and fall back to polling)
+const LIVE_HEARTBEAT_MS = 25_000;         // comment line on quiet streams, well inside the mesh's 60 s idle timeout
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Start the web container's server. Resolves once it is listening; { server, port, shutdown(signal) }.
@@ -111,6 +118,7 @@ export async function startServer(cfg, {
   fetch: fetchImpl = globalThis.fetch,
   drainDelayMs = Math.min(5_000, Math.floor(cfg.shutdownGraceMs / 3)),   // time for probes/load balancers to see 503 before closing
   authOptions = {},
+  liveMaxAgeMs = 10 * 60_000,             // a live stream's longest life before the browser reconnects (and signs in again)
 } = {}) {
   for (const w of cfg.warnings) log.warn(`config: ${w}`);
   const als = new AsyncLocalStorage();
@@ -140,6 +148,22 @@ export async function startServer(cfg, {
   const auth = createAuthProvider(cfg, { log, fetch: fetchImpl, ...authOptions });
   auth.start();                                              // oidc: discovery + keys; /readyz waits for it
   const multiUser = auth.mode === 'oidc' || auth.mode === 'proxy';
+
+  // ---------------------------------------------------------------- live push (GET /api/stream)
+  const hub = createLiveHub({ maxPerActor: LIVE_PER_PERSON, heartbeatMs: LIVE_HEARTBEAT_MS, maxAgeMs: liveMaxAgeMs, headers: SECURITY, log });
+  // A session changed or went: tell the tabs of everyone who could read it (for a delete: as it was before it went;
+  // for a sharing change: before or after). Single-user modes: every tab is the local owner's.
+  // A delete also clears what the OWNER's runtime still holds for it (pictures in memory from its window, build state):
+  // when an admin deletes it, that is another runtime than the one that answered the request.
+  function sessionNotice(type, id, info) {
+    if (type === 'deleted') {
+      const ownerRt = info?.window?.owner ? (multiUser ? tenants.get(info.window.owner) : localRuntime) : null;
+      ownerRt?.events.forgetSession(id, info.window);
+      if (info?.audience) hub.publish('session.deleted', { id }, info.audience);
+      return;
+    }
+    hub.publish('session.changed', { id }, [db.audienceOf(id), info?.before]);
+  }
 
   // ---------------------------------------------------------------- AI egress policy + trace propagation
   const egress = cfg.ai.egress.enforce ? cfg.ai.egress : { allowExternal: true };     // link-local is refused either way
@@ -192,6 +216,7 @@ export async function startServer(cfg, {
       kv: { get: (k) => curDb.kv.get(k), set: (k, v) => curDb.kv.set(k, v) },
       ping: () => curDb.ping(),
       sessionIdTaken: (...a) => curDb.sessionIdTaken(...a),
+      deleteSession: (...a) => curDb.deleteSession(...a),
       ...(sub ? {
         access: (...a) => curDb.access(...a),
         updateSharing: (...a) => curDb.updateSharing(...a),
@@ -239,7 +264,7 @@ export async function startServer(cfg, {
       return json(200, { ok: true, text: ev.text.length });
     }
     events = createEventApi({
-      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog,
+      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice,
       recorder: {
         name: 'web-container',
         async started() { lastBeat = Date.now(); shown = null; vision?.reset(); },
@@ -361,6 +386,14 @@ export async function startServer(cfg, {
       }
       const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
       if (!HOSTS.has(host)) return send(res, 403, '{"error":"forbidden"}');                 // DNS-rebinding guard
+      if (url.pathname === '/auth/logout') {
+        // signing out also ends that person's live streams at once (single-user modes: the shared owner's; the
+        // other tabs still signed in simply reconnect)
+        const who = await auth.authenticate(req).catch(() => null);
+        const r = await auth.handle(req, url);
+        if (who?.ok && r.status < 400) hub.closeFor(multiUser ? who.user.sub : LOCAL_ACTOR.sub);
+        return reply(res, r);
+      }
       if (auth.handles(url.pathname)) return reply(res, await auth.handle(req, url));
       if (!(req.method === 'GET' && (PUBLIC_WITH_OIDC.has(url.pathname) || FONT_PATH.test(url.pathname)) && (auth.mode === 'oidc' || auth.mode === 'basic'))) {
         const who = await auth.authenticate(req);
@@ -375,6 +408,15 @@ export async function startServer(cfg, {
         }
         seen.user = who.user.sub;
         seen.who = who.user;
+      }
+      if (url.pathname === '/api/stream') {
+        if (req.method !== 'GET') return send(res, 405, '{"error":"method not allowed"}');
+        if (draining) return send(res, 503, '{"error":"shutting down"}');
+        const liveFor = liveActor(multiUser, actorOf(seen.who));
+        if (!liveFor) return send(res, 401, '{"error":"not signed in"}');
+        if (hub.open(res, liveFor)) return undefined;                                  // stays open until the tab goes
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '30', ...SECURITY });
+        return res.end(JSON.stringify({ error: `too many live connections (at most ${LIVE_PER_PERSON} per person)` }));
       }
       if (url.pathname.startsWith('/api/')) {
         // state-changing calls need the viewer's header: a cross-site page can't send it without a CORS preflight we never grant
@@ -395,6 +437,15 @@ export async function startServer(cfg, {
         }
         if (multiUser && url.pathname === '/api/ai' && req.method === 'POST' && r.status === 200) {
           for (const other of tenants.values()) if (other !== rt) other.events.reloadAi();
+        }
+        const delMatch = req.method === 'DELETE' && r.status === 200 && url.pathname.match(/^\/api\/sessions\/([\w-]+)$/);
+        if (delMatch) {
+          const bodyText = await r.text();
+          let parsed = null; try { parsed = JSON.parse(bodyText); } catch { /* counts unknown */ }
+          const d = parsed?.deleted ?? {};
+          rlog.info('audit', { event: 'audit', action: 'session.delete', actor: seen.who?.sub ?? LOCAL_ACTOR.sub, session: delMatch[1],
+            counts: { events: Number(d.events) || 0, frames: Number(d.frames) || 0 } });
+          return send(res, 200, bodyText);
         }
         const shareMatch = req.method === 'POST' && r.status === 200 && url.pathname.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);
         if (shareMatch) {
@@ -471,6 +522,7 @@ export async function startServer(cfg, {
   function shutdown(signal = 'shutdown') {
     stopping ??= (async () => {
       draining = true;
+      hub.closeAll();                     // live streams would otherwise hold the drain open for the whole grace period
       const deadline = Date.now() + cfg.shutdownGraceMs;
       log.info('shutting down: draining', { signal, inflight, grace_ms: cfg.shutdownGraceMs });
       for (const t of timers) clearInterval(t);
@@ -506,7 +558,8 @@ export async function startServer(cfg, {
     return stopping;
   }
 
-  return { server, port, shutdown, auth, isDraining: () => draining };
+  // runtimeOf(sub): a person's event API (single-user: the one), for tests and diagnostics; not reachable over HTTP
+  return { server, port, shutdown, auth, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 
 // ---------------------------------------------------------------- `node web/server.mjs`

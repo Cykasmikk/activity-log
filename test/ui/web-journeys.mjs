@@ -285,12 +285,18 @@ try {
     if (await p.locator('#banner button', { hasText: 'Back to live' }).count()) { await p.click('#banner button'); await p.waitForFunction(() => S.mode === 'live'); }
   }
 
-  // ======================================================================= H. Sessions: open all, rename, download, delete, bad ids
+  // ======================================================================= H. Sessions: one at a time, rename, download, delete, bad ids
   {
     await view('sessions'); await p.waitForSelector('.sess');
     const n = await p.locator('.sess').count();
-    await p.click('#openAllBtn'); await p.waitForSelector('#sessionBanner:not([hidden])');
-    ok(!!(await p.waitForFunction((n) => new RegExp(`${n} sessions`).test(document.querySelector('#sessionBannerText').textContent), n, { timeout: 8000 }).catch(() => null)), `[sessions-test] Open all: ${n} sessions together`);
+    ok(await p.locator('#openSelBtn, #openAllBtn, .sess input[type=checkbox]').count() === 0 && await p.evaluate(() => typeof window.openSessions === 'undefined'),
+      '[sessions-test] no way to open several sessions together (no Open all / Open selected / selection boxes)');
+    await row('cats').getByRole('button', { name: /^Open/ }).click();
+    await p.waitForFunction((id) => S.openSession === id && S.actions?.loaded, catsId, { timeout: 8000 });
+    await view('sessions');
+    await row('Job applications').getByRole('button', { name: /^Open/ }).click();
+    ok(!!(await p.waitForFunction((id) => S.openSession === id && S.actions?.loaded?.length === 1 && S.actions.loaded[0].id === id && /Viewing session “Job applications”/.test(document.querySelector('#sessionBannerText').textContent), recId, { timeout: 8000 }).catch(() => null)),
+      '[sessions-test] opening another session replaces the open one: one session at a time');
     await p.click('#sessionBack');
     ok(await p.locator('#sessionBanner').isHidden(), '[sessions-test] back to live');
     await view('sessions'); await p.waitForSelector('.sess');
@@ -302,6 +308,7 @@ try {
     ok(/^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d_job-applications\.txt$/.test(dl.suggestedFilename()), `[sessions-test] TXT download name: ${dl.suggestedFilename()}`);
     await row('From Sam <b>x</b>').locator('button[title^="Delete"]').click();
     await p.waitForFunction((n) => document.querySelectorAll('.sess').length === n - 1, n, { timeout: 8000 });
+    ok(/^Session deleted$/.test(await p.textContent('#toast')), `[sessions-test] Delete says so: "${await p.textContent('#toast')}"`);
     ok(!(await sessions()).some((s) => s.name.startsWith('From Sam')), '[sessions-test] Delete removes the session');
     const r1 = await p.evaluate(() => fetch('/api/sessions/..%2F..%2Fapp').then((r) => r.status));
     const r2 = await p.evaluate(() => fetch('/api/sessions/x', { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } }).then((r) => r.status));
@@ -333,7 +340,7 @@ try {
   {
     const y = new Date(Date.now() - 2 * 864e5).toLocaleDateString('en-CA');
     await p.fill('#dayPick', y); await p.dispatchEvent('#dayPick', 'change'); await sleep(800);
-    ok(await p.locator('.empty-state').first().isVisible(), `[shoot] empty day: "${await p.textContent('.empty-state h3')}"`);
+    ok(await p.locator('#timeline .empty-state').first().isVisible(), `[shoot] empty day: "${await p.textContent('#timeline .empty-state h3')}"`);
     await p.locator('#banner button', { hasText: 'Back to live' }).click().catch(() => {});
   }
 
@@ -350,6 +357,92 @@ try {
     ok(/Bob Smith/.test(await p.textContent('.msg-a')), '[shoot] Ask: a suggested question is answered');
     await p.keyboard.press('Escape');
     await post('/api/ai', { baseUrl: '', model: '', apiKey: '' });
+  }
+
+  // ======================================================================= M. one session's data only; a deleted session clears every tab
+  {
+    const jpg = () => p.evaluate(() => [0xff, 0xd8, 0xff, 0xe0, ...Array.from({ length: 64 }, (_, i) => i)]);
+    const capture = async (title) => p.evaluate(([b, t]) => fetch('/api/capture', { method: 'POST', headers: { 'X-SP-Viewer': '1', 'Content-Type': 'image/jpeg', 'X-AL-Title': encodeURIComponent(t) }, body: new Uint8Array(b) }).then((r) => r.status), [await jpg(), title]);
+    const record = async (name, title) => {
+      await post('/api/recording', { action: 'start', mode: 'all', name, screenshots: true });
+      const id = (await api('/api/status')).j.session?.id;
+      const c = await capture(title);
+      await post('/api/recording', { action: 'stop' });
+      await until(async () => (await api('/api/status')).j.processing == null, 20000);
+      return { id, c };
+    };
+    const one = await record('Scope one', 'Scope One Window');
+    await sleep(1100);                                                   // a new id (ids are start times), right after
+    const two = await record('Scope two', 'Scope Two Window');
+    const s1 = (await api(`/api/sessions/${one.id}`)).j, s2 = (await api(`/api/sessions/${two.id}`)).j;
+    ok(one.c === 200 && two.c === 200 && s1?.captures?.length === 1 && s2?.captures?.length === 1 && Date.parse(s2.started_at) - Date.parse(s1.ended_at) < 5000,
+      `[lifecycle] two sessions recorded back to back, each with its screenshot (${one.id}, ${two.id})`);
+
+    // (3) opening session 1 shows only session 1: timeline, screenshots, actions, stats; never the live feed
+    const feedCalls = [];
+    const onReq = (r) => { if (new URL(r.url()).pathname === '/api/feed') feedCalls.push(r.url()); };
+    await p.goto(BASE); await ready();
+    p.on('request', onReq);
+    await view('sessions'); await p.waitForSelector('.sess');
+    await row('Scope one').getByRole('button', { name: /^Open/ }).click();
+    await p.waitForFunction((id) => S.openSession === id && S.actions?.loaded, one.id, { timeout: 8000 });
+    const acts = await p.evaluate(() => ({ times: S.actions.actions.map((a) => a.time), rows: document.querySelectorAll('#actionList .act-row').length }));
+    ok(acts.times.length === s1.actions.length && acts.rows === s1.actions.length && acts.times.every((t) => Date.parse(t) >= Date.parse(s1.started_at) && Date.parse(t) <= Date.parse(s1.ended_at)),
+      `[lifecycle] Actions: only session 1's own actions (${acts.rows} rows, session 1 has ${s1.actions.length}, session 2 ${s2.actions.length})`);
+    await view('timeline');
+    await p.waitForFunction(() => !S.loading && S.sessionMeta, null, { timeout: 8000 });
+    const tl = await p.evaluate(() => ({ events: [...S.events.values()].map((e) => `${e.window ?? ''} ${e.frameUrl ?? ''}`), text: document.querySelector('#timeline').textContent,
+      imgs: [...document.querySelectorAll('#timeline img')].map((i) => i.getAttribute('src')), stats: document.querySelector('#rangeTitle')?.textContent ?? '' }));
+    ok(tl.events.length > 0 && tl.events.every((e) => !e.includes('Scope Two') && (!e.includes('/api/sessions/') || e.includes(`/api/sessions/${one.id}/`))) && !/Scope Two/.test(tl.text), `[lifecycle] Timeline: only session 1's events (${tl.events.length})`);
+    ok(tl.imgs.length >= 1 && tl.imgs.every((src) => src.startsWith(`/api/sessions/${one.id}/frame/`)), `[lifecycle] screenshots: only session 1's own (${tl.imgs.join(', ')})`);
+    ok(!feedCalls.length, `[lifecycle] an open session never reads the live activity feed (${feedCalls.length} calls)`);
+    p.off('request', onReq);
+    const wrong = await p.evaluate(([a, f]) => fetch(`/api/sessions/${a}/frame/${f}.jpg`).then((r) => r.status), [one.id, s2.captures[0].frame]);
+    ok(wrong === 404, `[lifecycle] session 2's screenshot can't be read under session 1's id (${wrong})`);
+    await p.click('#banner button');                          // Back to live
+    await p.waitForFunction(() => S.mode === 'live');
+
+    // (1) two tabs: session 2 open in tab B with its screenshot drawer; deleted in tab A → tab B clears by itself
+    const b = await ctx.newPage();
+    const bErrors = [];
+    b.on('pageerror', (e) => bErrors.push(e.message));
+    await b.goto(`${BASE}?view=sessions`);
+    await b.waitForFunction(() => typeof S !== 'undefined' && S.status?.features && LIVE.ok, null, { timeout: 15000 });
+    await b.locator('.sess').filter({ has: b.locator('.nm', { hasText: /^Scope two$/ }) }).getByRole('button', { name: /^Open/ }).click();
+    await b.click('#viewSeg [data-view="timeline"]');
+    await b.waitForSelector('.strip img', { timeout: 10000 });
+    await b.locator('.strip img').first().click();
+    await b.waitForSelector('#detail.open', { timeout: 5000 });
+    ok((await b.getAttribute('#dImg', 'src') ?? '').startsWith(`/api/sessions/${two.id}/frame/`), '[lifecycle] tab B shows session 2 and its screenshot');
+    await b.evaluate(() => { sessionStorage.setItem('sp.shareSession', S.openSession); });
+    await view('sessions'); await p.waitForSelector('.sess');
+    const t0 = Date.now();
+    await row('Scope two').locator('button[title^="Delete"]').click();
+    const cleared = await b.waitForFunction((id) => S.openSession === null && S.view === 'sessions' && !document.querySelector('#detail.open')
+      && !SS.list.some((s) => s.id === id) && !document.querySelector(`img[src*="/api/sessions/${id}/"]`) && /This session was deleted/.test(document.querySelector('#toast').textContent), two.id, { timeout: 5000 }).then(() => true, () => false);
+    ok(cleared, `[lifecycle] tab B clears within seconds of the delete in tab A (${Date.now() - t0} ms): Sessions list, no drawer, no images, toast`);
+    const bState = await b.evaluate((id) => ({ rows: [...document.querySelectorAll('#sessionList .nm')].map((x) => x.textContent), store: sessionStorage.getItem('sp.shareSession'), eg: EG.id, events: S.events.size && [...S.events.values()].some((e) => (e.frameUrl ?? '').includes(id)) }), two.id);
+    ok(!bState.rows.includes('Scope two') && bState.store === null && bState.eg !== two.id && !bState.events, `[lifecycle] tab B: no stale rows, cached views or stored state for it (${JSON.stringify(bState)})`);
+    ok(!bErrors.length, `[lifecycle] tab B: no page errors (${bErrors.join(' | ')})`);
+    await b.close();
+
+    // (4) the live stream blocked: the open session is still cleared, by a 404 on its next check
+    const c = await ctx.newPage();
+    await c.route('**/api/stream', (r) => r.abort());
+    await c.goto(BASE);
+    await c.waitForFunction(() => typeof S !== 'undefined' && S.status?.features, null, { timeout: 15000 });
+    await c.evaluate((id) => openSession(id), one.id);
+    await c.waitForFunction((id) => S.openSession === id && S.sessionMeta, one.id, { timeout: 8000 });
+    await sleep(1500);
+    ok(await c.evaluate(() => LIVE.ok === false), '[lifecycle] with /api/stream blocked the page runs without the live stream');
+    const other = await browser.newContext();                            // another browser: no tab-to-tab message either
+    const o = await other.newPage(); await o.goto(BASE);
+    const del = await o.evaluate((id) => fetch(`/api/sessions/${id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } }).then((r) => r.status), one.id);
+    await other.close();
+    const t1 = Date.now();
+    const cleared4 = await c.waitForFunction(() => S.openSession === null && S.view === 'sessions' && /This session was deleted/.test(document.querySelector('#toast').textContent), null, { timeout: 12000 }).then(() => true, () => false);
+    ok(del === 200 && cleared4, `[lifecycle] 404 backstop: the open session clears without the live stream (${Date.now() - t1} ms)`);
+    await c.close();
   }
 
   // ======================================================================= L. installable app (PWA), in a full Chromium

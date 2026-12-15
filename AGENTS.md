@@ -133,7 +133,7 @@ session-format.mjs      session file format               crop.mjs         profi
 web/server.mjs          web container server (probes, auth gate, JSON logs, graceful shutdown)
 web/config.mjs          validated env config              web/logger.mjs   JSON logger + redaction
 web/auth.mjs            none | basic | proxy | oidc        web/sqlite-db.mjs  SQLite store (owners, forActor, S3 sync)
-web/s3-store.mjs        Oracle Object Storage (S3 API, SigV4)
+web/s3-store.mjs        Oracle Object Storage (S3 API, SigV4)   web/live.mjs  /api/stream live push (SSE)
 web/Dockerfile          OpenShift/VKS image               web/compose.yaml   local docker compose
 deploy/k8s/base         StatefulSet, Service, ConfigMap, ExternalSecret, PDB, NetworkPolicies, Istio
 deploy/k8s/components/vks   VKS/VCF securityContext       deploy/k8s/overlays/{east,central,west}
@@ -155,6 +155,7 @@ node test/unit/web-enterprise.mjs             # web container characterization, 
 node test/unit/auth-and-ai.mjs                # OIDC/proxy/basic, hardened server, AI retry + egress
 node test/unit/deploy-manifests.mjs           # Dockerfile, overlays, Istio/GitOps/CI policy checks
 node test/unit/s3-and-segregation.mjs         # security groups, S3 SigV4 vs a mock Oracle S3, per-user isolation, sharing
+node test/unit/session-lifecycle.mjs          # one-session scope, delete cascade + audit, /api/stream live push
 node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a real browser (needs Chromium)
 kustomize build deploy/k8s/overlays/east   > /dev/null
 kustomize build deploy/k8s/overlays/central > /dev/null

@@ -65,7 +65,7 @@ export const TEXT = {
     '#shotsOpt + span small': 'Keeps a picture of what you share each time it changes, so you can review it later. Screenshots show private messages too and use disk space (very roughly 5–25 MB per hour).',
     '#settingsSub': 'Stored in the container.',
     '#setBrowser .set-help': 'In the container’s data volume (/data), on the machine running it. Nothing is sent anywhere else. Use JSON on a session in the Sessions tab to keep a copy as a file.',
-    'msg:deleteSession': 'It is removed from the container, with its screenshots. This can’t be undone.',
+    'msg:deleteSession': 'This permanently deletes the session, its activity and screenshots, for everyone it is shared with.',
     'msg:serverDown': 'Can’t reach the server — trying again',
     '.tag-local@title': 'Recordings stay in this deployment’s storage, not in a public cloud',
   },

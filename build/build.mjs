@@ -21,7 +21,7 @@ const VENDOR = ['vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendo
 const VIEWER = ['index.html', 'app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js'];   // + installable app (PWA)
 const ICONS = ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg'];   // PWA icons; icon.svg is also the favicon and on the sign-in page
 // web/: the server modules, plus what may sit next to them without shipping (all UI lives in viewer/)
-const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs'];
+const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'live.mjs'];
 const WEB_ALLOWED = new Set([...WEB_MODULES, 'Dockerfile', 'compose.yaml', 'README.md']);
 
 // Files in a folder that would be shipped or committed: tracked, or new and not git-ignored. A developer's ignored
@@ -37,12 +37,18 @@ function shippable(dir) {
 const problems = [];
 // 1. one UI: all of it lives in viewer/; web/ holds only the server
 for (const f of shippable('web')) if (!WEB_ALLOWED.has(f)) problems.push(`web/${f}: UI files belong in viewer/. If it isn't UI, add it to WEB_MODULES in build/build.mjs, the COPY line in web/Dockerfile and .dockerignore (!web/${f}).`);
-// 2. every /api route the UI calls is answered by the shared API (AI routes by ai-service.mjs, which it delegates to)
+// 2. every /api route the UI calls is answered by the shared API (AI routes by ai-service.mjs, which it delegates to);
+//    the live push stream (/api/stream) is the web server's own (web/server.mjs + web/live.mjs)
 const appJs = fs.readFileSync(r('viewer/app.js'), 'utf8');
 const routes = [...new Set([...appJs.matchAll(/['`]\/api\/([a-z-]+)/g)].map((m) => m[1]))];
 {
   const src = fs.readFileSync(r('event-api.mjs'), 'utf8') + fs.readFileSync(r('ai-service.mjs'), 'utf8');
-  for (const rt of routes) if (!src.includes(`/api/${rt}`) && !src.includes(`\\/api\\/${rt}`)) problems.push(`event-api.mjs doesn't handle /api/${rt}, which the UI calls`);
+  const SERVER_ROUTES = ['stream'];
+  const srv = fs.readFileSync(r('web/server.mjs'), 'utf8');
+  for (const rt of routes) {
+    if (SERVER_ROUTES.includes(rt)) { if (!srv.includes(`url.pathname === '/api/${rt}'`)) problems.push(`web/server.mjs doesn't handle /api/${rt}, which the UI calls`); continue; }
+    if (!src.includes(`/api/${rt}`) && !src.includes(`\\/api\\/${rt}`)) problems.push(`event-api.mjs doesn't handle /api/${rt}, which the UI calls`);
+  }
 }
 // 3. wording that depends on the flavour only through features.mjs TEXT, and only for elements that exist
 const { TEXT, FLAVOURS } = await import(pathToFileURL(r('features.mjs')).href);

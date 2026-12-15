@@ -4,6 +4,9 @@
 //   - Bob (al-holding-alpha) sees "Shared by alice · read-only", NO Rename/Delete/Share on Sessions,
 //     opens Engagement & Summary with .ro-notice banner and NO Build / merge / split / avatar controls.
 //   - Charlie (al-holding-beta) sees 0 sessions.
+//   - Live push: Bob has Alice's shared session open, Alice deletes it → Bob's view clears by itself (Sessions list,
+//     toast); Charlie, signed in at the same time, receives nothing about it.
+//   - Stream lifetime: the server ends a live stream after its maximum age and the page reconnects by itself.
 //   - Settings › Storage displays Oracle Object Storage backup bucket/region (no credentials).
 //   - WCAG AA ≥ 4.5:1 across all 10 Patina themes; saves screenshots for visual inspection; 0 console/page errors.
 // Usage: node test/ui/segregation.mjs
@@ -95,12 +98,21 @@ const browser = await chromium.launch({ executablePath: headlessShell(), headles
 cleanups.push(() => browser.close());
 const pageErrors = [], consoleErrors = [];
 
-async function openAs(user, groups) {
+async function openAs(user, groups, base = BASE) {
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, serviceWorkers: 'block', extraHTTPHeaders: { 'x-forwarded-user': user, 'x-forwarded-groups': groups } });
+  // every live notice this page receives, to prove who hears what
+  await ctx.addInitScript(() => {
+    window.__live = [];
+    const ES = window.EventSource;
+    window.EventSource = class extends ES {
+      constructor(...a) { super(...a); window.__opens ??= 0; this.addEventListener('open', () => window.__opens++); for (const t of ['session.deleted', 'session.changed']) this.addEventListener(t, (e) => window.__live.push(`${t} ${e.data}`)); }
+    };
+  });
   const p = await ctx.newPage();
+  p.on('dialog', (d) => d.accept());
   p.on('pageerror', (e) => pageErrors.push(`${user}: ${e.message}`));
   p.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(`${user}: ${m.text()}`); });
-  await p.goto(`${BASE}/?view=sessions`, { waitUntil: 'networkidle' });
+  await p.goto(`${base}/?view=sessions`, { waitUntil: 'networkidle' });
   await p.waitForSelector('#sessionList', { timeout: 10000 });
   return { ctx, p };
 }
@@ -191,6 +203,43 @@ try {
   await pC.waitForSelector('#sessionList .empty-state', { timeout: 10000 });
   ok((await pC.locator('#sessionList .sess').count()) === 0, 'Charlie (al-holding-beta) sees 0 sessions');
   await cC.close();
+
+  // 4. live push: Bob is looking at Alice's shared session when she deletes it; Charlie is signed in too
+  {
+    const { ctx: cB2, p: pB2 } = await openAs('bob', 'al-users,al-holding-alpha');
+    const { ctx: cC2, p: pC2 } = await openAs('charlie', 'al-users,al-holding-beta');
+    const { ctx: cA2, p: pA2 } = await openAs('alice', 'al-users,All-Staff,al-holding-alpha,al-holding-shared');
+    for (const pg of [pB2, pC2, pA2]) await pg.waitForFunction(() => LIVE.ok, null, { timeout: 15000 });
+    const sid = await pA2.evaluate(() => SS.list.find((s) => s.name === 'Case Alpha Holding')?.id);
+    await pB2.getByRole('button', { name: 'Open Case Alpha Holding' }).click();
+    await pB2.locator('[data-view="timeline"]').click();
+    await pB2.waitForFunction((id) => S.openSession === id && S.sessionMeta && !S.loading, sid, { timeout: 10000 });
+    ok(/shared read-only/.test(await pB2.textContent('#banner')), 'live: Bob has Alice\'s shared session open (read-only)');
+    const t0 = Date.now();
+    await pA2.getByRole('button', { name: 'Delete Case Alpha Holding' }).click();
+    const bobCleared = await pB2.waitForFunction((id) => S.openSession === null && S.view === 'sessions' && !SS.list.some((s) => s.id === id)
+      && /This session was deleted/.test(document.querySelector('#toast').textContent) && document.querySelectorAll('#sessionList .sess').length === 0, sid, { timeout: 5000 }).then(() => true, () => false);
+    ok(bobCleared, `live: Alice deletes it → Bob's view clears by itself within seconds (${Date.now() - t0} ms): back to an empty Sessions list, toast`);
+    ok((await pB2.evaluate(() => window.__live)).some((m) => m === `session.deleted {"id":"${sid}"}`), 'live: Bob\'s tab got session.deleted over /api/stream');
+    await pC2.waitForTimeout(1500);
+    const heard = await pC2.evaluate(() => window.__live);
+    ok(!heard.some((m) => m.includes(sid)), `live: Charlie (not shared) receives nothing about it (${JSON.stringify(heard)})`);
+    const gone = await fetch(`${BASE}/api/sessions/${sid}`, { headers: { 'x-forwarded-user': 'alice', 'x-forwarded-groups': 'al-users,al-holding-alpha' } });
+    ok(gone.status === 404, `live: the session is gone for Alice too (${gone.status})`);
+    await cA2.close(); await cB2.close(); await cC2.close();
+  }
+
+  // 5. stream lifetime: the server ends the stream after its maximum age, the page reconnects (signed in again)
+  {
+    const cfg2 = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'al-seg-life-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'error', AI_VISION: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-' });
+    const app2 = await startServer(cfg2, { log: silent, drainDelayMs: 0, liveMaxAgeMs: 1500 });
+    cleanups.push(() => app2.shutdown('test').then(() => fs.rmSync(cfg2.dataDir, { recursive: true, force: true })));
+    const { ctx: cL, p: pL } = await openAs('alice', 'al-users,al-holding-alpha', `http://localhost:${app2.port}`);
+    const again = await pL.waitForFunction(() => window.__opens >= 2 && LIVE.ok, null, { timeout: 12000 }).then(() => true, () => false);
+    ok(again, `stream lifetime: the page's live stream ends after its maximum age and reconnects by itself (${await pL.evaluate(() => window.__opens)} opens)`);
+    await cL.close();
+  }
 
   ok(!pageErrors.length, `no page errors (${pageErrors.join(' | ')})`);
   ok(!consoleErrors.length, `no console errors (${consoleErrors.join(' | ')})`);

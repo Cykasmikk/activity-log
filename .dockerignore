@@ -18,3 +18,4 @@
 !web/config.mjs
 !web/auth.mjs
 !web/signin.mjs
+!web/live.mjs

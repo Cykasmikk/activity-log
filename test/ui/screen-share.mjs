@@ -137,7 +137,7 @@ try {
   // build a session's engagements + summary
   const fx = fs.readFileSync(new URL('../fixtures/engagement-session.json', import.meta.url), 'utf8');
   const imp = await p.evaluate((b) => fetch('/api/sessions/import', { method: 'POST', headers: { 'X-SP-Viewer': '1', 'Content-Type': 'application/json' }, body: b }).then((r) => r.json()), fx);
-  await p.evaluate((id) => openSessions([id]), imp.id);
+  await p.evaluate((id) => openSession(id), imp.id);
   await p.evaluate(() => setView('engagement'));
   await p.waitForSelector('#engBuild:not([hidden])');
   await p.click('#engBuild');

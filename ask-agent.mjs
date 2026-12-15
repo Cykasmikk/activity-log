@@ -1,7 +1,8 @@
 // "Ask AI about your activity", the same agent in every flavour. The model (ai-client.mjs) calls
 // tools; a flavour supplies where their answers come from:
 //   source = { actions({minutes_ago, kind}), screenText({query, minutes_ago, limit}), engagements({minutes_ago, person}) }
-// dbSource(db) is that source for backends that keep events themselves (the web container).
+// dbSource(db) is that source for backends that keep events themselves (the web container); sessionSource(s) answers
+// from one saved session only (Ask AI while a session is open: never other sessions or live activity in its window).
 import { toActions, cleanScreenText, vmName } from './actions.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer
@@ -70,6 +71,22 @@ export function dbSource(db, { engagementsNow = async () => ({ people: [], engag
   };
 }
 
+// One saved session, and nothing else: its actions, the text of its saved screenshots, its engagements.
+// minutes_ago is ignored (the whole session is the window). actions: the fresh list for a session still recording.
+export function sessionSource(s, { actions = s?.actions ?? [] } = {}) {
+  const caps = (s?.captures ?? []).filter((c) => c && c.text);
+  return {
+    async actions({ kind = 'all' } = {}) { return actionLines(actions, kind); },
+    async screenText({ query = '', limit = 15 } = {}) {
+      const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+      const hay = (c) => [c.text, c.window, c.app, c.url, c.in_vm].filter(Boolean).join(' ').toLowerCase();
+      const list = caps.filter((c) => !words.length || words.every((w) => hay(c).includes(w))).map((c) => ({ ...c, kind: 'screen' })).reverse();
+      return screenHits(list, limit);
+    },
+    async engagements({ person = '' } = {}) { return engagementLines({ people: s?.people ?? [], engagements: s?.engagements ?? [] }, person); },
+  };
+}
+
 const TOOL_DEFS = [
   { type: 'function', function: { name: 'my_actions',
     description: 'The user\'s own actions in time order: apps, windows and sites they switched to, pages they viewed, what they typed, ' +
@@ -95,7 +112,7 @@ const TOOL_DEFS = [
       person: { type: 'string', description: 'Optional: only this person (part of their name), conversation, group chat or channel, or a group member.' } } } } },
 ];
 
-export function createAskAgent({ ai, source }) {
+export function createAskAgent({ ai, source, scope = '' }) {
   const tools = { my_actions: source.actions, search_screen_text: source.screenText, my_engagements: source.engagements };
 
   async function ask(question, out) {
@@ -104,7 +121,7 @@ export function createAskAgent({ ai, source }) {
       { role: 'system', content: 'You answer questions about what the user did on their computer, using the tools. Prefer my_actions for ' +
         'things the user did, my_engagements for people they talked to or posted to, and search_screen_text for what was on screen. ' +
         'Current local time: ' + new Date().toString() + '. Always call a tool before answering; never invent activity. Cite local ' +
-        'times and apps for every claim. If nothing relevant is found, say so. Be brief.' },
+        'times and apps for every claim. If nothing relevant is found, say so. Be brief.' + (scope ? ' ' + scope : '') },
       { role: 'user', content: question },
     ];
     let usage = 0;

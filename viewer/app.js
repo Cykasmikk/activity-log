@@ -113,7 +113,16 @@ $('#lookMode').addEventListener('change', (e) => {
 async function net(path, opts) {
   const r = await fetch(path, opts);
   if (r.status === 401 && (await r.clone().json().catch(() => null))?.error === 'not signed in') signedOut();
+  if (r.status === 404) gone404(path);
   return r;
+}
+// Backstop for a missed live notice: a 404 for a session this page shows means it was deleted (or is no longer
+// shared with us). Only the session's own record and its per-session routes count, never a missing screenshot.
+function gone404(path) {
+  let u; try { u = new URL(path, location.href); } catch { return; }
+  const m = u.pathname.match(/^\/api\/sessions\/([\w-]+)(?:\.json|\.txt|\/(?:engagement|build|sharing))?$/);
+  const id = m ? m[1] : /^\/api\/(engagement|actions)$/.test(u.pathname) ? u.searchParams.get('session') : null;
+  if (id && id !== 'import' && (S.openSession === id || EG.id === id || SS.list.some((s) => s.id === id))) sessionGone(id, { why: 'gone' });
 }
 function signedOut() {
   if (S.signedOut) return;
@@ -202,7 +211,8 @@ function host(u) { try { return new URL(u).host.replace(/^www\./, ''); } catch {
 
 // ------------------------------------------------------------------ state
 const S = {
-  mode: 'live',            // live | day | search
+  mode: 'live',            // live | day | search | session
+  openSession: null,       // id of the one saved session open (mode 'session'): everything shown comes from it alone
   day: null,               // yyyy-mm-dd for day mode
   query: '',               // server-side search (search mode)
   filter: '',              // instant client-side filter
@@ -353,7 +363,7 @@ async function refreshStatus() {
     if (was && (was.rec !== now.rec || was.id !== now.id)) {
       // recording started or stopped elsewhere (another tab, the tray, the server ending it): what's shown is stale
       // (live follows the new recording, which starts unfiltered; a day, search or session being looked at stays as it is)
-      if (now.rec && S.mode === 'live' && !S.openSessions) { if (was.id !== now.id) clearAppFilter(); flushViews(); loadInitial(); }
+      if (now.rec && S.mode === 'live' && !S.openSession) { if (was.id !== now.id) clearAppFilter(); flushViews(); loadInitial(); }
       else flushViews({ actions: false });
     }
   }
@@ -408,7 +418,7 @@ function trackProcessing(st) {
 function processed(id, before, done) {
   if (S.view === 'timeline') {
     // never a full reload under an open screenshot drawer (resetData closes it): the toast says what changed
-    if (S.mode === 'session') { if (S.openSessions?.includes(id) && !$('#detail').classList.contains('open')) loadInitial(); }
+    if (S.mode === 'session') { if (S.openSession === id && !$('#detail').classList.contains('open')) loadInitial(); }
     else catchUp();
   }
   if (S.view === 'actions') loadActions();
@@ -1029,7 +1039,7 @@ function emptyState() {
     h('button', { class: 'btn', onclick: clearFilters }, 'Clear filters'));
   if (S.mode === 'session') return h('div', { class: 'empty-state' }, big('inbox'),
     h('h3', {}, 'Nothing was recorded in this session'), h('p', {}, 'The session file has no actions.'),
-    h('button', { class: 'btn', onclick: () => closeSessions() }, 'Back to live'));
+    h('button', { class: 'btn', onclick: () => closeSession() }, 'Back to live'));
   // only servers with sign-in ever send the 401 that sets this; starting a recording can't work until then
   if (S.mode === 'live' && st.signedOut) return h('div', { class: 'empty-state' }, big('lock'),
     h('h3', {}, 'Sign in to see your activity'), h('p', {}, 'Your sign-in has expired. Nothing recorded so far is lost.'),
@@ -1138,7 +1148,7 @@ function actionsRange() {
 }
 async function loadActions() {
   const id = ++actionsReq;
-  if (S.openSessions) return loadSessionActions(id);
+  if (S.openSession) return loadSessionActions(id);
   const [a, b] = actionsRange();
   try {
     const j = await api(`/api/actions?start=${a.toISOString()}&end=${b.toISOString()}`);
@@ -1172,7 +1182,7 @@ function visibleActions() {
     (!needle || [x.summary, x.url, x.app, x.text].some((v) => v && v.toLowerCase().includes(needle))));
 }
 function actionJson() {
-  const list = visibleActions().map(({ _session, ...a }) => a);
+  const list = visibleActions();
   const { generated_at, start, end, scope, sessions } = S.actions ?? {};
   return JSON.stringify({ generated_at, start, end, scope, ...(sessions ? { sessions } : {}), count: list.length, actions: list }, null, 2);
 }
@@ -1204,7 +1214,7 @@ function renderActions() {
           ? (() => { const dk = `${x.time}|${x.action}`; return h('details', { class: 'act-more', open: S.openDetails.has(dk) || undefined,
               ontoggle: (e) => { e.currentTarget.open ? S.openDetails.add(dk) : S.openDetails.delete(dk); } }, h('summary', {}, 'Show full message'), h('div', { class: 'act-full' }, hl(x.text, needle))); })() : ''),
       x.app ? h('span', { class: 'act-app', style: `--app:${appColor(x.app)}` }, monogram(x.app, appColor(x.app)), x.app,
-        x._session && S.openSessions?.length > 1 ? h('span', { class: 'act-sess', title: 'Session' }, x._session) : '') : h('span')));
+        '') : h('span')));
   }
   box.replaceChildren(...rows);
   showJump();
@@ -1246,16 +1256,18 @@ function setView(v, { load = true } = {}) {
 // ------------------------------------------------------------------ sessions
 // Saved recordings (one per Start → Stop). Opening sessions shows their saved actions in the
 // Actions view (from the files, so it works for imported sessions and with the recorder off).
-const SS = { list: [], sel: new Set(), current: null, folder: '', sharing: null, shareOpen: null };
+const SS = { list: [], current: null, folder: '', sharing: null, shareOpen: null };
 const fmtSpan = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const sessLabel = (s) => s.name || `Session ${new Date(s.started_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`;
 async function loadSessions() {
   if (!SS.loaded) { SS.loaded = true; $('#sessionList').setAttribute('aria-busy', 'true'); $('#sessionList').replaceChildren(...skeletons(3, 'li')); }
   try {
     const j = await api('/api/sessions');
-    SS.list = j.sessions || []; SS.current = j.current; SS.folder = j.folder; SS.sharing = j.sharing ?? null;
+    const had = SS.listed ? SS.list.map((s) => s.id) : [];
+    SS.list = j.sessions || []; SS.listed = true;
+    for (const s of SS.list) GONE.delete(s.id);       // an id can come back (a session imported again)
+    for (const id of had) if (!GONE.has(id) && !SS.list.some((s) => s.id === id)) sessionGone(id, { why: 'remote', reload: false }); SS.current = j.current; SS.folder = j.folder; SS.sharing = j.sharing ?? null;
     if (S.account?.name && SS.sharing?.groups?.length) $('#accountName').title = `Signed in as ${S.account.name} · Groups: ${SS.sharing.groups.join(', ')}`;
-    for (const id of [...SS.sel]) if (!SS.list.some((s) => s.id === id)) SS.sel.delete(id);
     if (SS.shareOpen && !SS.list.some((s) => s.id === SS.shareOpen)) SS.shareOpen = null;
     renderSessions();
   } catch (e) { $('#sessionList').replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load sessions'), h('p', {}, e.message),
@@ -1304,9 +1316,6 @@ function renderSessions() {
   $('#sessionsFolder').replaceChildren('Saved in ', h('code', {}, SS.folder), ' as .json (to load or share) and .txt (to read). ',
     ...(can('choose_folder') ? [h('a', { href: '#', onclick: (e) => { e.preventDefault(); openSettings('storage'); } }, 'Change folder'), ' · '] : []),
     h('a', { href: '#', 'data-help': 'storage' }, 'How much space?'));
-  $('#openSelBtn').disabled = !SS.sel.size;
-  $('#openSelBtn').lastChild.textContent = SS.sel.size > 1 ? `Open ${SS.sel.size} selected` : 'Open selected';
-  $('#openAllBtn').disabled = !SS.list.length;
   if (!SS.list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No sessions yet'), h('p', {}, 'Start recording to create one, or import a session file someone shared with you.'))); return; }
   box.replaceChildren(...SS.list.map((s) => {
     const rec = s.id === SS.current;
@@ -1317,8 +1326,6 @@ function renderSessions() {
     const lbl = sessLabel(s);                // row buttons say which session they act on (screen readers hear only the button)
     const pr = rec ? null : s.processing ?? procOf(s.id);                     // still being finished after Stop
     return h('li', { class: 'sess' + (rec ? ' is-rec' : '') },
-      h('input', { type: 'checkbox', 'aria-label': `Select ${sessLabel(s)}`, checked: SS.sel.has(s.id) || undefined,
-        onchange: (e) => { e.target.checked ? SS.sel.add(s.id) : SS.sel.delete(s.id); renderSessions(); } }),
       h('div', { class: 'sess-main' },
         h('div', { class: 'sess-title' }, nm, rec ? h('span', { class: 'badge-rec' }, 'Recording') : '', s.imported ? h('span', { class: 'badge-imp' }, 'Imported') : '',
           accessBadge(s),
@@ -1331,7 +1338,7 @@ function renderSessions() {
           ' · ', h('code', {}, s.id)),
         canShare && SS.shareOpen === s.id ? sharePanelEl(s) : ''),
       h('div', { class: 'sess-tools' },
-        h('button', { class: 'btn btn-sm', 'aria-label': `Open ${lbl}`, onclick: () => openSessions([s.id]) }, icon('eye'), 'Open'),
+        h('button', { class: 'btn btn-sm', 'aria-label': `Open ${lbl}`, onclick: () => openSession(s.id) }, icon('eye'), 'Open'),
         ro ? '' : h('button', { class: 'btn btn-sm', 'aria-label': `Rename ${lbl}`, onclick: () => renameSession(s, nm) }, 'Rename'),
         canShare ? h('button', { class: 'btn btn-sm', type: 'button', 'aria-expanded': String(SS.shareOpen === s.id), 'aria-label': `Share ${lbl}`,
           onclick: () => { SS.shareOpen = SS.shareOpen === s.id ? null : s.id; renderSessions(); } }, icon('users'), 'Share') : '',
@@ -1340,7 +1347,7 @@ function renderSessions() {
             onclick: (e) => saveSessionShots(s, e.currentTarget) }, icon('image'), 'Save screenshots') : '',
         h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.json`, download: '', title: 'Download to share (load it with Import)', 'aria-label': `Download ${lbl} as JSON`, onclick: saveFile }, icon('download'), 'JSON'),
         h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.txt`, download: '', title: 'Plain-text log', 'aria-label': `Download ${lbl} as TXT`, onclick: saveFile }, 'TXT'),
-        rec || ro ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session’s files', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
+        rec || ro ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session for good', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
   }));
 }
 // Download through fetch: the browser extension answers /api from its worker, and Chrome cancels
@@ -1355,8 +1362,10 @@ async function saveFile(e) {
     const cd = r.headers.get('Content-Disposition') ?? '';
     const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? cd.match(/filename="([^"]+)"/)?.[1] ?? 'activity-log.json');
     const url = URL.createObjectURL(await r.blob());
+    const sid = href.match(/^\/api\/sessions\/([\w-]+)\./)?.[1];
+    if (sid) OBJ_URLS.set(sid, new Set([...(OBJ_URLS.get(sid) ?? []), url]));
     const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setTimeout(() => { URL.revokeObjectURL(url); OBJ_URLS.get(sid)?.delete(url); }, 10_000);
   } catch (err) { toast(`Couldn’t download: ${err.message}`, 5000); }
 }
 const fmtBytes = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
@@ -1389,52 +1398,81 @@ function renameSession(s, nm) {
 }
 // The session open in the other views was renamed: their banners say the new name at once.
 function renamed(id, name) {
-  for (const x of [...(S.sessionMeta ?? []), ...(S.actions?.loaded ?? []), ...(S.actions?.sessions ?? [])]) if (x.id === id) x.name = name;
+  for (const x of [S.sessionMeta, ...(S.actions?.loaded ?? []), ...(S.actions?.sessions ?? [])]) if (x?.id === id) x.name = name;
   if (S.mode === 'session') setBanner();
   renderSessionBanner();
-  if (S.openSessions?.includes(id) && S.openSessions.length > 1 && S.view === 'actions') loadActions();   // rows say which session
 }
 async function deleteSession(s) {
-  if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'Its .json and .txt files are removed. The recording itself stays in screenpipe.')}`)) return;
+  if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'This permanently deletes the session, its activity and screenshots, for everyone it is shared with.')}`)) return;
   const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
-  toast(r.ok ? 'Session deleted' : `Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
-  SS.sel.delete(s.id);
-  if (r.ok) {                      // nothing may go on showing (or asking for) the deleted session
-    closeDetail();
-    if (S.openSessions?.includes(s.id)) {
-      const left = S.openSessions.filter((x) => x !== s.id);
-      if (left.length) openSessions(left, { stay: true }); else closeSessions();
-    } else if (EG.id === s.id || S.actions?.loaded?.some((x) => x.id === s.id)) flushViews();
-  }
+  if (r.ok) { sessionGone(s.id, { why: 'local' }); return; }
+  toast(`Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
   loadSessions();
 }
-// Opening sessions scopes the whole viewer to them: Timeline, stats, Applications and Actions.
-// stay: keep the current view (the Sessions list, after deleting one of several open sessions).
-function openSessions(ids, { stay = false } = {}) {
-  S.openSessions = ids; S.sessionMeta = null;
-  flushViews({ reload: false });     // loaded for these sessions just below
+// A session is gone (deleted here, in another tab, by its owner or an admin, or no longer shared with us): nothing on
+// this page may go on showing, caching or asking for it. why: 'local' (this tab deleted it) | 'remote' (live notice) |
+// 'gone' (a 404 for it). Safe to call twice: the second call finds nothing left.
+const GONE = new Set();
+function sessionGone(id, { why = 'remote', reload = true } = {}) {
+  if (typeof id !== 'string' || !id) return;
+  const wasOpen = S.openSession === id, first = !GONE.has(id);
+  const shown = wasOpen || EG.id === id || SS.list.some((s) => s.id === id) || S.actions?.loaded?.some((x) => x.id === id);
+  GONE.add(id);
+  if (why === 'local' && first) LIVE.tell(id);                      // the other tabs of this browser, even without the stream
+  SS.list = SS.list.filter((s) => s.id !== id);
+  if (SS.shareOpen === id) SS.shareOpen = null;
+  // screenshots of it anywhere on the page (drawer, timeline strips), and any object URLs made for it
+  if (wasOpen || (S.detailIdx >= 0 && S.captures[S.detailIdx]?.frameUrl?.includes(`/api/sessions/${id}/`))) closeDetail();
+  for (const img of document.querySelectorAll(`img[src*="/api/sessions/${CSS.escape(id)}/"]`)) img.removeAttribute('src');
+  for (const u of OBJ_URLS.get(id) ?? []) URL.revokeObjectURL(u);
+  OBJ_URLS.delete(id);
+  // remembered state that names it (this tab's share target, a hash or query pointing at it)
+  for (const store of [localStorage, sessionStorage]) {
+    try { for (const k of Object.keys(store)) if (k.includes(id) || store.getItem(k) === id) store.removeItem(k); } catch { /* storage off */ }
+  }
+  if (location.hash.includes(id) || new URLSearchParams(location.search).has('session')) {
+    const q = new URLSearchParams(location.search); if (q.get('session') === id) q.delete('session');
+    history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + (location.hash.includes(id) ? '' : location.hash));
+  }
+  if (wasOpen) {                                                     // back to the Sessions list, nothing of it cached
+    S.openSession = null; S.sessionMeta = null; S.sessionSource = null;
+    S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#liveBtn').setAttribute('aria-pressed', 'true');
+    resetData(); flushViews({ reload: false }); renderSessionBanner(); setBanner(null);
+    setView('sessions');
+    loadInitial();
+  } else if (EG.id === id || S.actions?.loaded?.some((x) => x.id === id)) flushViews();
+  if (S.view === 'sessions') renderSessions();
+  if (reload) loadSessions();
+  if (first && (why === 'local' || shown)) toast(why === 'local' ? 'Session deleted' : 'This session was deleted', why === 'local' ? 2600 : 5000);
+}
+// object URLs made for a session's files (downloads), revoked as soon as the session goes
+const OBJ_URLS = new Map();
+// Opening a session scopes the whole viewer to it, and to it alone: Timeline, stats, Applications, Actions,
+// Engagement, Summary, screenshots and Ask AI all come from that session's own saved record.
+function openSession(id) {
+  if (typeof id !== 'string' || !id || GONE.has(id)) return;
+  S.openSession = id; S.sessionMeta = null; S.sessionSource = null;
+  flushViews({ reload: false });     // loaded for this session just below
   clearAppFilter(); closeDetail();
   S.mode = 'session'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = '';
   $('#liveBtn').setAttribute('aria-pressed', 'false');
-  if (S.view === 'sessions' && !stay) setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
+  if (S.view === 'sessions') setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
   loadSessionTimeline();
 }
 async function openLastSession() {
-  try { const j = await api('/api/sessions'); if (j.sessions?.length) openSessions([j.sessions[0].id]); else toast('No saved sessions yet.'); }
+  try { const j = await api('/api/sessions'); if (j.sessions?.length) openSession(j.sessions[0].id); else toast('No saved sessions yet.'); }
   catch (e) { toast(e.message); }
 }
 const sessionRangeText = () => {
-  const l = S.sessionMeta;
-  if (!l) return 'Loading session…';
-  if (l.length > 1) return `${l.length} sessions`;
-  const x = l[0];
+  const x = S.sessionMeta;
+  if (!x) return 'Loading session…';
   return `${fmtDay(x.started_at)} · ${fmtTime(Date.parse(x.started_at))}${x.ended_at ? ' – ' + fmtTime(Date.parse(x.ended_at)) : ' – now'}`;
 };
 const sessionBannerText = () => {
-  const l = S.sessionMeta;
-  const what = !l ? 'Loading session…' : l.length === 1 ? `Viewing session “${sessLabel(l[0])}”${l[0].imported ? ' · imported' : ''}${l[0].access === 'shared' ? ' · shared read-only' : ''}` : `Viewing ${l.length} sessions together`;
-  return what + (!l ? '' : S.sessionSource === 'actions' ? ' · rebuilt from the saved actions (no screenshots were kept)'
-    : S.sessionSource === 'saved' ? ' · with its saved screenshots' : ' · screenshots from the recorder');
+  const x = S.sessionMeta;
+  if (!x) return 'Loading session…';
+  return `Viewing session “${sessLabel(x)}”${x.imported ? ' · imported' : ''}${x.access === 'shared' ? ' · shared read-only' : ''}`
+    + (S.sessionSource === 'saved' ? ' · with its saved screenshots' : ' · rebuilt from the saved actions (no screenshots were kept)');
 };
 // A saved action back into the event shape the timeline groups and renders.
 const SESSION_EV = { switched_app: 'app_switch', opened_app: 'app_switch', viewed: 'window_focus', navigated: 'window_focus',
@@ -1450,79 +1488,51 @@ function actionToEvent(a, s, i) {
   if (a.text) ev.text = a.text;
   return ev;
 }
+// The open session's own saved record and nothing else: its actions, and its saved screenshots when it kept them.
+// (Never the live activity feed for its time window: that may hold other activity, e.g. around an imported session.)
 async function loadSessionTimeline() {
-  const ids = S.openSessions;
+  const id = S.openSession;
   resetData(); const gen = feedGen; S.loading = true; S.canLoadMore = false; renderSkeleton();
-  let list;
-  try { list = await Promise.all(ids.map((id) => api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`))); }
-  catch (e) { if (gen === feedGen) { S.loading = false; setBanner(e.message, true); render(); } return; }
-  if (gen !== feedGen) return;
-  S.sessionMeta = list; setBanner();
-  // Prefer the original captures (screenshots, screen text) while the recorder still has them,
-  // limited to the apps that session recorded. Otherwise rebuild from the saved actions.
-  // Saved screenshots ("Keep screenshots") win: they're scoped and survive the recorder being off.
-  if (list.some((s) => s.captures?.length)) {
-    for (const s of list) {
-      ingest(s.actions.map((a, i) => actionToEvent(a, s, i)));
-      ingest((s.captures ?? []).map((c, i) => ({ id: `s:${s.id}:c${i}`, kind: 'screen', time: c.time, app: c.app, window: c.window, url: c.url, text: c.text,
-        frame: `${s.id}/${c.file}`, frameUrl: `/api/sessions/${s.id}/frame/${c.file}`, fromSession: true })));
-    }
-    S.sessionSource = 'saved'; S.loading = false; setBanner(); render(); return;
-  }
-  let raw = 0;
-  // (skip straight to the saved actions when the recorder is known to be off: asking it would only time out)
-  for (const s of S.status?.reachable === false ? [] : list) {
-    const only = encodeURIComponent(JSON.stringify(s.scope?.only_apps ?? []));
-    let end = s.ended_at || new Date().toISOString();
-    for (let page = 0; page < 8; page++) {                  // up to 8 × 500 events per session
-      let res;
-      try { res = await feedApi(`/api/feed?start=${s.started_at}&end=${end}&limit=500&only=${only}`); } catch { break; }
-      if (gen !== feedGen) return;
-      S.cursor = res.cursor;
-      raw += ingest(res.list);
-      if (!S.cursor || +S.cursor <= Date.parse(s.started_at)) break;
-      end = new Date(+S.cursor - 1).toISOString();
-    }
-  }
-  if (gen !== feedGen) return;
-  S.cursor = null;
-  S.sessionSource = raw ? 'captures' : 'actions';
-  if (!raw) for (const s of list) ingest(s.actions.map((a, i) => actionToEvent(a, s, i)));
-  S.loading = false; setBanner(); render();
+  let s;
+  try { s = await api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`); }
+  catch (e) { if (gen === feedGen && e.status !== 404) { S.loading = false; setBanner(e.message, true); render(); } return; }
+  if (gen !== feedGen || S.openSession !== id) return;
+  S.sessionMeta = s;
+  ingest((s.actions ?? []).map((a, i) => actionToEvent(a, s, i)));
+  ingest((s.captures ?? []).map((c, i) => ({ id: `s:${s.id}:c${i}`, kind: 'screen', time: c.time, app: c.app, window: c.window, url: c.url, text: c.text,
+    frame: `${s.id}/${c.file}`, frameUrl: `/api/sessions/${s.id}/frame/${c.file}`, fromSession: true })));
+  S.sessionSource = s.captures?.length ? 'saved' : 'actions';
+  S.cursor = null; S.loading = false; setBanner(); render();
 }
 async function loadSessionActions(reqId) {
-  const ids = S.openSessions;
+  const id = S.openSession;
   S.actions = null; renderActions(); renderSessionBanner();
   try {
-    const list = await Promise.all(ids.map((id) => api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`)));
-    if (reqId !== actionsReq) return;
-    const acts = list.flatMap((s) => s.actions.map((a) => ({ ...a, _session: sessLabel(s) }))).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-    const start = list.map((s) => s.started_at).sort()[0], end = list.map((s) => s.ended_at || new Date().toISOString()).sort().at(-1);
-    S.actions = { generated_at: new Date().toISOString(), start, end, scope: 'saved sessions',
-      sessions: list.map((s) => ({ id: s.id, name: s.name, started_at: s.started_at, ended_at: s.ended_at })), count: acts.length, actions: acts, loaded: list };
+    const s = await api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`);
+    if (reqId !== actionsReq || S.openSession !== id) return;
+    const acts = [...(s.actions ?? [])].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    S.actions = { generated_at: new Date().toISOString(), start: s.started_at, end: s.ended_at || new Date().toISOString(), scope: 'saved session',
+      sessions: [{ id: s.id, name: s.name, started_at: s.started_at, ended_at: s.ended_at }], count: acts.length, actions: acts, loaded: [s] };
     renderActions(); renderSessionBanner();
-  } catch (e) { if (reqId === actionsReq) { S.actions = { error: e.message, actions: [] }; renderActions(); } }
+  } catch (e) { if (reqId === actionsReq && e.status !== 404) { S.actions = { error: e.message, actions: [] }; renderActions(); } }
 }
 function renderSessionBanner() {
   const b = $('#sessionBanner');
-  const fb = !S.openSessions && S.actions?.fallback;
-  b.hidden = !S.openSessions && !fb;
+  const fb = !S.openSession && S.actions?.fallback;
+  b.hidden = !S.openSession && !fb;
   $('#sessionBack').hidden = !!fb;
   if (fb) {
     const x = S.actions.loaded[0];
     $('#sessionBannerText').textContent = `Recording is off — showing your last session “${sessLabel(x)}” · ${fmtDay(x.started_at)} ${fmtTime(Date.parse(x.started_at))}${x.ended_at ? '–' + fmtTime(Date.parse(x.ended_at)) : ''}. Older sessions are under Sessions.`;
     return;
   }
-  if (!S.openSessions) return;
-  const list = S.actions?.loaded;
-  $('#sessionBannerText').textContent = !list ? 'Loading session…'
-    : list.length === 1 ? `Viewing session “${sessLabel(list[0])}” · ${fmtDay(list[0].started_at)}${list[0].imported ? ' · imported' : ''}${list[0].access === 'shared' ? ' · shared read-only' : ''}`
-    : `Viewing ${list.length} sessions together, in time order`;
+  if (!S.openSession) return;
+  const x = S.actions?.loaded?.[0];
+  $('#sessionBannerText').textContent = !x ? 'Loading session…'
+    : `Viewing session “${sessLabel(x)}” · ${fmtDay(x.started_at)}${x.imported ? ' · imported' : ''}${x.access === 'shared' ? ' · shared read-only' : ''}`;
 }
-function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }   // goLive reloads Engagement and Summary
-$('#sessionBack').addEventListener('click', closeSessions);
-$('#openSelBtn').addEventListener('click', () => openSessions([...SS.sel].sort()));
-$('#openAllBtn').addEventListener('click', () => openSessions(SS.list.map((s) => s.id).sort()));
+function closeSession() { S.openSession = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }   // goLive reloads Engagement and Summary
+$('#sessionBack').addEventListener('click', closeSession);
 $('#importBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#importFile').click(); } });
 $('#importFile').addEventListener('change', async (e) => {
   const files = [...e.target.files]; e.target.value = '';
@@ -1551,7 +1561,7 @@ function setBanner(msg, warn) {
     b.replaceChildren(h('span', {}, `Showing ${fmtDay(dayBounds(S.day)[0])}`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Back to live'));
   } else if (S.mode === 'session') {
     if (S.view === 'actions') { b.hidden = true; return; }        // the Actions view has its own session banner
-    b.replaceChildren(h('span', {}, icon('inbox'), sessionBannerText()), h('button', { class: 'btn btn-sm', onclick: closeSessions }, 'Back to live'));
+    b.replaceChildren(h('span', {}, icon('inbox'), sessionBannerText()), h('button', { class: 'btn btn-sm', onclick: closeSession }, 'Back to live'));
   } else if (S.mode === 'search') {
     b.replaceChildren(h('span', {}, `Results for “${S.query}” across the last 7 days`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Clear search'));
   }
@@ -1704,7 +1714,7 @@ async function ask(question) {
   const t0 = Date.now();
   const slow = setTimeout(() => { if (!steps.children.length) steps.append(h('li', {}, 'Loading the model into GPU memory (first question can take a minute or two)…')); }, 6000);
   try {
-    const r = await post('/api/ask', { question });
+    const r = await post('/api/ask', { question, ...(S.openSession ? { session: S.openSession } : {}) });
     if (!r.ok || !r.body) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = '', gotAnswer = false;
@@ -1737,9 +1747,9 @@ async function ask(question) {
 }
 
 // ------------------------------------------------------------------ modes & filters
-function goLive() { closeDetail(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
-function goDay(d) { if (!d) return goLive(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
-function goSearch(q) { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
+function goLive() { closeDetail(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
+function goDay(d) { if (!d) return goLive(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
+function goSearch(q) { S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function clearFilters() {
   S.filter = ''; $('#search').value = ''; S.app = null; S.kinds = new Set(['saw', 'voice', 'typed', 'nav', 'act']);
   document.querySelectorAll('#kinds input').forEach((c) => (c.checked = true));
@@ -2036,7 +2046,7 @@ const EG = { data: null, id: null, req: 0, pick: null, sig: null };
 const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
   connect: 'Connection request', profile_view: 'Viewed profile' };
 async function engSessionId() {
-  if (S.openSessions?.length) return S.openSessions[0];
+  if (S.openSession) return S.openSession;
   if (S.status?.session?.id) return S.status.session.id;
   try { return (await api('/api/sessions')).sessions?.[0]?.id ?? null; } catch { return null; }
 }
@@ -2085,10 +2095,10 @@ async function engEdit(body) {
 // open, alone or with others), then renderActions → showJump() flashes the action once those actions are in.
 function jumpTo(time) {
   const id = EG.id;
-  if (id && !S.openSessions?.includes(id)) {
+  if (id && S.openSession !== id) {
     const recordingIt = !!S.status?.recording && id === S.status?.session?.id;
-    if (!recordingIt) openSessions([id]);
-    else if (S.mode !== 'live' || S.openSessions) goLive();       // day or search mode: back to the recording
+    if (!recordingIt) openSession(id);
+    else if (S.mode !== 'live' || S.openSession) goLive();       // day or search mode: back to the recording
   }
   S.actions = null; actionsReq++;    // what was loaded before may not reach that far: wait for the fresh load
   S.jumpTo = Date.parse(time);
@@ -2419,6 +2429,47 @@ async function loadPlatforms() {
   } catch { $('#platList').hidden = true; $('#platEmpty').hidden = false; }
 }
 
+// ------------------------------------------------------------------ live push (GET /api/stream)
+// The server tells every open tab when a session it can read was deleted or changed. Without the stream (blocked,
+// over the per-person limit, signed out) the page falls back to polling: the Sessions list notices rows that went,
+// and an open session is checked every few seconds (a 404 clears it). Tabs of this browser also tell each other.
+const LIVE = {
+  es: null, ok: false, wait: 1000, timer: null,
+  bc: 'BroadcastChannel' in window ? new BroadcastChannel('activity-log') : null,
+  start() {
+    if (!('EventSource' in window) || this.es) return;
+    clearTimeout(this.timer);
+    const es = this.es = new EventSource('/api/stream');
+    es.addEventListener('open', () => { this.ok = true; this.wait = 1000; });
+    es.addEventListener('session.deleted', (e) => { const id = liveId(e.data); if (id) sessionGone(id, { why: 'remote' }); });
+    es.addEventListener('session.changed', (e) => { const id = liveId(e.data); if (id) sessionChanged(id); });
+    es.addEventListener('error', () => {
+      this.ok = false;
+      if (es.readyState !== EventSource.CLOSED) return;              // the browser reconnects by itself
+      es.close(); this.es = null;                                    // refused (401, 429, 5xx): try again later, backing off
+      this.timer = setTimeout(() => this.start(), this.wait);
+      this.wait = Math.min(this.wait * 2, 60_000);
+    });
+  },
+  tell(id) { try { this.bc?.postMessage({ type: 'session.deleted', id }); } catch { /* channel closed */ } },
+};
+LIVE.bc?.addEventListener('message', (e) => { const id = e.data?.type === 'session.deleted' ? liveId(JSON.stringify({ id: e.data.id })) : null; if (id) sessionGone(id, { why: 'remote' }); });
+function liveId(data) {
+  try { const j = JSON.parse(data); return typeof j?.id === 'string' && /^[\w-]{1,80}$/.test(j.id) ? j.id : null; } catch { return null; }
+}
+// renamed, shared or unshared, finished, or new: the list, and the open session's banner (a 404 now = we lost it)
+function sessionChanged(id) {
+  if (GONE.has(id)) return;
+  if (S.view === 'sessions' && !SS.renaming && !SS.shareOpen) loadSessions();
+  if (S.openSession !== id) return;
+  api(`/api/sessions/${id}`).then((s) => {
+    if (S.openSession !== id) return;
+    for (const x of [S.sessionMeta, ...(S.actions?.loaded ?? [])]) if (x?.id === id) { x.name = s.name; x.access = s.access; }
+    if (S.mode === 'session') setBanner();
+    renderSessionBanner();
+  }).catch(() => {});
+}
+
 // ------------------------------------------------------------------ installable app (PWA)
 if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/pwa-sw.js').catch(() => {});
@@ -2437,7 +2488,10 @@ refreshStatus().then(() => {
   if (S.view === 'sessions') loadSessions();
   if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
 });
-setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSessions && !document.hidden) loadActions(); }, 5000);
+setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSession && !document.hidden) loadActions(); }, 5000);
+setTimeout(() => LIVE.start(), 1000);
+// no live stream: check the open session is still there (net() clears it on a 404)
+setInterval(() => { if (!LIVE.ok && S.openSession && !document.hidden) net(`/api/sessions/${S.openSession}`, { method: 'HEAD' }).catch(() => {}); }, 5000);
 // Sessions: every 10 s, every 3.5 s while a session is still being finished after Stop (its badge, count and actions change)
 let sessTick = 0;
 setInterval(() => {

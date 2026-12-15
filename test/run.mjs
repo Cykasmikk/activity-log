@@ -67,6 +67,7 @@ if (only !== 'ui') {
   await suite('unit: sign-in (OIDC/proxy/basic), hardened web server, AI retry + egress', 'test/unit/auth-and-ai.mjs', []);
   await suite('unit: deployment (Dockerfile, Kustomize overlays, Istio, GitOps, CI)', 'test/unit/deploy-manifests.mjs', []);
   await suite('unit: data segregation (security groups) + Oracle Object Storage (S3 SigV4)', 'test/unit/s3-and-segregation.mjs', []);
+  await suite('unit: session lifecycle (single-session data, delete cascade, live push)', 'test/unit/session-lifecycle.mjs', []);
 }
 
 // ---------------------------------------------------------------- 3. UI suites (web container in a real browser)
