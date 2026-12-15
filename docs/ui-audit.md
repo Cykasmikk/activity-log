@@ -12,7 +12,7 @@ The click-through is permanent: `test/ui/enterprise-ux.mjs` (registered in `test
 every step in this document on each run and fails on any regression. Run it on its own with
 `node test/ui/enterprise-ux.mjs`. It writes screenshots to `test/.out/ui-audit/`.
 
-> `node test/run.mjs` empties `test/.out` when it starts. To look at the screenshots after a parity run,
+> `node test/run.mjs` empties `test/.out` when it starts. To look at the screenshots after a full run,
 > run `node test/ui/enterprise-ux.mjs` afterwards (or the full `npm test`, which runs it).
 
 **Grades.**
@@ -32,7 +32,9 @@ every step in this document on each run and fails on any regression. Run it on i
 | Automated checks in `enterprise-ux.mjs` | 108 |
 
 All fixes go through the shared UI and `features.mjs` wording, so they apply to every flavour where
-they're relevant. The cross-flavour parity run still reports "all flavours match".
+they're relevant. The cross-flavour parity run still reported "all flavours match" at the time. (Since 0.2.0 the
+web container is the only flavour: the parity run is replaced by `test/ui/web-regression.mjs`, and the other
+flavours' code is at tag `archive/multi-flavour`.)
 
 ## Fixes applied
 
@@ -318,7 +320,7 @@ The app bar used to hold eight unrelated controls, and the view switcher sat in 
 ## Not covered
 
 - Real PingFederate, real LiteLLM/vLLM and a real cluster: the suite uses a mock IdP and a fake model.
-- The Windows-only controls (Choose windows, typing capture, Change folder) are covered by the existing
-  Windows UI suites (`test/ui/*.mjs` against `sp-viewer.mjs`), not by this web-container suite.
+- The Windows-only controls (Choose windows, typing capture, Change folder) were covered by the Windows UI suites;
+  they were removed with the Windows app in 0.2.0 (tag `archive/multi-flavour`).
 - Screen-reader output was checked through the accessibility tree (names, roles, live-region text), not
   with NVDA/JAWS/VoiceOver.

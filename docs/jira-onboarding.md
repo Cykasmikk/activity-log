@@ -19,7 +19,8 @@ GitLab CI → Harbor → Argo CD or Flux, with no public SaaS or registry egress
 - *Code:* `web/Dockerfile`, `deploy/k8s/{base,components,overlays}`, `deploy/gitops/{argocd,flux}`,
   `.gitlab-ci.yml`, `AGENTS.md`. Settings are validated at start-up (`web/config.mjs`): a pod with a wrong
   value logs the problems and does not start.
-- *Out of scope:* the Windows app, PWA and browser extension (unchanged); multi-replica/HA (SQLite is
+- *Out of scope:* other flavours (the Windows app and browser extension were dropped in 0.2.0; last code at tag
+  `archive/multi-flavour`); multi-replica/HA (SQLite is
   single-writer); cross-region replication (each region keeps its own data).
 
 **Definition of done (epic)**
@@ -97,7 +98,9 @@ image's OS packages are fetched without public egress.
 - [ ] OpenShift: the pod runs under the default **restricted-v2** SCC (no anyuid, no privileged); VKS: overlays enable `components/vks`.
 - [ ] ResourceQuota/LimitRange allow: 1 pod with requests 250m CPU / 512 Mi, limits 2 CPU / 1.5 Gi, 1 Gi ephemeral storage, one 20 Gi RWO PVC.
 - [ ] Storage class for the RWO volume is backed up (OADP/Velero or storage snapshots) at least daily; a restore into a scratch namespace has been tested (SQLite file `activity-log.db` opens and the app starts on it).
-- [ ] ClusterSecretStore `corp-secret-store` can read `activity-log/<region>/oidc`, `activity-log/<region>/session` (`secret` = 32+ random characters, e.g. `openssl rand -base64 48`) and `activity-log/<region>/litellm` (`virtual_key`); ExternalSecret `activity-log-secrets` shows `SecretSynced`.
+- [ ] ClusterSecretStore `corp-secret-store` can read `activity-log/<region>/oidc`, `activity-log/<region>/session` (`secret` = 32+ random characters, e.g. `openssl rand -base64 48`), `activity-log/<region>/litellm` (`virtual_key`), `activity-log/<region>/objectstorage` (`access_key_id`, `secret_access_key`), `activity-log/<region>/vbkeys` (`master_keys` = `<region>-k1:<openssl rand -base64 32>`) and `activity-log/<region>/training` (`pseudonym_key` = `openssl rand -base64 32`); ExternalSecret `activity-log-secrets` shows `SecretSynced`.
+- [ ] The RWO volume's storage class is an encrypted ceph-csi RBD class (`encrypted: "true"`, `encryptionKMSID`); its real name replaces the placeholder `ceph-rbd-encrypted` in `deploy/k8s/overlays/<region>/storage-patch.yaml`.
+- [ ] Ping groups exist for `TRAINING_ADMIN_GROUPS` (placeholder `SG-AL-TrainingAdmins-<region>` in each overlay) and, only if identity exports are approved, `TRAINING_IDENTITY_GROUPS`.
 - [ ] ConfigMap `corp-ca-bundle` (key `ca-bundle.crt`) exists before the first deploy: OpenShift label `config.openshift.io/inject-trusted-cabundle=true`; VKS via trust-manager.
 - [ ] Secret `harbor-pull-secret` present (AL-1).
 - [ ] NetworkPolicy CIDRs in `deploy/k8s/overlays/<region>/networkpolicy-patch.yaml` replaced with the real PingFederate and LiteLLM addresses; the DNS and istiod namespaces match the cluster (`openshift-dns`/`kube-system`, `istio-system`).

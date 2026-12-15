@@ -47,6 +47,7 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 9. `ai-client.mjs`, `ai-service.mjs`, `event-api.mjs`, `engage.mjs`, `ask-agent.mjs`, `actions.mjs`,
    `session-format.mjs`, `features.mjs` stay loadable outside Node (a future browser extension reuses them):
    no `node:` imports, no `process`, no `Buffer` there (the build checks). `ai-client.mjs` has no imports at all.
+   The same holds for `redact.mjs` (in the build's `SHARED` list).
 10. **Configuration** for the web container is read **only** through `web/config.mjs` (`loadConfig`), which
     validates everything and never echoes secrets. Add a new variable there, in `.env.example`, and in the
     Kubernetes ConfigMap/ExternalSecret.
@@ -123,6 +124,21 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     `S3_REGION`, ExternalSecret path `activity-log/<region>/objectstorage` and egress NetworkPolicy
     `activity-log-egress-objectstorage` (TCP 443 to that CIDR only). S3 credentials only in the ExternalSecret.
 
+28. **Encrypted virtual buckets only.** Every object goes through `web/vb-crypto.mjs` (ALVB v1 envelope, AES-256-GCM
+    with AAD binding vb + full object key; data keys `HKDF-SHA256(master, "activity-log/vb/v1", "<vb>|<kid>")`).
+    S3 on requires `VB_MASTER_KEYS` (secret store only) + `VB_ACTIVE_KID`; MUST NOT add a plaintext upload path or
+    log key material (the keyring shows kids only). vb ids are `personal`, `g-<16 hex>`, `training`: no group name,
+    sub, `/` or `..` in a key. A session's vb never changes, and access stays in `forActor` (rule 26). `S3_PROVIDER`
+    (`oracle` | `ceph`) differences live only in `S3_PROVIDERS` in `web/s3-store.mjs`.
+29. **Training data is a separate, audited duty.** Only `TRAINING_ADMIN_GROUPS` members reach `/api/admin/training`
+    (`web/training-admin.mjs`); everyone else gets the plain unknown-route `404`, and the view is built only from
+    `status.account.trainingAdmin`. `OIDC_ADMIN_GROUPS` MUST NOT grant it; training admin / identity groups MUST NOT
+    become holding groups. Trajectories stay pseudonymous (`op-` / `ts-` HMACs with `TRAINING_PSEUDONYM_KEY`); the
+    real sub and session id leave only through `identity=true` (needs `TRAINING_IDENTITY_GROUPS`, audited). Text is
+    redacted at capture (`redact.mjs`, `redactCap` = redact, then cut). Every training route writes an audit line
+    without content; exports stay streamed and bounded (`TRAINING_EXPORT_MAX_BYTES`, 2 per person, at most 2
+    trajectories parsed at once); browser requests need `Sec-Fetch-Site` `same-origin`/`none`, writes `X-SP-Viewer: 1`.
+
 ## 3. Layout
 
 ```
@@ -133,7 +149,11 @@ session-format.mjs      session file format               crop.mjs         profi
 web/server.mjs          web container server (probes, auth gate, JSON logs, graceful shutdown)
 web/config.mjs          validated env config              web/logger.mjs   JSON logger + redaction
 web/auth.mjs            none | basic | proxy | oidc        web/sqlite-db.mjs  SQLite store (owners, forActor, S3 sync)
-web/s3-store.mjs        Oracle Object Storage (S3 API, SigV4)   web/live.mjs  /api/stream live push (SSE)
+web/s3-store.mjs        S3-compatible storage (Oracle | Ceph RGW, SigV4)   web/live.mjs  /api/stream live push (SSE)
+web/vb-crypto.mjs       virtual buckets: HKDF keys, ALVB envelope    web/retention.mjs  retention sweeper (6 h)
+web/trajectory.mjs      training trajectories (al-trajectory/1)      web/training-admin.mjs  /api/admin/training
+web/vision.mjs          OCR + vision model (validateLook)            web/signin.mjs  the sign-in page
+redact.mjs              redaction at capture (shared, node-free)
 web/Dockerfile          OpenShift/VKS image               web/compose.yaml   local docker compose
 deploy/k8s/base         StatefulSet, Service, ConfigMap, ExternalSecret, PDB, NetworkPolicies, Istio
 deploy/k8s/components/vks   VKS/VCF securityContext       deploy/k8s/overlays/{east,central,west}
@@ -141,9 +161,11 @@ deploy/gitops/argocd    AppProject + ApplicationSet       deploy/gitops/flux   G
 .gitlab-ci.yml          lint → test → security → build → deploy
 build/build.mjs         builds dist/web + build guards    test/              unit, UI and UI-regression tests
 test/baselines/web/     UI regression baselines (DOM, styles, pixels; regenerate with --update)
+test/lib/               browser launcher, mock IdP (mock-idp.mjs), mock S3 (mock-s3.mjs), image diff, fake AI
 docs/jira-onboarding.md onboarding epic + stories         .env.example / .npmrc.example  templates (no secrets)
 docs/architecture.md    Mermaid diagrams (runtime, OIDC, egress, CI/GitOps, regions, security-group
-                        segregation, SQLite + Object Storage)                                  CHANGELOG.md  Keep a Changelog
+                        segregation, virtual buckets + keys, delete + live push, training
+                        capture → export)                                                      CHANGELOG.md  Keep a Changelog
 ```
 
 ## 4. Verify before you finish (run all; every one must exit 0)
@@ -156,7 +178,11 @@ node test/unit/auth-and-ai.mjs                # OIDC/proxy/basic, hardened serve
 node test/unit/deploy-manifests.mjs           # Dockerfile, overlays, Istio/GitOps/CI policy checks
 node test/unit/s3-and-segregation.mjs         # security groups, S3 SigV4 vs a mock Oracle S3, per-user isolation, sharing
 node test/unit/session-lifecycle.mjs          # one-session scope, delete cascade + audit, /api/stream live push
+node test/unit/virtual-buckets.mjs            # vb keys + ALVB envelope, Ceph/Oracle profiles, legacy migration, retention
+node test/unit/training.mjs                   # redaction, validated vision, trajectories, training vb, pseudonyms
+node test/unit/training-admin.mjs             # training admin API: access, export (raw/chat, capped, resumable), purges, audit
 node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a real browser (needs Chromium)
+node test/ui/training-admin.mjs               # Training data view: access, export download, purges, live, keyboard, contrast
 kustomize build deploy/k8s/overlays/east   > /dev/null
 kustomize build deploy/k8s/overlays/central > /dev/null
 kustomize build deploy/k8s/overlays/west   > /dev/null
@@ -179,4 +205,6 @@ docker run --rm --user 1000680000:0 --read-only --tmpfs /tmp --cap-drop ALL --se
 - New settings: `web/config.mjs` + `.env.example` + ConfigMap/ExternalSecret + overlays where regional.
 - Multi-user changes keep single-user mode identical (UI regression baselines) and are covered in
   `test/unit/s3-and-segregation.mjs` / `test/ui/segregation.mjs`.
+- Storage and training changes are covered in `test/unit/virtual-buckets.mjs`, `test/unit/training.mjs`,
+  `test/unit/training-admin.mjs` / `test/ui/training-admin.mjs`; a release adds a `CHANGELOG.md` section.
 - Report honestly what you ran and what you did not (e.g. no cluster access, no real IdP).

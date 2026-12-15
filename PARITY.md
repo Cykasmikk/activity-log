@@ -19,9 +19,13 @@ element for element (structure, text, computed styles, position) and pixel for p
 3. **One API.** Every `/api/...` route the UI calls must be answered by `event-api.mjs` (checked at build time); AI
    routes by `ai-service.mjs`.
 4. **Shared modules stay browser-safe.** `actions`, `ai-client`, `ai-service`, `event-api`, `engage`, `ask-agent`,
-   `session-format` and `features` have no `node:` imports, no `process`, no `Buffer` (checked at build time), so a
-   future extension can load them again.
+   `session-format`, `features` and `redact` have no `node:` imports, no `process`, no `Buffer` (checked at build
+   time), so a future extension can load them again.
 5. **One data format.** Sessions go through `session-format.mjs`.
+6. **Enterprise-only UI comes from server data, never the flavour.** The signed-in badge and the sign-in-expired prompt
+   appear from `status.account` / a `401 {"error":"not signed in"}`; the *Training data* view is built only when
+   `status.account.trainingAdmin === true` (no DOM otherwise). Single-user mode never sends these, so its screens match
+   their baselines.
 
 ## Adding or changing something
 
