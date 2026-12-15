@@ -18,8 +18,9 @@ const REGIONS = ['east', 'central', 'west'];
 // each region's Oracle Cloud region identifier (S3_REGION) and Object Storage egress placeholder CIDR
 const OCI_REGION = { east: 'us-ashburn-1', central: 'us-chicago-1', west: 'us-phoenix-1' };
 const S3_CIDR = { east: '192.0.2.31/32', central: '192.0.2.32/32', west: '192.0.2.33/32' };
-const SECRETS = ['OIDC_CLIENT_SECRET', 'AL_SESSION_SECRET', 'AI_API_KEY', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'VB_MASTER_KEYS'];
+const SECRETS = ['OIDC_CLIENT_SECRET', 'AL_SESSION_SECRET', 'AI_API_KEY', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'VB_MASTER_KEYS', 'TRAINING_PSEUDONYM_KEY'];
 const TEST_VB_KEYS = (kid) => `${kid}:${crypto.randomBytes(32).toString('base64')}`;   // throwaway, generated at run time
+const TEST_PSEUDONYM_KEY = () => crypto.randomBytes(32).toString('base64');                // throwaway, generated at run time
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
 const skip = (m) => console.log(`SKIP  ${m}`);
@@ -97,10 +98,10 @@ for (const r of REGIONS) {
 
   // the ConfigMap must actually start the server (web/config.mjs), as production in this region
   const cm = dataOf(find(docs, 'ConfigMap', 'activity-log-config'));
-  ok(!Object.keys(cm).some((k) => /SECRET|PASSWORD|API_KEY|TOKEN/.test(k)), `${r}: no secrets in the ConfigMap (${Object.keys(cm).length} keys)`);
+  ok(!Object.keys(cm).some((k) => /SECRET|PASSWORD|API_KEY|TOKEN|PSEUDONYM_KEY|MASTER_KEYS/.test(k)), `${r}: no secrets in the ConfigMap (${Object.keys(cm).length} keys)`);
   let cfg = null, err = null;
   try { cfg = loadConfig({ ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key', S3_SECRET_ACCESS_KEY: 'test-only-secret-key',
-    VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing') }); } catch (e) { err = e; }
+    VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing'), TRAINING_PSEUDONYM_KEY: TEST_PSEUDONYM_KEY() }); } catch (e) { err = e; }
   ok(!!cfg, `${r}: ConfigMap + secrets pass web/config.mjs${err ? `: ${err.message}` : ''}`);
   if (cfg) {
     ok(cfg.region === r && cfg.production && cfg.auth.mode === 'oidc' && cfg.port === 8080 && cfg.host === '0.0.0.0' && cfg.dataDir === '/data', `${r}: REGION=${r}, production, OIDC, 0.0.0.0:8080, /data`);
@@ -121,6 +122,12 @@ for (const r of REGIONS) {
     ok(['RETENTION_SESSIONS_DAYS', 'RETENTION_TRAINING_DAYS', 'RETENTION_TRAINING_FRAMES_DAYS'].every((k) => k in cm) && cfg.retention.trainingDays <= 1825
       && cfg.retention.trainingFramesDays <= cfg.retention.trainingDays && cfg.retention.sessionsDays >= 0,
       `${r}: retention set in the overlay (sessions ${cfg.retention.sessionsDays}, training ${cfg.retention.trainingDays}, frames ${cfg.retention.trainingFramesDays} days)`);
+    // training telemetry: on, frames kept, the pseudonym key only from the ExternalSecret (and required in production)
+    ok(cm.TRAINING_ENABLED === '1' && cm.TRAINING_CAPTURE_FRAMES === '1' && cfg.training.enabled && cfg.training.captureFrames && Buffer.isBuffer(cfg.training.pseudonymKey)
+      && !('TRAINING_PSEUDONYM_KEY' in cm), `${r}: training telemetry on (frames kept), pseudonym key from the secret store, not the ConfigMap`);
+    let noKey = null; try { loadConfig({ ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key',
+      S3_SECRET_ACCESS_KEY: 'test-only-secret-key', VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing') }); } catch (e) { noKey = e; }
+    ok(/TRAINING_PSEUDONYM_KEY/.test(noKey?.message ?? ''), `${r}: without TRAINING_PSEUDONYM_KEY the production config refuses to start while training is on`);
     // data segregation: holding groups by prefix, admins separate, directory-wide groups never hold data
     ok(cfg.access.groupPrefix === 'al-holding-' && cfg.access.groups.length === 0 && cfg.access.adminGroups.join() === 'al-admins'
       && holdingGroupsOf(['All-Staff', 'activity-log-users', 'al-holding-alpha', 'al-admins'], cfg).join() === 'al-holding-alpha'
@@ -131,6 +138,7 @@ for (const r of REGIONS) {
     && /kind: ClusterSecretStore/.test(es), `${r}: ExternalSecret pulls the ${SECRETS.length} secrets from this region's paths`);
   ok((es.match(new RegExp(`key: activity-log/${r}/objectstorage\\n\\s+property: (access_key_id|secret_access_key)`, 'g')) ?? []).length === 2, `${r}: S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY come from activity-log/${r}/objectstorage`);
   ok(new RegExp(`key: activity-log/${r}/vbkeys\\n\\s+property: master_keys\\n\\s+secretKey: VB_MASTER_KEYS`).test(es), `${r}: VB_MASTER_KEYS comes from activity-log/${r}/vbkeys`);
+  ok(new RegExp(`key: activity-log/${r}/training\\n\\s+property: pseudonym_key\\n\\s+secretKey: TRAINING_PSEUDONYM_KEY`).test(es), `${r}: TRAINING_PSEUDONYM_KEY comes from activity-log/${r}/training`);
 
   const ss = find(docs, 'StatefulSet', 'activity-log').text;
   for (const [want, label] of [['replicas: 1', 'one replica (SQLite)'], ['runAsNonRoot: true', 'runAsNonRoot'], ['allowPrivilegeEscalation: false', 'no privilege escalation'],
@@ -233,7 +241,7 @@ if (hasKustomize) {
   ok(images.length >= 6 && images.every((i) => i.startsWith('${HARBOR_REGISTRY}/')) && /SECURE_ANALYZERS_PREFIX: \$\{HARBOR_REGISTRY\}\//.test(code) && /TRIVY_DB_REPOSITORY: \$\{HARBOR_REGISTRY\}\//.test(code),
     `CI: all ${images.length} tool images, GitLab analyzers and Trivy DBs come from Harbor`);
   ok(/ARTIFACTORY_NPM_URL/.test(code) && /_authToken=\\\$\{ARTIFACTORY_NPM_TOKEN\}/.test(code) && /npm ci/.test(code), 'CI: npm through Artifactory, token referenced (never written to .npmrc)');
-  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests', 's3-and-segregation', 'session-lifecycle', 'virtual-buckets'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only ui\b/.test(code), 'CI: build, all unit suites and the web UI regression suite run');
+  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests', 's3-and-segregation', 'session-lifecycle', 'virtual-buckets', 'training'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only ui\b/.test(code), 'CI: build, all unit suites and the web UI regression suite run');
   ok(/template: Jobs\/SAST\.gitlab-ci\.yml/.test(code) && /template: Jobs\/Secret-Detection\.gitlab-ci\.yml/.test(code) && /trivy fs/.test(code) && /trivy image --input image\.tar --exit-code 1/.test(code), 'CI: SAST, secret detection, Trivy filesystem + image CVE gate');
   ok(/\/kaniko\/executor/.test(code) && /--no-push/.test(code) && /crane push image\.tar/.test(code) && /\$\{CI_COMMIT_SHORT_SHA\}/.test(code) && /immutable/.test(code), 'CI: Kaniko build, scan before push, immutable short-SHA tag');
   ok(REGIONS.every((r) => code.includes(`deploy:${r}:`) && code.includes(`REGION: ${r}`)) && /kustomize edit set image/.test(code) && /@\$\{IMAGE_DIGEST\}/.test(code) && /\[skip ci\]/.test(code), 'CI: GitOps bump per region pins tag@digest');
@@ -244,9 +252,9 @@ if (hasKustomize) {
   const env = read('.env.example');
   ok(!env.split('\n').some((l) => /^[A-Z_]+=\S*\s+#/.test(l)), '.env.example: no inline comments (docker --env-file reads them as values)');
   const vars = Object.fromEntries(env.split('\n').map((l) => l.match(/^([A-Z][A-Z0-9_]*)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
-  const secretKeys = Object.keys(vars).filter((k) => /SECRET|PASSWORD|API_KEY|TOKEN/.test(k));
+  const secretKeys = Object.keys(vars).filter((k) => /SECRET|PASSWORD|API_KEY|TOKEN|PSEUDONYM_KEY|MASTER_KEYS/.test(k));
   ok(secretKeys.length >= 4 && secretKeys.every((k) => vars[k] === ''), `.env.example: secret variables are empty (${secretKeys.join(', ')})`);
-  const known = [...new Set([...read('web/config.mjs').matchAll(/\b((?:AL|OIDC|AI|S3|VB|RETENTION|SECURITY)_[A-Z_]+|REGION|LOG_LEVEL)\b/g)].map((m) => m[1]))].filter((k) => !['AL_HOSTS_', 'AI_DEFAULTS', 'S3_PROVIDER_NAMES', 'S3_PROVIDERS', 'S3_REQUIRED'].includes(k));
+  const known = [...new Set([...read('web/config.mjs').matchAll(/\b((?:AL|OIDC|AI|S3|VB|RETENTION|SECURITY|TRAINING)_[A-Z_]+|REGION|LOG_LEVEL)\b/g)].map((m) => m[1]))].filter((k) => !['AL_HOSTS_', 'AI_DEFAULTS', 'S3_PROVIDER_NAMES', 'S3_PROVIDERS', 'S3_REQUIRED'].includes(k));
   const missing = known.filter((k) => !(k in vars));
   ok(!missing.length, `.env.example documents every setting web/config.mjs reads${missing.length ? ` (missing ${missing})` : ''}`);
   let envErr = null; try { loadConfig(vars); } catch (e) { envErr = e; }

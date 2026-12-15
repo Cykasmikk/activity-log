@@ -25,6 +25,7 @@
 // (forActor) and is independent of the vb: a member of a group the session is shared with reads it from whichever vb
 // it lives in (the server decrypts; keys never leave it). The vb is server-side only: never in API answers.
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import { vbForGroups, isVbId, PERSONAL_VB } from './vb-crypto.mjs';
 
 export const LOCAL_OWNER = 'local';
@@ -81,6 +82,24 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     CREATE TABLE IF NOT EXISTS frames (id INTEGER PRIMARY KEY, time TEXT NOT NULL, size INTEGER, type TEXT, blob BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    -- training telemetry (web/trajectory.mjs): admins' data, separate from the users' tables so a user deleting a
+    -- session keeps it (owner decision); only retention removes it. owner_sub and session: purge by user / audited
+    -- identity export only (the trajectory itself and its object keys carry trajectory_id, never these).
+    -- (columns added later: trajectory_id, last_at, uploaded, truncated, looks, obs, version; see the migration)
+    CREATE TABLE IF NOT EXISTS training_trajectories (session TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, operator TEXT NOT NULL,
+      operator_groups TEXT NOT NULL DEFAULT '[]', started_at TEXT NOT NULL, ended_at TEXT, status TEXT NOT NULL DEFAULT 'recording',
+      steps INTEGER NOT NULL DEFAULT 0, frames_pruned INTEGER NOT NULL DEFAULT 0, gz BLOB, created_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS training_trajectories_owner ON training_trajectories(owner_sub);
+    CREATE TABLE IF NOT EXISTS training_looks (seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, time TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS training_looks_session ON training_looks(session, seq);
+    -- the pictures of an open recording, once each (size, OCR lines, its training image id or null); looks refer to them
+    CREATE TABLE IF NOT EXISTS training_obs (session TEXT NOT NULL, id INTEGER NOT NULL, time TEXT NOT NULL, w INTEGER, h INTEGER,
+      image INTEGER, ocr TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (session, id));
+    -- training images (random ids, never the users' frame ids); ocr: unused since the OCR moved to training_obs
+    CREATE TABLE IF NOT EXISTS training_frames (id INTEGER PRIMARY KEY, session TEXT NOT NULL, time TEXT NOT NULL, w INTEGER, h INTEGER,
+      ocr TEXT NOT NULL DEFAULT '[]', blob BLOB NOT NULL);
+    CREATE INDEX IF NOT EXISTS training_frames_session ON training_frames(session);
+    CREATE INDEX IF NOT EXISTS training_frames_time ON training_frames(time);
   `);
   const tx = (fn) => {
     db.exec('BEGIN IMMEDIATE');
@@ -98,6 +117,19 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     add('sessions', 'visibility', "TEXT NOT NULL DEFAULT 'private'");
     add('sessions', 'shared_groups', "TEXT NOT NULL DEFAULT '[]'");
     add('sessions', 'vb', "TEXT NOT NULL DEFAULT 'personal'");        // sessions from before virtual buckets: personal
+    add('training_trajectories', 'trajectory_id', 'TEXT');               // "ts-" + HMAC (web/trajectory.mjs trajectoryId)
+    add('training_trajectories', 'last_at', 'TEXT');                     // the last picture / look (stale rows are finished)
+    add('training_trajectories', 'uploaded', 'INTEGER NOT NULL DEFAULT 0');   // the stored version is in object storage
+    add('training_trajectories', 'truncated', 'INTEGER NOT NULL DEFAULT 0');  // looks or pictures were capped
+    add('training_trajectories', 'looks', 'INTEGER NOT NULL DEFAULT 0');
+    add('training_trajectories', 'obs', 'INTEGER NOT NULL DEFAULT 0');
+    add('training_trajectories', 'version', 'INTEGER NOT NULL DEFAULT 0');    // bumped by every store (uploads mark theirs)
+    add('training_frames', 'uploaded', 'INTEGER NOT NULL DEFAULT 0');
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS training_trajectories_tid ON training_trajectories(trajectory_id);
+      CREATE INDEX IF NOT EXISTS training_trajectories_status ON training_trajectories(status, uploaded);
+      CREATE INDEX IF NOT EXISTS training_frames_uploaded ON training_frames(uploaded);
+    `);
     const fresh = !db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'session_frames'").get();
     db.exec(`
       CREATE INDEX IF NOT EXISTS events_owner_time ON events(owner, time);
@@ -163,6 +195,42 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     kvGet: q('SELECT v FROM kv WHERE k = ?'),
     kvPut: q('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)'),
     kvStates: q("SELECT k, v FROM kv WHERE k LIKE 'state:%'"),
+    // training telemetry
+    trBegin: q("INSERT OR IGNORE INTO training_trajectories (session, trajectory_id, owner_sub, operator, operator_groups, started_at, last_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?)"),
+    trMeta: q(`SELECT session, trajectory_id, owner_sub, operator, operator_groups, started_at, ended_at, last_at, status, steps, frames_pruned, uploaded,
+      truncated, looks, obs, version FROM training_trajectories WHERE session = ?`),
+    trGz: q('SELECT gz FROM training_trajectories WHERE session = ?'),
+    trStore: q(`UPDATE training_trajectories SET gz = ?, ended_at = ?, steps = ?, status = 'done', frames_pruned = MAX(frames_pruned, ?),
+      truncated = MAX(truncated, ?), trajectory_id = COALESCE(trajectory_id, ?), uploaded = 0, version = version + 1 WHERE session = ?`),
+    trVersion: q('SELECT version FROM training_trajectories WHERE session = ?'),
+    trUploaded: q('UPDATE training_trajectories SET uploaded = 1 WHERE session = ? AND version = ?'),
+    trPending: q("SELECT session, trajectory_id, gz, version FROM training_trajectories WHERE status = 'done' AND uploaded = 0 AND gz IS NOT NULL ORDER BY session LIMIT ?"),
+    trTruncate: q('UPDATE training_trajectories SET truncated = 1 WHERE session = ? AND truncated = 0'),
+    trTouch: q('UPDATE training_trajectories SET last_at = ? WHERE session = ? AND (last_at IS NULL OR last_at < ?)'),
+    trLookSlot: q('UPDATE training_trajectories SET looks = looks + 1 WHERE session = ? AND looks < ?'),
+    trObsSlot: q('UPDATE training_trajectories SET obs = obs + 1 WHERE session = ? AND obs < ?'),
+    trOpen: q("SELECT session, owner_sub, started_at, last_at FROM training_trajectories WHERE status = 'recording' ORDER BY started_at"),
+    trStale: q("SELECT session, owner_sub, started_at, last_at FROM training_trajectories WHERE status = 'recording' AND COALESCE(last_at, started_at) < ? ORDER BY started_at"),
+    // any status: a row that never finished goes too, by its last activity
+    trExpired: q('SELECT session, trajectory_id FROM training_trajectories WHERE COALESCE(ended_at, last_at, started_at) < ? ORDER BY session'),
+    trByTid: q('SELECT session FROM training_trajectories WHERE trajectory_id = ?'),
+    trDel: q('DELETE FROM training_trajectories WHERE session = ?'),
+    tlAdd: q('INSERT INTO training_looks (session, time, data) VALUES (?, ?, ?)'),
+    tlOf: q('SELECT data FROM training_looks WHERE session = ? ORDER BY seq'),
+    tlDel: q('DELETE FROM training_looks WHERE session = ?'),
+    toAdd: q('INSERT OR IGNORE INTO training_obs (session, id, time, w, h, image, ocr) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    toGet: q('SELECT id, image FROM training_obs WHERE session = ? AND id = ?'),
+    toOf: q('SELECT id, time, w, h, image, ocr FROM training_obs WHERE session = ? ORDER BY time, id'),
+    toDel: q('DELETE FROM training_obs WHERE session = ?'),
+    tfPut: q("INSERT OR IGNORE INTO training_frames (id, session, time, w, h, ocr, blob, uploaded) VALUES (?, ?, ?, ?, ?, '[]', ?, 0)"),
+    tfPending: q('SELECT id, session, blob FROM training_frames WHERE uploaded = 0 ORDER BY id LIMIT ?'),
+    tfUploaded: q('UPDATE training_frames SET uploaded = 1 WHERE id = ?'),
+    tfGet: q('SELECT id, session, time, w, h, blob FROM training_frames WHERE id = ?'),
+    tfHas: q('SELECT 1 AS x FROM training_frames WHERE id = ?'),
+    tfOf: q('SELECT id FROM training_frames WHERE session = ? ORDER BY id'),
+    tfExpired: q('SELECT id, session FROM training_frames WHERE time < ? ORDER BY id'),
+    tfDel: q('DELETE FROM training_frames WHERE id = ?'),
+    tfDelOf: q('DELETE FROM training_frames WHERE session = ?'),
     // retention across every user (the root store only)
     evPruneAll: q('DELETE FROM events WHERE time < ?'),
     frPruneAll: q('DELETE FROM frames WHERE time < ? AND id NOT IN (SELECT frame FROM session_frames)'),
@@ -213,17 +281,22 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     try { frameIds = frameIdsOf(JSON.parse(row.data)); } catch { /* still delete the folder */ }
     enqueue(row.id, () => s3.deleteSession(row.owner, row.id, frameIds, { vb: vbOfRow(row) }));
   }
-  // A frame that isn't in SQLite (e.g. after hydrateFromS3), fetched from its session's owner folder and cached.
+  // A frame that isn't in SQLite (e.g. after hydrateFromS3), fetched from the folder of a readable session that shows it.
+  // Frame ids are global but each session's frame is its OWNER's: the copy is cached under the id only when no frames
+  // row has the id yet and every session that lists the id has that same owner, so another owner's session listing the
+  // same id can neither fill nor shadow the cache (reads also check the cached row's owner: frameRead below).
   async function frameFromS3(id, readable) {
     if (!s3 || !Number.isSafeInteger(id)) return undefined;
-    for (const r of S.frSessionsAny.all(id)) {
+    const listing = S.frSessionsAny.all(id);
+    for (const r of listing) {
       if (!readable(r)) continue;
       let s; try { s = JSON.parse(r.data); } catch { continue; }
       const obj = await s3.loadFrame(r.owner, r.id, id, { vb: vbOfRow(r) }).catch((e) => { log.warn('object storage frame read failed', { session: r.id, err: e?.message }); return null; });
       if (!obj) continue;
-      const time = (s.captures ?? []).find((c) => Number(c?.frame) === id)?.time ?? s.started_at ?? new Date(0).toISOString();
-      S.frInsertIgnore.run(id, String(time), obj.body.length, obj.contentType || 'image/jpeg', new Uint8Array(obj.body), r.owner);
-      return frame(S.frGet.get(id));
+      const time = String((s.captures ?? []).find((c) => Number(c?.frame) === id)?.time ?? s.started_at ?? new Date(0).toISOString());
+      const type = obj.contentType || 'image/jpeg', bytes = new Uint8Array(obj.body);
+      if (!S.frGet.get(id) && listing.every((x) => x.owner === r.owner)) S.frInsertIgnore.run(id, time, obj.body.length, type, bytes, r.owner);
+      return { id, time, size: obj.body.length, blob: new Blob([bytes], { type }) };
     }
     return undefined;
   }
@@ -267,13 +340,28 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
           if (S.frPut.run(v.id, v.time, v.size ?? v.blob.size, v.blob.type || 'image/jpeg', bytes, me).changes === 0) throw conflict('frame');
         } else throw new Error(`no store ${name}`);
       },
-      async get(name, k) {
+      // get('frames', id, { session }): with a session, the frame as THAT session shows it (its owner's picture; the
+      // session must be readable and list the id). Without one: the reader's own picture first, then one a readable
+      // session of the cached copy's owner shows, then any other readable session's (never another owner's copy in
+      // place of the one a session means).
+      async get(name, k, { session = null } = {}) {
         if (name === 'events') return parse(S.evGet.get(k, me));
         if (name === 'sessions') { const row = S.seRow.get(k); return row && canRead(row) ? parse(row) : undefined; }
         if (name === 'frames') {
-          const r = S.frGet.get(k);
-          if (r) return r.owner === me || S.frSessions.all(r.id, r.owner).some(canRead) ? frame(r) : undefined;
-          return frameFromS3(typeof k === 'string' && /^\d{1,17}$/.test(k) ? Number(k) : k, canRead);
+          const id = typeof k === 'string' && /^\d{1,17}$/.test(k) ? Number(k) : k;
+          const r = S.frGet.get(id);
+          if (session != null) {
+            const row = typeof session === 'string' ? S.seRow.get(session) : undefined;
+            if (!row || !canRead(row)) return undefined;
+            let shows = false; try { shows = frameIdsOf(JSON.parse(row.data)).includes(id); } catch { /* broken row */ }
+            if (!shows) return undefined;
+            if (r && r.owner === row.owner) return frame(r);
+            return frameFromS3(id, (x) => x.id === row.id);
+          }
+          if (r && r.owner === me) return frame(r);
+          if (S.frSessionsAny.all(id).some((x) => x.owner === me)) return frameFromS3(id, (x) => x.owner === me);
+          if (r && S.frSessions.all(r.id, r.owner).some(canRead)) return frame(r);
+          return frameFromS3(id, (x) => canRead(x) && (!r || x.owner !== r.owner));
         }
       },
       async del(name, k) {
@@ -479,6 +567,99 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       }
       return { ran: true, started_at: startedAt, done_at: doneAt, ...counts };
     },
+    // When a session ended (its row's ended_at), or null: training recovery only. No content.
+    sessionEndedAt(id) {
+      const r = typeof id === 'string' ? S.seRow.get(id) : undefined;
+      try { const e = r ? JSON.parse(r.data).ended_at : null; return typeof e === 'string' ? e : null; } catch { return null; }
+    },
+    // Is this person recording this session right now (their recording state)? For start-up recovery only.
+    isRecordingSession(sub, id) {
+      const r = S.kvGet.get(!sub || sub === LOCAL_OWNER ? 'state' : `state:${sub}`);
+      try { const st = r ? JSON.parse(r.v) : null; return st?.recording === true && st.current === id; } catch { return false; }
+    },
+    // Training telemetry (web/trajectory.mjs is the only user). Never reachable through an actor's view or the API.
+    training: Object.freeze({
+      begin({ session, trajectoryId, ownerSub, operator, operatorGroups, startedAt }) {
+        const now = new Date().toISOString();
+        S.trBegin.run(String(session), trajectoryId ?? null, String(ownerSub), String(operator), JSON.stringify(operatorGroups ?? []), String(startedAt), String(startedAt), now);
+      },
+      meta(session) {
+        const r = typeof session === 'string' ? S.trMeta.get(session) : undefined;
+        if (!r) return undefined;
+        let groups = []; try { groups = JSON.parse(r.operator_groups); } catch { /* none */ }
+        return { ...r, operator_groups: Array.isArray(groups) ? groups : [] };
+      },
+      trajectory(session) { const r = typeof session === 'string' ? S.trGz.get(session) : undefined; return r?.gz ? { gz: Buffer.from(r.gz) } : null; },
+      // the trajectory written: done, not yet uploaded; its looks and pictures go. Answers its version (uploads mark it).
+      store(session, { gz, endedAt, steps, framesPruned = false, truncated = false, trajectoryId = null }) {
+        return tx(() => {
+          S.trStore.run(new Uint8Array(gz), endedAt ?? null, Number(steps) || 0, framesPruned ? 1 : 0, truncated ? 1 : 0, trajectoryId, session);
+          S.tlDel.run(session); S.toDel.run(session);
+          return S.trVersion.get(session)?.version ?? 0;
+        });
+      },
+      markUploaded(session, version) { S.trUploaded.run(session, version); },
+      pendingTrajectories: (limit = 500) => S.trPending.all(limit).map((r) => ({ ...r, gz: Buffer.from(r.gz) })),
+      // first time this recording was capped: true (the pipeline logs it once)
+      markTruncated: (session) => S.trTruncate.run(session).changes === 1,
+      open() { return S.trOpen.all(); },
+      staleOpen: (beforeIso) => S.trStale.all(String(beforeIso)),
+      byTrajectoryId: (tid) => (typeof tid === 'string' ? S.trByTid.get(tid)?.session : undefined),
+      // a look, unless the recording already has maxLooks (then false); either way its time is the row's last activity
+      addLook(session, look, maxLooks = Infinity) {
+        const t = String(look.time);
+        return tx(() => {
+          S.trTouch.run(t, session, t);
+          if (S.trLookSlot.run(session, Number.isFinite(maxLooks) ? maxLooks : Number.MAX_SAFE_INTEGER).changes !== 1) return false;
+          S.tlAdd.run(session, t, JSON.stringify(look));
+          return true;
+        });
+      },
+      looksOf(session) { return S.tlOf.all(session).map((r) => { try { return JSON.parse(r.data); } catch { return null; } }).filter(Boolean); },
+      // a picture of an open recording, once (its OCR with it), and its image under a new random id when given.
+      // Answers { obs, image } (image: null when not kept), or null when the recording already has maxObs pictures.
+      addObs({ session, id, time, w, h, ocr, image = null }, maxObs = Infinity) {
+        const t = String(time);
+        return tx(() => {
+          S.trTouch.run(t, session, t);
+          const had = S.toGet.get(session, id);
+          if (had) return { obs: had.id, image: had.image ?? null };
+          if (S.trObsSlot.run(session, Number.isFinite(maxObs) ? maxObs : Number.MAX_SAFE_INTEGER).changes !== 1) return null;
+          let imageId = null;
+          if (image) {
+            for (let i = 0; i < 4 && imageId === null; i++) {
+              const cand = crypto.randomInt(1, 2 ** 48);           // never the user's frame id for the same picture
+              if (S.tfPut.run(cand, session, t, w ?? null, h ?? null, new Uint8Array(image)).changes === 1) imageId = cand;
+            }
+          }
+          S.toAdd.run(session, id, t, w ?? null, h ?? null, imageId, JSON.stringify(ocr ?? []));
+          return { obs: id, image: imageId };
+        });
+      },
+      obsOf(session) {
+        return S.toOf.all(session).map((r) => { let ocr = []; try { ocr = JSON.parse(r.ocr); } catch { /* none */ } return { ...r, ocr: Array.isArray(ocr) ? ocr : [] }; });
+      },
+      frame(id) {
+        const r = Number.isSafeInteger(id) ? S.tfGet.get(id) : undefined;
+        return r ? { id: r.id, session: r.session, time: r.time, w: r.w, h: r.h, blob: new Blob([r.blob], { type: 'image/jpeg' }) } : undefined;
+      },
+      hasFrame: (id) => Number.isSafeInteger(id) && !!S.tfHas.get(id),
+      framesOf: (session) => S.tfOf.all(session).map((r) => r.id),
+      pendingFrames: (limit = 500) => S.tfPending.all(limit).map((r) => ({ ...r, blob: Buffer.from(r.blob) })),
+      markFrameUploaded(id) { S.tfUploaded.run(id); },
+      expiredFrames: (cutoffIso) => S.tfExpired.all(String(cutoffIso)),
+      deleteFrames(ids) { tx(() => { for (const id of ids) S.tfDel.run(id); }); },
+      expiredTrajectories: (cutoffIso) => S.trExpired.all(String(cutoffIso)),
+      deleteTrajectory(session) { tx(() => { S.trDel.run(session); S.tlDel.run(session); S.toDel.run(session); S.tfDelOf.run(session); }); },
+      // the per-install pseudonym key when TRAINING_PSEUDONYM_KEY isn't set (local / single-user only)
+      localKey() {
+        const r = S.kvGet.get('sys:training-pseudonym-key');
+        if (r) { try { const k = Buffer.from(JSON.parse(r.v), 'base64'); if (k.length >= 32) return k; } catch { /* make a new one */ } }
+        const k = crypto.randomBytes(32);
+        S.kvPut.run('sys:training-pseudonym-key', JSON.stringify(k.toString('base64')));
+        return k;
+      },
+    }),
     // wait for background object storage copies/deletes (tests, graceful shutdown)
     async flushS3() { while (queues.size) await Promise.allSettled([...queues.values()]); },
     s3Enabled: !!s3,

@@ -15,13 +15,19 @@ const p = await browser.newPage({ viewport: { width: 1360, height: 900 } });
 const errors = [];
 p.on('pageerror', (e) => errors.push(e.message));
 // a fake "shared window": a canvas whose text we change; cancelling is simulated with window.__deny
+// (window.__dm: the constraints getDisplayMedia was called with; window.__jpeg: every JPEG encode (size, quality))
+// The canvas is 2400 px wide, so the page must scale its pictures down to 1920.
 await p.addInitScript(() => {
   window.__draw = (text) => {
-    const c = window.__canvas ??= Object.assign(document.createElement('canvas'), { width: 800, height: 450 });
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 800, 450);
-    x.fillStyle = '#000'; x.font = '48px sans-serif'; x.fillText(text, 40, 200);
+    const c = window.__canvas ??= Object.assign(document.createElement('canvas'), { width: 2400, height: 1350 });
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 2400, 1350);
+    x.fillStyle = '#000'; x.font = '144px sans-serif'; x.fillText(text, 120, 600);
   };
-  navigator.mediaDevices.getDisplayMedia = async () => {
+  window.__jpeg = [];
+  const enc = OffscreenCanvas.prototype.convertToBlob;
+  OffscreenCanvas.prototype.convertToBlob = function (o) { window.__jpeg.push({ w: this.width, h: this.height, type: o?.type, quality: o?.quality }); return enc.call(this, o); };
+  navigator.mediaDevices.getDisplayMedia = async (constraints) => {
+    window.__dm = constraints;
     if (window.__deny) throw new DOMException('Permission denied', 'NotAllowedError');
     window.__draw('Quarterly report draft');
     const s = window.__canvas.captureStream(5);
@@ -43,6 +49,11 @@ await p.waitForSelector('#startMenu:not([hidden])');
 const menu = await p.evaluate(() => ({ all: $('#startMenu [data-mode="all"] b').textContent, pick: getComputedStyle($('#startMenu [data-mode="pick"]')).display,
   typing: getComputedStyle($('#typingOpt').closest('label')).display, shots: getComputedStyle($('#shotsOpt').closest('label')).display }));
 ok(menu.all === 'Share and record…' && menu.pick === 'none' && menu.typing === 'none' && menu.shots !== 'none', `start menu offers share-and-record and screenshots only: ${JSON.stringify(menu)}`);
+// training on (the server's default): the start menu says so, from status.training (data, not the flavour)
+const notice = await p.evaluate(() => ({ shown: !$('#trainNotice').hidden && getComputedStyle($('#trainNotice')).display !== 'none', text: $('#trainNotice').textContent.trim(),
+  status: S.status.training, role: $('#trainNotice').getAttribute('role'), described: $('#startMenu [data-mode="all"]').getAttribute('aria-describedby') }));
+ok(notice.shown && notice.status?.enabled === true && notice.text === 'This recording also feeds a training dataset managed by your administrators. It is kept even if you delete the session.'
+  && notice.text === notice.status.notice && notice.role === 'note' && notice.described === 'trainNotice', `start menu: the training notice is shown (${JSON.stringify(notice)})`);
 await p.screenshot({ path: `${OUT}/web-01-menu.png` });
 
 // cancelling the browser's share dialog: nothing starts
@@ -57,14 +68,23 @@ await p.click('#startBtn'); await p.waitForSelector('#startMenu:not([hidden])');
 await p.click('#startMenu [data-mode="all"]');
 await p.waitForFunction(() => S.status?.recording, null, { timeout: 10000 });
 ok(true, 'recording after sharing');
+const dm = await p.evaluate(() => window.__dm);
+ok(dm?.video?.cursor === 'always' && dm.audio === false, `getDisplayMedia asks for the pointer in the picture (cursor: always) (${JSON.stringify(dm?.video)})`);
 const pictures = async () => (await api('/api/feed?start=2000-01-01T00:00:00Z&limit=500')).filter((e) => e.kind === 'screen');
 const feedHas = async (n) => { for (let i = 0; i < 30; i++) { if ((await pictures()).length >= n) return true; await p.waitForTimeout(500); } return false; };
 ok(await feedHas(1), 'first picture arrives');
 await p.evaluate(() => window.__draw('Budget spreadsheet 2027'));
 ok(await feedHas(2), 'a change on the shared screen sends another picture');
+// the settled picture after the change: every action gets a before/after pair
+await p.waitForTimeout(3000);
+const enc = await p.evaluate(() => window.__jpeg);
+ok(enc.length >= 3 && enc.every((e) => e.w <= 1920 && e.type === 'image/jpeg' && e.quality === 0.8) && enc.some((e) => e.w === 1920),
+  `pictures are at most 1920 px wide, JPEG quality 0.8 (${JSON.stringify(enc.slice(0, 4))})`);
+const nSettled = (await pictures()).length;
+ok(nSettled === 3, `after a change settles, one settled picture is sent (${nSettled} pictures)`);
 await p.waitForTimeout(4500);                                     // unchanged screen: no new picture
 const n3 = (await pictures()).length;
-ok(n3 === 2, `an unchanged screen sends nothing new (${n3} pictures)`);
+ok(n3 === 3, `an unchanged screen sends nothing new (${n3} pictures)`);
 const st = await api('/api/status');
 ok((await pictures()).every((e) => e.window === 'Shared window'), 'a share without a title is called “Shared window”');
 ok(st.sharing === true && st.session?.name === 'Report writing', `status: sharing, session named (${st.sharing}, ${st.session?.name})`);
@@ -78,7 +98,46 @@ await p.waitForFunction(() => S.status && !S.status.recording, null, { timeout: 
 ok(!(await api('/api/status')).recording, 'stopping the share stops recording');
 const sessions = (await api('/api/sessions')).sessions;
 const s = sessions.find((x) => x.name === 'Report writing');
-ok(s && s.recorder === 'web-container' && s.screenshot_count === 2 && s.ended_at, `session saved with 2 screenshots (${JSON.stringify(s && { rec: s.recorder, shots: s.screenshot_count })})`);
+ok(s && s.recorder === 'web-container' && s.screenshot_count === 3 && s.ended_at, `session saved with 3 screenshots (${JSON.stringify(s && { rec: s.recorder, shots: s.screenshot_count })})`);
+// after Stop: the operator's JSON at once, from the banner
+const dl = await p.waitForFunction(() => { const a = $('#procJson'); return a && !a.hidden && a.getClientRects().length ? a.getAttribute('href') : null; }, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => null);
+ok(dl === `/api/sessions/${s?.id}.json`, `after Stop the banner offers Download JSON for the session (${dl})`);
+const dlA = await p.evaluate(() => ({ label: $('#procJson').getAttribute('aria-label'), text: $('#procJson').textContent.trim(), download: $('#procJson').hasAttribute('download') }));
+ok(/^Download .*JSON$/.test(dlA.label) && dlA.text === 'Download JSON' && dlA.download, `Download JSON is a labelled download link (${JSON.stringify(dlA)})`);
+const [download] = await Promise.all([p.waitForEvent('download', { timeout: 10000 }).catch(() => null), p.click('#procJson')]);
+const body = download ? fs.readFileSync(await download.path(), 'utf8') : '';
+let shared = null; try { shared = JSON.parse(body); } catch { /* not JSON */ }
+ok(shared?.format === 'activity-log-session' && shared.name === 'Report writing' && Array.isArray(shared.actions) && /\.json$/.test(download?.suggestedFilename() ?? ''),
+  `Download JSON saves the session file (${download?.suggestedFilename()})`);
+ok(!/"(thought|bbox|point|operator|operator_groups|frame_before|frame_after|dwell_ms|dt_ms|captures)"|op-[0-9a-f]{16}/.test(body), 'the downloaded JSON has no training-only fields (and no screenshots)');
+// WCAG AA (4.5:1) in all 10 themes: the saved banner's text and link, and the training notice in the start menu
+await p.click('#startBtn'); await p.waitForSelector('#startMenu:not([hidden])');
+const aa = await p.evaluate(() => {
+  const still = Object.assign(document.createElement('style'), { textContent: '*, *::before, *::after { transition: none !important }' });   // read settled colours
+  document.head.append(still);
+  const rgb = (c) => c.match(/[\d.]+/g).map(Number).slice(0, 3);
+  const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const bg = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (!/rgba\(.*, 0\)$|transparent/.test(c)) return c; } return 'rgb(255,255,255)'; };
+  const out = {};
+  for (const t of ['dark', 'light', 'black', 'black-light', 'burgundy', 'burgundy-light', 'ink', 'ink-light', 'neon', 'neon-light']) {
+    document.documentElement.setAttribute('data-theme', t);
+    out[t] = Math.min(...['#savedText', '#procJson', '#trainNotice'].map((q) => cr(getComputedStyle($(q)).color, bg($(q)))));
+  }
+  applyTheme();
+  still.remove();
+  return out;
+});
+const worstAa = Math.min(...Object.values(aa));
+ok(worstAa >= 4.5, `saved banner and training notice are WCAG AA in all 10 themes (worst ${worstAa.toFixed(2)})`);
+await p.keyboard.press('Escape');
+// keyboard: Download JSON and Dismiss are reachable; Dismiss hides the banner and puts focus somewhere sensible
+await p.focus('#procJson');
+await p.keyboard.press('Tab');
+const kb = await p.evaluate(() => document.activeElement?.id);
+await p.keyboard.press('Enter');
+const dismissed = await p.evaluate(() => ({ hidden: $('#savedBanner').hidden, focus: document.activeElement?.id }));
+ok(kb === 'savedClose' && dismissed.hidden && ['startBtn', 'main'].includes(dismissed.focus), `keyboard: Tab from Download JSON reaches Dismiss; Enter hides the banner (${kb}, ${JSON.stringify(dismissed)})`);
 
 // open it: Timeline shows the shared screen with its pictures
 await p.click('#viewSeg [data-view="sessions"]');
@@ -88,7 +147,7 @@ await p.waitForSelector('.session', { timeout: 10000 });
 await p.waitForFunction(() => [...document.querySelectorAll('.strip img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10000 }).catch(() => {});
 await p.waitForTimeout(600);
 const tl = await p.evaluate(() => ({ caps: $('#statCaptures').textContent, imgs: [...document.querySelectorAll('.strip img')].filter((i) => i.naturalWidth > 0).length }));
-ok(tl.caps === '2' && tl.imgs >= 1, `timeline shows the saved pictures (${JSON.stringify(tl)})`);
+ok(tl.caps === '3' && tl.imgs >= 1, `timeline shows the saved pictures (${JSON.stringify(tl)})`);
 await p.screenshot({ path: `${OUT}/web-03-session.png` });
 
 // settings: kept in the container, nothing to choose
@@ -168,6 +227,15 @@ try {
   await p.evaluate(() => post('/api/ai', { baseUrl: '', model: '', apiKey: '' }));
   ok((await p.evaluate(() => fetch('/api/status').then((r) => r.json()))).features.caps.engagement === false, 'disconnecting turns the AI features off again');
 } finally { fake.close(); }
+
+// training off (TRAINING_ENABLED=0 sends no status.training): no notice, the menu as before
+await p.route('**/api/status', async (route) => { const r = await route.fetch(); const j = await r.json(); delete j.training; await route.fulfill({ response: r, json: j }); });
+await p.evaluate(() => refreshStatus());
+await p.click('#startBtn'); await p.waitForSelector('#startMenu:not([hidden])');
+const off = await p.evaluate(() => ({ hidden: $('#trainNotice').hidden, display: getComputedStyle($('#trainNotice')).display, described: $('#startMenu [data-mode="all"]').getAttribute('aria-describedby') }));
+ok(off.hidden && off.display === 'none' && off.described === null, `no training notice when training is off (${JSON.stringify(off)})`);
+await p.keyboard.press('Escape');
+await p.unroute('**/api/status');
 
 ok(!errors.length, `no page errors ${JSON.stringify(errors)}`);
 console.log(`errors ${JSON.stringify(errors)}`);

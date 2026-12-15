@@ -169,6 +169,7 @@
             <input type="checkbox" id="shotsOpt">
             <span><b>Keep screenshots <button type="button" class="help-q" data-help="storage" aria-label="How much space does this use?" title="How much space does this use?">?</button></b><small>Saves screenshots with the session so you can review them after recording stops. They show whatever was on screen, including private messages, and use disk space (very roughly 5–25 MB per hour).</small></span>
           </label>
+          <p class="menu-note" id="trainNotice" role="note" hidden></p>
         </div>
       </div>
     </div>
@@ -184,6 +185,7 @@
         <div class="kpi"><dt id="statCapturesLabel">Screen captures</dt><dd id="statCaptures">–</dd></div>
       </dl>
     </div>
+    <div class="proc-banner saved-banner" id="savedBanner" hidden><span class="proc-text" id="savedText"></span><a class="btn btn-sm" id="procJson" download hidden><svg class="ic"><use href="#i-download"/></svg>Download JSON</a><button class="icon-btn" id="savedClose" type="button" aria-label="Dismiss" title="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="proc-banner" id="procBanner" role="status" aria-live="polite" hidden><span class="proc-dot" aria-hidden="true"></span><span class="proc-text" id="procText"></span></div>
     <div class="banner" id="banner" role="status" hidden></div>
     <button class="new-pill" id="newPill" hidden><svg class="ic"><use href="#i-arrow-up"/></svg><span id="newCount">0</span> new events</button>

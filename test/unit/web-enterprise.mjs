@@ -5,6 +5,7 @@
 //     web/server.mjs over HTTP, AI settings handling (publicAi, mergeAiSettings) and cleanOcr;
 // (b) unit tests for web/logger.mjs and web/config.mjs.
 // Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +20,7 @@ import { createLogger, requestContext, traceIdFrom, redact, REDACTED, LEVELS } f
 import { loadConfig, safeConfig, ConfigError, aiHostAllowed, isInternalHost, DEFAULTS } from '../../web/config.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
 import { createScreenReader, MAX_QUEUE, isTransition } from '../../web/vision.mjs';
+const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -881,11 +883,12 @@ try {
     ok(r.j?.sharing === true && r.j.recording === true, 'server: a heartbeat marks the screen as shared');
     r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.from('not a jpeg') });
     ok(r.status === 400 && /JPEG/.test(r.j?.error), 'server: a capture that isn’t a JPEG is 400');
-    const big = Buffer.alloc(6 * 1024 * 1024 + 10); big[0] = 0xff; big[1] = 0xd8;
+    // slice 4: one picture is at most 4 MB (the page sends ≤ 1920 px at JPEG 0.8), the capture body at most 5 MB
+    const big = Buffer.alloc(4 * 1024 * 1024 + 10); big[0] = 0xff; big[1] = 0xd8;
     r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: big });
-    ok(r.status === 400 && /6 MB/.test(r.j?.error), 'server: a JPEG over 6 MB is 400');
-    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.alloc(7 * 1024 * 1024 + 10) });
-    ok(r.status === 413, 'server: a capture body over 7 MB is 413');
+    ok(r.status === 400 && /4 MB/.test(r.j?.error), 'server: a JPEG over 4 MB is 400');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.alloc(5 * 1024 * 1024 + 10) }).catch((e) => ({ status: e.code === 'ECONNRESET' || e.code === 'EPIPE' ? 413 : 0 }));
+    ok(r.status === 413, 'server: a capture body over 5 MB is 413');
     r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
     ok(r.status === 200 && r.j?.ok === true && typeof r.j.text === 'number', 'server: a JPEG capture is recorded (text length returned)');
     r = await req(s.port, '/api/feed?limit=10');
@@ -1052,18 +1055,18 @@ try {
 
     // regions
     for (const r of ['east', 'central', 'west']) {
-      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730' });
+      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY });
       ok(c.region === r && c.production === true && c.ai.egress.enforce === true, `config: REGION=${r} is production`);
     }
     ok(loadConfig({ REGION: 'LOCAL' }).region === 'local', 'config: region names are case-insensitive');
     ok(throwsConfig({ REGION: 'east' })?.message.includes('production region') === true, 'config: production regions need sign-in');
-    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass', RETENTION_TRAINING_DAYS: '730' }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
+    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
 
     // OIDC
     const SECRET = 'S'.repeat(48);
     const oidcEnv = { OIDC_MODE: 'oidc', OIDC_ISSUER_URL: 'https://sso.corp.example.com', OIDC_CLIENT_ID: 'activity-log', OIDC_CLIENT_SECRET: 'ping-client-secret',
       OIDC_REDIRECT_URI: 'https://activity.corp.example.com/auth/callback', AL_HOSTS: 'activity.corp.example.com', AL_SESSION_SECRET: SECRET,
-      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
+      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
     const o = loadConfig(oidcEnv);
     ok(o.auth.mode === 'oidc' && o.auth.issuerUrl === 'https://sso.corp.example.com' && o.auth.clientId === 'activity-log' && o.auth.audience === 'activity-log'
       && JSON.stringify(o.auth.scopes) === '["openid","profile","email"]' && JSON.stringify(o.auth.requiredGroups) === '["SOC-Analysts","SOC-Leads"]'
@@ -1097,9 +1100,9 @@ try {
     ok(throwsConfig({ OIDC_MODE: 'none', AL_HOSTS: 'activity.example.com', AL_PASSWORD: 'x'.repeat(16) }), 'config: explicit none with remote hosts is invalid');
 
     // AI egress policy
-    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
-    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
-    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
+    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
+    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
+    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
     ok(throwsConfig({ AI_BASE_URL: 'http://10.1.2.3:4000/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: 'litellm.corp.example.com' }), 'egress: an allow-list is strict, even locally and for private IPs');
     ok(loadConfig({ AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' }).warnings.some((w) => /AI_ALLOWED_HOSTS/.test(w)), 'egress: locally, a public endpoint is only a warning (backwards compatible)');
     ok(throwsConfig({ AI_ALLOWED_HOSTS: 'not a host' }), 'egress: bad allow-list entries rejected');

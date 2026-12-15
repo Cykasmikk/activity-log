@@ -5,7 +5,7 @@
    "tag": "div",
    "id": "startMenu",
    "cls": "menu",
-   "box": "0,0,300,309",
+   "box": "0,0,300,381",
    "style": "14px|400|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|4px|6px"
   },
   {
@@ -134,6 +134,15 @@
    "text": "Keeps a picture of what you share each time it changes, so you can review it later. Screenshots show private messages too and use disk space (very roughly 5–25 MB per hour).",
    "box": "56,233,230,64",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "p",
+   "id": "trainNotice",
+   "cls": "menu-note",
+   "text": "This recording also feeds a training dataset managed by your administrators. It is kept even if you delete the session.",
+   "box": "4,309,292,68",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|9px 10px 8px|0px"
   }
  ],
  "needs": []

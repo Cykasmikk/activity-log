@@ -7,6 +7,7 @@
 !ai-client.mjs
 !ai-service.mjs
 !engage.mjs
+!redact.mjs
 !crop.mjs
 !vendor/jpeg-js/
 !viewer/
@@ -15,6 +16,7 @@
 !web/s3-store.mjs
 !web/vb-crypto.mjs
 !web/retention.mjs
+!web/trajectory.mjs
 !web/vision.mjs
 !web/logger.mjs
 !web/config.mjs

@@ -53,3 +53,8 @@ data:
   # RETENTION_* days. VB_GROUP_PRIORITY: comma-separated holding groups; an owner in several stores new sessions in
   # the first one listed (empty = the alphabetically first).
   VB_GROUP_PRIORITY: ""
+  # training telemetry: every recording also becomes a vision-inferred trajectory (al-trajectory/1) in the encrypted
+  # `training` virtual bucket, operators are told before they record; frames are kept for training whatever
+  # "Keep screenshots" says. Operators are pseudonymised with TRAINING_PSEUDONYM_KEY (ExternalSecret, never here).
+  TRAINING_ENABLED: "1"
+  TRAINING_CAPTURE_FRAMES: "1"

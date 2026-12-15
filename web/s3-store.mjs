@@ -372,6 +372,33 @@ export function createS3Store(cfg, { keyring = cfg?.vb?.keyring, log, ...clientO
     await client.deleteObject(last);
   }
 
+  // ---- training telemetry (web/trajectory.mjs): the `training` vb, never read as sessions
+  //   <prefix>/<region>/vb/training/trajectories/<session id>.jsonl.gz.alvb   one gzip'd JSONL trajectory per recording
+  //   <prefix>/<region>/vb/training/frames/<frame id>.jpg.alvb                 the frames it refers to
+  const TRAINING_KINDS = { trajectory: ['trajectories/', '.jsonl.gz.alvb', 'application/gzip'], frame: ['frames/', '.jpg.alvb', 'image/jpeg'] };
+  const trainingKey = (kind, id) => {
+    const k = TRAINING_KINDS[kind];
+    if (!k) throw new TypeError('unknown training object kind');
+    return `${vbRoot(TRAINING_VB)}${k[0]}${safeId(kind, id)}${k[1]}`;
+  };
+  const putTraining = (kind, id, body) => putSealed(TRAINING_VB, trainingKey(kind, id), body, { contentType: TRAINING_KINDS[kind][2] });
+  async function getTraining(kind, id) { const r = await getSealed(TRAINING_VB, trainingKey(kind, id)); return r ? r.body : null; }
+  const deleteTraining = (kind, id) => client.deleteObject(trainingKey(kind, id));
+  // [{ id, lastModified (ms) }] of one kind (retention of objects the local store no longer knows)
+  async function listTraining(kind) {
+    const k = TRAINING_KINDS[kind];
+    if (!k) throw new TypeError('unknown training object kind');
+    const dir = `${vbRoot(TRAINING_VB)}${k[0]}`, out = [];
+    for (const e of await client.listEntries(dir)) {
+      const name = e.key.slice(dir.length);
+      if (!name.endsWith(k[1])) continue;
+      const raw = name.slice(0, -k[1].length);
+      if (!SAFE_ID.test(raw)) continue;
+      out.push({ id: kind === 'frame' && /^\d{1,17}$/.test(raw) ? Number(raw) : raw, lastModified: e.lastModified });
+    }
+    return out;
+  }
+
   // ---- small sealed system records (the one-time migration marker): <vb root of personal>/_system/<name>.alvb.
   // "_system" can't be an owner segment (ownerPrefix is [a-z0-9-]) and isn't a session key, so no listing reads it as one.
   const markerKey = (name) => {
@@ -491,6 +518,7 @@ export function createS3Store(cfg, { keyring = cfg?.vb?.keyring, log, ...clientO
     headBucket: client.headBucket, keysReady: () => keyring.ready(),
     putSealed, getSealed, listVb, deleteKey, vbRoot,
     ownerPrefix, sessionKey, frameKey, saveSession, loadAllSessions, loadFrame, deleteSession, migrateLegacy, readMarker, writeMarker,
+    putTraining, getTraining, deleteTraining, listTraining,
     region: keyRegion, provider: client.provider, label: client.label,
   });
 }

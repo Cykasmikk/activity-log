@@ -24,6 +24,7 @@ import { startMockS3 } from '../lib/mock-s3.mjs';
 import { openDb, canReadSession, canWriteSession, LOCAL_OWNER } from '../../web/sqlite-db.mjs';
 import { startServer } from '../../web/server.mjs';
 import { STATE_DEFAULTS } from '../../event-api.mjs';
+const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
@@ -70,9 +71,9 @@ try {
       `S3 settings: origin, bucket, prefix normalised, region us-ashburn-1 locally, path style by default (${JSON.stringify(safeConfig(s3).s3)})`);
     ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'http://localhost:9000' }).s3.prefix === 'activity-log', 'S3_PREFIX defaults to activity-log; http:// allowed for localhost');
     ok(loadConfig({ ...S3_ENV, S3_FORCE_PATH_STYLE: '0' }).s3.forcePathStyle === false, 'S3_FORCE_PATH_STYLE=0 turns path style off');
-    const prod = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730' });
+    const prod = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY });
     ok(prod.s3.region === 'east' && prod.s3.keyRegion === 'east' && /S3_REGION is not set/.test(prod.warnings.join()), 'production: S3_REGION defaults to REGION, with a warning to set the OCI region');
-    ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', S3_REGION: 'us-phoenix-1' }).s3.region === 'us-phoenix-1', 'S3_REGION is used as given');
+    ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, S3_REGION: 'us-phoenix-1' }).s3.region === 'us-phoenix-1', 'S3_REGION is used as given');
 
     for (const missing of ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']) {
       const e = configError({ ...S3_ENV, [missing]: '' });

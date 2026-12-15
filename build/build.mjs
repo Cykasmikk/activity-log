@@ -15,13 +15,13 @@ const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true })
 
 // ---------------------------------------------------------------- what the image ships (keep in sync: the guards check it)
 // Modules shared with a future browser extension or other flavour: plain ESM, no node: imports, no process, no Buffer.
-const SHARED = ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs'];
+const SHARED = ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'redact.mjs'];
 const NODE_ONLY = ['crop.mjs'];                                                 // web/server.mjs: profile-picture crops
 const VENDOR = ['vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE'];
 const VIEWER = ['index.html', 'app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js'];   // + installable app (PWA)
 const ICONS = ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg'];   // PWA icons; icon.svg is also the favicon and on the sign-in page
 // web/: the server modules, plus what may sit next to them without shipping (all UI lives in viewer/)
-const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vb-crypto.mjs', 'retention.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'live.mjs'];
+const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vb-crypto.mjs', 'retention.mjs', 'trajectory.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'live.mjs'];
 const WEB_ALLOWED = new Set([...WEB_MODULES, 'Dockerfile', 'compose.yaml', 'README.md']);
 
 // Files in a folder that would be shipped or committed: tracked, or new and not git-ignored. A developer's ignored

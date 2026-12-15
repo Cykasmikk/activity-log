@@ -153,7 +153,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // 'saving' (the session is refreshed from the activity store), for GET /api/status `processing`.
   let finishing = Promise.resolve();
   const finishingNow = new Map();
-  const finishLater = (id) => {
+  // endedAt: the session's exact end (Stop's final save), for the recorder's own finishing (training trajectory)
+  const finishLater = (id, endedAt = null) => {
     if (!id) return finishing;
     finishingNow.set(id, 'reading');                               // at once: Stop's answer already shows it
     finishing = finishing.then(async () => {
@@ -165,6 +166,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         try { await refinish(id, { finalize: true }); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
       } finally { finishingNow.delete(id); }
       svc.stopped(id);                                            // engagements + summary, in the background
+      try { await recorder.finished?.(id, { ended_at: endedAt }); } catch (e) { log.warn(`finishing session ${id}: recorder finish failed: ${e?.name ?? 'error'}`); }
     });
     return finishing;
   };
@@ -203,10 +205,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const st = await getState();
     if (action === 'stop') {
       const id = st.current;
-      if (st.recording) await snapshot({ final: true });           // saved at once: Stop answers promptly
+      const fin = st.recording ? await snapshot({ final: true }) : null;   // saved at once: Stop answers promptly
       await setState({ recording: false, current: null });
       await recorder.stopped();
-      finishLater(id);                                             // drain, refresh, then engagements + summary
+      finishLater(id, fin?.ended_at ?? null);                      // drain, refresh, then engagements + summary
       return;
     }
     if (action === 'restart') {
@@ -215,7 +217,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       await setState({ only: apps, saved: apps });
       return recorder.restarted(await getState());
     }
-    if (st.recording) { const prev = st.current; await snapshot({ final: true }); finishLater(prev); }   // start while recording = new session
+    if (st.recording) { const prev = st.current, fin = await snapshot({ final: true }); finishLater(prev, fin?.ended_at ?? null); }   // start while recording = new session
     const only = apps ?? (mode === 'focus' ? st.saved : []);
     const s = await beginSession({ name, typing, screenshots, apps: only });
     recent.length = 0;
@@ -250,8 +252,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const s = sessionId && validId(sessionId) ? await db.get('sessions', sessionId) : null;
     return s?.captures ?? [];
   }
-  async function load(c) {
-    const fr = c.frame != null ? await db.get('frames', c.frame) : null;
+  async function load(c, sessionId = null) {
+    const fr = c.frame != null ? await db.get('frames', c.frame, sessionId ? { session: sessionId } : undefined) : null;
     return fr?.blob ? { buf: new Uint8Array(await fr.blob.arrayBuffer()), time: c.time, app: c.app, window: c.window, url: c.url, text: c.text, frame: c.frame } : null;
   }
   async function newestOf({ platform, thread, sessionId, ownOk, savedOnly = false, within = null }) {
@@ -259,7 +261,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const hit = (x) => (ownOk || !isOwnFrame(x)) && ((platform && keyOf(x) === platform) || (thread && x.window?.includes(thread)));
     if (!savedOnly) for (let i = recentFrames.length - 1; i >= 0; i--) if (hit(recentFrames[i]) && (!within || (recentFrames[i].time >= within.start && recentFrames[i].time <= within.end))) return recentFrames[i];
     const caps = await saved(sessionId);
-    for (let i = caps.length - 1; i >= 0; i--) if (hit(caps[i])) { const f = await load(caps[i]); if (f) return f; }
+    for (let i = caps.length - 1; i >= 0; i--) if (hit(caps[i])) { const f = await load(caps[i], sessionId); if (f) return f; }
     return null;
   }
   // savedOnly: only the session's saved screenshots, never this recorder's recent pictures (rebuilding someone else's session)
@@ -277,7 +279,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         const out = [], seen = new Set();
         for (const x of list) {
           if (out.length >= max) break;
-          const f = x.f ?? await load(x.c);
+          const f = x.f ?? await load(x.c, sessionId);
           if (!f || seen.has(f.time)) continue;
           seen.add(f.time); out.push(f);
         }
@@ -449,7 +451,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       // only a screenshot this session itself shows (never another session's, even the same person's)
       const s = await db.get('sessions', sf[1]);
       if (!s || !(s.captures ?? []).some((c) => String(c?.frame) === sf[2])) return frameResponse(null);
-      return frameResponse(await db.get('frames', Number(sf[2])));
+      return frameResponse(await db.get('frames', Number(sf[2]), { session: sf[1] }));      // that session's (its owner's) picture
     }
     // Share a session with security groups (multi-user web container only): { shared_groups: [...] }, [] = private
     const sh = p.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);

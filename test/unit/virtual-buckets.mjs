@@ -39,6 +39,7 @@ import { openDb } from '../../web/sqlite-db.mjs';
 import { createRetentionSweeper } from '../../web/retention.mjs';
 import { startServer, ocrEnv } from '../../web/server.mjs';
 import { STATE_DEFAULTS, createEventApi } from '../../event-api.mjs';
+const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
@@ -159,7 +160,7 @@ try {
   {
     const S3 = { S3_ENDPOINT: 'https://objectstorage.local.corp.internal', S3_BUCKET: BUCKET, S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY };
     const VB = { VB_MASTER_KEYS: VB_KEYS, VB_ACTIVE_KID: 'kid-1' };
-    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730' };
+    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY };
     const none = loadConfig({});
     ok(none.s3 === null && none.vb.keyring === null && none.vb.activeKid === '' && none.retention.sessionsDays === 0 && none.retention.trainingDays === 730 && none.retention.trainingFramesDays === 180,
       'config: SQLite-only needs no keys; retention defaults 0 / 730 / 180 days');

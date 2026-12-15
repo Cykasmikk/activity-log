@@ -45,6 +45,8 @@ import { openDb } from './sqlite-db.mjs';
 import { createLiveHub, liveActor, LOCAL_ACTOR } from './live.mjs';
 import { createS3Store } from './s3-store.mjs';
 import { createRetentionSweeper } from './retention.mjs';
+import { createTrainingPipeline, ocrLines, jpegSize, APP_VERSION } from './trajectory.mjs';
+import { redactText, redactCap } from '../redact.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
@@ -68,11 +70,13 @@ const VIEWER = path.join(HERE, '..', 'viewer');           // the shared UI (same
 // same rule relabelFrames uses). vm: the VM the reader saw the user working inside, stamped on the rows as in_vm.
 // The page's title for what it shares (X-AL-Title, URI-encoded): a malformed encoding is kept as sent rather than
 // failing the picture; control characters are dropped and it's cut at 200 characters without splitting one in two.
-export function shareTitle(raw) {
+// redact: applied BEFORE the 200-character cap (a secret at the cut is never left as a short fragment)
+export function shareTitle(raw, redact = null) {
   let t = String(raw ?? '');
   try { t = decodeURIComponent(t); } catch { /* not valid percent-encoding: the raw header */ }
   t = t.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-  return Array.from(t).slice(0, 200).join('').trim() || 'Shared window';
+  if (redact) t = redact(t);
+  return Array.from(t).slice(0, 200).join('').replace(HALF_MARK, '').trim() || 'Shared window';   // (no half "[redacted:" marker)
 }
 export async function relabelScreens(db, from, to, { app, window, url, vm = null } = {}) {
   if (!app || !to) return 0;
@@ -94,7 +98,9 @@ export function ocrEnv(env = process.env) {
   return out;
 }
 
-export function cleanOcr(tsv) {
+const HALF_MARK = /\[(?:r(?:e(?:d(?:a(?:c(?:t(?:e(?:d(?::[a-z_]*)?)?)?)?)?)?)?)?)?$/;
+// redact (truthy): the whole text is redacted BEFORE the 4000-character cap (redact.mjs redactCap)
+export function cleanOcr(tsv, redact = null) {
   const lines = new Map();
   for (const row of tsv.split('\n').slice(1)) {
     const c = row.split('\t');
@@ -106,7 +112,8 @@ export function cleanOcr(tsv) {
     if (!lines.has(key)) lines.set(key, []);
     lines.get(key).push(word);
   }
-  return [...lines.values()].map((w) => w.join(' ')).filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).join('\n').slice(0, 4000);
+  const text = [...lines.values()].map((w) => w.join(' ')).filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).join('\n');
+  return redact ? redactCap(text, 4000) : text.slice(0, 4000);
 }
 
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -121,7 +128,10 @@ const PUBLIC_WITH_OIDC = new Set(['/manifest.webmanifest', '/icons/icon-192.png'
 const FONT_PATH = /^\/fonts\/([\w.-]+\.woff2)$/;
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'" };
-const MAX_BODY = { '/api/capture': 7 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
+const MAX_BODY = { '/api/capture': 5 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
+const MAX_FRAME = 4 * 1024 * 1024;              // one picture (the page sends at most 1920 px wide, JPEG 0.8: well under this)
+// shown in the start menu while training telemetry is on (status.training: data the other flavours never send)
+export const TRAINING_NOTICE = 'This recording also feeds a training dataset managed by your administrators. It is kept even if you delete the session.';
 const TRACE_IN = ['traceparent', 'tracestate', 'baggage', 'b3', 'x-b3-traceid', 'x-b3-spanid', 'x-b3-parentspanid', 'x-b3-sampled', 'x-b3-flags', 'x-ot-span-context'];
 const QUIET = new Set(['/healthz', '/readyz', '/api/capture', '/api/status', '/api/feed']);   // polled: logged at debug
 const LIVE_PER_PERSON = 6;                 // open tabs per person on /api/stream (more get 429 and fall back to polling)
@@ -144,6 +154,11 @@ export async function startServer(cfg, {
   fs.mkdirSync(cfg.dataDir, { recursive: true });
   const s3 = cfg.s3 ? createS3Store(cfg, { log: apiLog, fetch: fetchImpl }) : null;
   const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog, vbGroupPriority: cfg.vb?.groupPriority ?? [] });
+  // training telemetry (web/trajectory.mjs): one trajectory per recording, frames kept for training; admins' data
+  const trainingCfg = cfg.training ?? { enabled: false, captureFrames: false, pseudonymKey: null };
+  const training = createTrainingPipeline({ db, s3, training: trainingCfg, region: cfg.region, appVersion: APP_VERSION, log: apiLog,
+    pseudonymKey: trainingCfg.enabled ? (trainingCfg.pseudonymKey ?? db.training.localKey()) : null,
+    isRecording: (who, id) => db.isRecordingSession(who, id) });     // the sweep leaves stale rows of live recordings alone
   if (s3) {
     if (!s3.keysReady()) log.error('the active encryption key (VB_ACTIVE_KID) is not loaded: nothing is written to object storage and /readyz stays 503');
     try {
@@ -204,6 +219,7 @@ export async function startServer(cfg, {
   const OCR = spawnSync('tesseract', ['--version'], { encoding: 'utf8', env: OCR_ENV }).status === 0;
   if (!OCR) log.warn('tesseract not found: shared pictures are recorded without their text (the container image includes it)');
   let ocrBusy = 0;
+  // the picture's text as tesseract's TSV (words with their boxes), '' when there is none
   function ocr(buf) {
     if (!OCR || ocrBusy >= 2) return Promise.resolve('');      // falling behind: skip this picture's text
     ocrBusy++;
@@ -213,7 +229,7 @@ export async function startServer(cfg, {
       const t = setTimeout(() => p.kill('SIGKILL'), 30_000);
       p.stdout.on('data', (d) => { out += d; });
       p.on('error', () => {});
-      p.on('close', () => { clearTimeout(t); ocrBusy--; resolve(cleanOcr(out)); });
+      p.on('close', () => { clearTimeout(t); ocrBusy--; resolve(out); });
       p.stdin.on('error', () => {});
       p.stdin.end(buf);
     });
@@ -252,10 +268,13 @@ export async function startServer(cfg, {
     let lastBeat = Date.now();                 // after a restart, give an open page a moment to report in
     let shown = null;                          // title of what's being shared, to notice switches
     let events = null;                         // the API (below); the screen reader uses its AI model
+    let actor = null;                          // the signed-in person (multi-user): their holding groups for the trajectory
     const vision = cfg.ai.vision ? createScreenReader({
       ai: () => events.ai(),
       record: (e) => proxyDb.put('events', { id: newEventId(), ...e }),
       log: apiLog,
+      // every validated look, with the pictures it compared, goes to the training trajectory of their session
+      onLook: (l) => training.look(l.after?.session ?? l.before?.session ?? null, l),
       // pictures taken since the model's previous look show the app it has just named
       // (app, and the window and address too where the row only has the share's generic title)
       // (the recent pictures kept in memory for the AI too, so they agree with the saved rows)
@@ -264,7 +283,7 @@ export async function startServer(cfg, {
     async function capture(request, st, { noteFrame }) {
       if (!st.recording) return json(409, { error: 'not recording' });
       lastBeat = Date.now();
-      const title = shareTitle(request.headers.get('x-al-title'));
+      const title = shareTitle(request.headers.get('x-al-title'), redactText);   // a token in a tab title isn't kept (redacted before the cap)
       const now = new Date().toISOString();
       const reader = vision && (await events.ai()) ? vision : null;
       if (title !== shown && !reader) {               // (with the screen reader, it names the app itself)
@@ -273,18 +292,28 @@ export async function startServer(cfg, {
       }
       const buf = Buffer.from(await request.arrayBuffer());
       if (!buf.length) return json(200, { ok: true });            // heartbeat
-      if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
-      const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
-      reader?.frame(buf, now, title, text);
+      if (buf.length > MAX_FRAME || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 4 MB' });
+      const tsv = await ocr(buf);                     // first: the screen reader uses it to notice a change of page
+      const text = cleanOcr(tsv, redactText);
+      const frameId = Date.now() * 100 + Math.floor(Math.random() * 100);
+      // training telemetry: every picture is recorded once for training with its OCR lines (with their boxes) and
+      // size, and its image kept (TRAINING_CAPTURE_FRAMES, under its own id) whatever "Keep screenshots" says; the
+      // look that reads it refers to it by `obs` (the training store's id, scoped to the recording)
+      let meta = null;
+      if (training.enabled && st.current) {
+        const size = jpegSize(buf), lines = ocrLines(tsv, size ?? {});
+        const kept = await training.frame({ session: st.current, id: frameId, time: now, buf, ocr: lines }).catch((e) => { apiLog.warn('training frame not kept', { err: e?.message }); return null; });
+        meta = { session: st.current, obs: kept?.obs ?? null, w: size?.w ?? null, h: size?.h ?? null };
+      }
+      reader?.frame(buf, now, title, text, meta);
       // With the screen reader on, the app and address it last named belong to an earlier picture: this row and picture
       // stay the share's until the reader has looked at them (relabelScreens / relabelFrames). The raw row and the
       // picture kept for profile pictures and sent messages always agree.
       const ev = { id: newEventId(), time: now, app: APP, kind: 'screen', window: title, text };
       noteFrame({ buf, time: now, app: APP, window: title, text });
       if (st.screenshots) {
-        const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
-        await proxyDb.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
-        ev.frame = frame;
+        await proxyDb.put('frames', { id: frameId, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
+        ev.frame = frameId;
       }
       await proxyDb.put('events', ev);
       return json(200, { ok: true, text: ev.text.length });
@@ -293,8 +322,15 @@ export async function startServer(cfg, {
       db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice,
       recorder: {
         name: 'web-container',
-        async started() { lastBeat = Date.now(); shown = null; vision?.reset(); },
+        async started(st) {
+          lastBeat = Date.now(); shown = null; vision?.reset();
+          const s = training.enabled && st?.current ? await proxyDb.get('sessions', st.current) : null;
+          if (s) await training.begin({ session: s.id, startedAt: s.started_at, sub: sub ?? 'local', holdingGroups: actor?.holdingGroups ?? [] }).catch((e) => apiLog.warn('training trajectory not started', { err: e?.message }));
+        },
         async stopped() { shown = null; },
+        // after Stop, once the screen reader has read the last pictures: the trajectory, with the stop-time inference.
+        // Detached and tracked (training.settled()): the session's finishing chain never waits for the inference or uploads.
+        async finished(id, { ended_at: endedAt = null } = {}) { if (training.enabled) training.finalizeLater(id, { endedAt, ai: () => events.ai() }); },
         // after Stop: let the screen reader finish the pictures it still has (bounded; a new recording cancels it)
         // (a new recording resets the reader, which ends the wait at once: what is left belongs to the new session)
         async drain() {
@@ -318,7 +354,7 @@ export async function startServer(cfg, {
       events,
       touchedAt: Date.now(),
       getLastBeat: () => lastBeat,
-      setActor(actor) { curDb = db.forActor(actor); rt.touchedAt = Date.now(); },
+      setActor(a) { curDb = db.forActor(a); actor = a; rt.touchedAt = Date.now(); },
     };
     return rt;
   }
@@ -346,13 +382,17 @@ export async function startServer(cfg, {
       if (oldestKey) tenants.delete(oldestKey);
     }
     rt = createRuntime(db.forActor(actor), actor.sub);
+    rt.setActor(actor);
     tenants.set(actor.sub, rt);
     return rt;
   }
   const pruneAll = () => db.pruneAll(new Date(Date.now() - cfg.keepDays * 864e5).toISOString());
   // RETENTION_*: sessions past RETENTION_SESSIONS_DAYS go through the same delete cascade + live push as a person
-  // deleting them; training telemetry retention plugs in through retention.setTrainingHook().
-  const retention = createRetentionSweeper({ db, retention: cfg.retention, log, notify: sessionNotice });
+  // deleting them; training telemetry (trajectories, training frames) is swept by the training pipeline's hook.
+  const retention = createRetentionSweeper({ db, retention: cfg.retention, log, notify: sessionNotice, training: training.enabled ? (x) => training.sweep(x) : null });
+  // trajectories a restart left open (their recording is over) are finished now; recordings still on finish at their Stop
+  training.recover({ isRecording: (who, id) => db.isRecordingSession(who, id), endedAtOf: (id) => db.sessionEndedAt(id) })
+    .catch((e) => log.warn('training telemetry: recovery failed (retried at the next start)', { err: e?.message }));
 
   const timers = [
     // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
@@ -488,10 +528,13 @@ export async function startServer(cfg, {
         }
         // The signed-in person, for the viewer's account badge: only where people sign in as themselves
         // (oidc, proxy). Other modes and the other flavours never send it, so their UI is unchanged.
+        // Training telemetry on: status.training carries the start menu's notice (data the other flavours never send).
         const account = accountOf(seen.who);
-        if (account && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
+        if ((account || training.enabled) && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
-          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, account }));
+          if (st && typeof st === 'object') {
+            return send(res, 200, JSON.stringify({ ...st, ...(account ? { account } : {}), ...(training.enabled ? { training: { enabled: true, notice: TRAINING_NOTICE } } : {}) }));
+          }
         }
         if (multiUser && actor && url.pathname === '/api/sessions' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
@@ -582,6 +625,11 @@ export async function startServer(cfg, {
       }
       {
         const rest = Math.max(0, deadline - Date.now());
+        const done = await Promise.race([training.settled().then(() => true, () => true), sleep(rest).then(() => false)]);
+        if (!done) log.warn('shutdown: training trajectories did not finish in time (finished at the next start)', { waited_ms: rest });
+      }
+      {
+        const rest = Math.max(0, deadline - Date.now());
         const swept = await Promise.race([retention.idle().then(() => true, () => true), sleep(rest).then(() => false)]);
         if (!swept) log.warn('shutdown: the retention sweep did not finish in time', { waited_ms: rest });
       }
@@ -598,7 +646,7 @@ export async function startServer(cfg, {
 
   // runtimeOf(sub): a person's event API (single-user: the one), for tests and diagnostics; not reachable over HTTP
   // retention: the sweeper (sweep(), idle(), setTrainingHook()), for tests and the training telemetry slice
-  return { server, port, shutdown, auth, retention, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
+  return { server, port, shutdown, auth, retention, training, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 
 // ---------------------------------------------------------------- `node web/server.mjs`

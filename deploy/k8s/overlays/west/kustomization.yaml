@@ -47,3 +47,6 @@ patches:
       - op: replace
         path: /spec/data/5/remoteRef/key
         value: activity-log/west/vbkeys
+      - op: replace
+        path: /spec/data/6/remoteRef/key
+        value: activity-log/west/training

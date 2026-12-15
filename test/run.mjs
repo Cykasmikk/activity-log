@@ -69,6 +69,7 @@ if (only !== 'ui') {
   await suite('unit: data segregation (security groups) + Oracle Object Storage (S3 SigV4)', 'test/unit/s3-and-segregation.mjs', []);
   await suite('unit: session lifecycle (single-session data, delete cascade, live push)', 'test/unit/session-lifecycle.mjs', []);
   await suite('unit: virtual buckets (client-side encryption, Ceph/Oracle profiles, legacy migration, retention)', 'test/unit/virtual-buckets.mjs', []);
+  await suite('unit: training telemetry (redaction, validated vision, trajectories, training vb, pseudonyms, frame ownership)', 'test/unit/training.mjs', []);
 }
 
 // ---------------------------------------------------------------- 3. UI suites (web container in a real browser)

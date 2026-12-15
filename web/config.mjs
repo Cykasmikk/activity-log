@@ -62,6 +62,12 @@
 //   VB_GROUP_PRIORITY     comma-separated holding groups: an owner in several picks the first listed one as the vb of
 //                         new sessions (default: the lexicographically first holding group)
 //
+// Training telemetry (web/trajectory.mjs): every recording also becomes a trajectory for admins' fine-tune datasets
+//   TRAINING_ENABLED         1 (default) / 0: the whole training pipeline (trajectories, training frames, the notice)
+//   TRAINING_CAPTURE_FRAMES  1 (default) / 0: keep every frame the page sends for training, whatever "Keep screenshots" says
+//   TRAINING_PSEUDONYM_KEY   secret: base64 of 32+ random bytes; operator = "op-" + HMAC-SHA256(key, sub) first 16 hex.
+//                            Required in production regions while training is on; locally a random per-install key.
+//
 // Retention (validated here, enforced by web/retention.mjs every ~6 h and at start-up):
 //   RETENTION_SESSIONS_DAYS         sessions are hard-deleted this many days after they ended (default 0 = kept until deleted)
 //   RETENTION_TRAINING_DAYS         training telemetry kept this long (default 730; required, at most 1825, in production)
@@ -402,6 +408,21 @@ export function loadConfig(env = process.env) {
   if (s3Set && !masterRaw) problems.push('S3 storage needs VB_MASTER_KEYS and VB_ACTIVE_KID: every object is encrypted before upload (there are no plaintext uploads)');
   const vb = { activeKid: keyring ? activeKid : '', kids: keyring ? [...keyring.kids] : [], groupPriority: groupsFrom('VB_GROUP_PRIORITY'), keyring };
 
+  // ---- training telemetry
+  const training = { enabled: bool('TRAINING_ENABLED', true), captureFrames: bool('TRAINING_CAPTURE_FRAMES', true), pseudonymKey: null };
+  const pseudoRaw = secretRaw('TRAINING_PSEUDONYM_KEY').trim();
+  if (pseudoRaw) {
+    const ok64 = /^[A-Za-z0-9+/]+={0,2}$/.test(pseudoRaw) && pseudoRaw.length % 4 === 0;
+    const key = ok64 ? Buffer.from(pseudoRaw, 'base64') : null;
+    if (!key || key.length < 32) problems.push('TRAINING_PSEUDONYM_KEY must be standard base64 of at least 32 random bytes (openssl rand -base64 32)');
+    else if (key.every((b) => b === key[0])) { problems.push('TRAINING_PSEUDONYM_KEY looks like a placeholder (one byte repeated): use random bytes'); key.fill(0); }
+    else training.pseudonymKey = key;
+    if (!training.enabled) warnings.push('TRAINING_PSEUDONYM_KEY is only used while TRAINING_ENABLED=1');
+  } else if (production && training.enabled) {
+    problems.push(`REGION=${region} is a production region: set TRAINING_PSEUDONYM_KEY (secret store) or turn training off with TRAINING_ENABLED=0`);
+  }
+  if (!training.enabled && has('TRAINING_CAPTURE_FRAMES')) warnings.push('TRAINING_CAPTURE_FRAMES is ignored while TRAINING_ENABLED=0');
+
   // ---- retention
   const retention = {
     sessionsDays: int('RETENTION_SESSIONS_DAYS', DEFAULTS.retentionSessionsDays, 0, 36_500),
@@ -420,7 +441,7 @@ export function loadConfig(env = process.env) {
   if (problems.length) throw new ConfigError(problems);
   return deepFreeze({
     dataDir: path.resolve(dataDir), port, host, hosts, remote, password, keepDays, shutdownGraceMs, region, production, logLevel,
-    auth, access, ai: { defaults, vision, egress }, s3, vb, retention, warnings,
+    auth, access, ai: { defaults, vision, egress }, s3, vb, training, retention, warnings,
   });
 }
 
@@ -428,6 +449,6 @@ export function loadConfig(env = process.env) {
 export const safeConfig = (cfg) => redact(cfg);
 
 function deepFreeze(o) {
-  for (const v of Object.values(o)) if (v && typeof v === 'object' && !Object.isFrozen(v)) deepFreeze(v);
+  for (const v of Object.values(o)) if (v && typeof v === 'object' && !ArrayBuffer.isView(v) && !Object.isFrozen(v)) deepFreeze(v);   // key bytes can't be frozen
   return Object.freeze(o);
 }

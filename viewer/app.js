@@ -355,6 +355,7 @@ async function refreshStatus() {
     : `Answers come from ${st.ai.model} at ${st.ai.where}: your question and the activity it looks up are sent there.`;
   renderModelBar();
   renderProcessing();
+  renderSaved();
   trackProcessing(st);
   if (!S.events.size && !S.loading) render();      // refresh empty-state wording
   if (!st.viewerDown && !recAction) {               // (this tab's own Start handles its switch itself)
@@ -516,8 +517,40 @@ function renderRecControl() {
   let def = localStorage.getItem('sp.recMode') === 'all' ? 'all' : 'pick';
   if (!offered.includes(def)) def = offered[0];
   document.querySelectorAll('#startMenu [data-mode]').forEach((b) => b.classList.toggle('default', b.dataset.mode === def));
+  renderTrainingNotice(st);
   if (start.hidden) closeMenu();
 }
+// Training telemetry: only a server that feeds a training dataset sends status.training ({ enabled, notice }); the start
+// menu then says so before anything is recorded (and the Record choices point to it). Never shown otherwise.
+function renderTrainingNotice(st) {
+  const n = $('#trainNotice'), tr = st?.training;
+  const on = !!(tr && tr.enabled === true && typeof tr.notice === 'string' && tr.notice.trim());
+  n.hidden = !on;
+  n.textContent = on ? tr.notice.trim().slice(0, 300) : '';
+  document.querySelectorAll('#startMenu [data-mode]').forEach((b) => (on ? b.setAttribute('aria-describedby', 'trainNotice') : b.removeAttribute('aria-describedby')));
+}
+
+// ---- after Stop: the operator's own JSON at once ------------------------------------------------
+// The session file (same as Sessions › JSON: no screenshots, nothing only admins get) for the session just stopped,
+// offered until dismissed or the next recording starts.
+const SAVED = { id: null, name: '' };
+function showSaved(id, name) {
+  if (!id) return;
+  Object.assign(SAVED, { id, name: name || '' });
+  renderSaved();
+}
+function renderSaved() {
+  const box = $('#savedBanner'), a = $('#procJson');
+  const show = !!SAVED.id && !S.status?.recording;
+  box.hidden = !show; a.hidden = !show;
+  if (!show) return;
+  const n = SAVED.name ? `“${truncate(SAVED.name, 40)}”` : 'This session';
+  $('#savedText').textContent = `${n} is saved. Its file is ready now; engagements and the summary are added when they finish.`;
+  a.setAttribute('href', `/api/sessions/${encodeURIComponent(SAVED.id)}.json`);
+  a.setAttribute('aria-label', `Download ${SAVED.name ? truncate(SAVED.name, 40) : 'session'} as JSON`);
+}
+$('#procJson').addEventListener('click', (e) => saveFile(e));
+$('#savedClose').addEventListener('click', () => { SAVED.id = null; renderSaved(); $('#startBtn').hidden ? $('#main').focus() : $('#startBtn').focus(); });
 
 function openMenu() {
   const m = $('#startMenu');
@@ -542,7 +575,7 @@ async function setRecording(action, mode, apps) {
     if (action === 'start' && sharesScreen()) { SHARE.endedDuringStart = false; await startShare(); }      // throws if the share dialog is cancelled
     const r = await post('/api/recording', { action, mode, ...(action === 'restart' ? {} : { typing }), ...(action === 'start' ? { screenshots } : {}),
       ...(apps ? { apps } : {}), ...(name ? { name } : {}) });
-    if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); }
+    if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); SAVED.id = null; renderSaved(); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
     if (action === 'start' || action === 'restart') {   // first frame can take a few seconds (longer on first ever run)
       let ok = false;
@@ -559,8 +592,10 @@ async function setRecording(action, mode, apps) {
       }
     } else {
       const ended = SHARE.ended; SHARE.ended = false;
+      const stopped = S.status?.session ?? null;                  // the session this Stop ends (status before it)
       stopShare();
       recAction = null;
+      if (stopped?.id) showSaved(stopped.id, stopped.name);
       await refreshStatus();                       // single status refresh: shows #rec.proc if finishing, never cancels the Stop announcement
       const st = S.status ?? {}, working = procList().length > 0 || !!st.ai?.up || !!(st.reader?.waiting || st.reader?.draining);
       toast(!working ? `${ended ? 'Screen share ended' : 'Recording stopped'} — session saved (see Sessions)`
@@ -583,18 +618,19 @@ async function setRecording(action, mode, apps) {
 // has changed (or the shared window's title has), sends a full frame to /api/capture. The server
 // reads its text and keeps the picture only if "Keep screenshots" is on. A heartbeat every 15 s
 // tells the server the share is still live; without it the server ends the session.
-const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false, ended: false };
+const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false, ended: false, settle: false };
 const sharesScreen = () => S.status?.features?.capture === 'screen-share';
 async function startShare() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser can’t share its screen');
   let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2 }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
+  // cursor: 'always' puts the pointer in the picture (where supported; browsers that don't know it ignore it)
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2, cursor: 'always' }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
   catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'choose a screen, window or tab to share' : e.message); }
   stopShare();
   const track = stream.getVideoTracks()[0];
   const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
   await video.play().catch(() => {});
-  Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0 });
+  Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0, settle: false });
   if (S.status?.recording && S.status.session?.id) sessionStorage.setItem('sp.shareSession', S.status.session.id);   // (a new one: renderRecControl)
   track.addEventListener('ended', () => {
     if (SHARE.stream !== stream) return;
@@ -646,21 +682,25 @@ async function shareTick() {
   if (SHARE.last) for (let i = 0; i < grey.length; i++) if (Math.abs(grey[i] - SHARE.last[i]) > 24) cells++;
   const now = Date.now();
   const changed = !SHARE.last || title !== SHARE.label || cells >= 4 || now - SHARE.sentAt > 5 * 60_000;
-  if (!changed && now - SHARE.beatAt < 15_000) return;
+  // after a change, the first tick with the screen still: one more (settled) picture, so every step has a before
+  // and an after (the change may have been caught mid-way)
+  const settled = !changed && SHARE.settle && cells === 0;
+  if (!changed && !settled && now - SHARE.beatAt < 15_000) return;
   SHARE.sending = true;
   try {
     let body = null;
-    if (changed) {
-      // 1280 px wide at JPEG 0.65: still crisp for OCR, and a smaller picture the vision model reads faster
-      const scale = Math.min(1, 1280 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
+    if (changed || settled) {
+      // up to 1920 px wide at JPEG 0.8: one upload for the screen reader, OCR and the training dataset
+      const scale = Math.min(1, 1920 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
       c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.65 });
+      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
     }
     const r = await net('/api/capture', { method: 'POST', body, headers: { 'X-SP-Viewer': '1', 'Content-Type': body ? 'image/jpeg' : 'text/plain',
       'X-AL-Title': encodeURIComponent(title), 'X-AL-Surface': surface } });
     if (r.status === 409) { stopShare(); refreshStatus(); return; }          // the session ended on the server
     SHARE.beatAt = now;
-    if (changed && r.ok) { SHARE.last = grey; SHARE.label = title; SHARE.sentAt = now; }
+    if (changed && r.ok) { SHARE.settle = !!SHARE.last; SHARE.last = grey; SHARE.label = title; SHARE.sentAt = now; }   // (the first picture is no change)
+    else if (settled && r.ok) SHARE.settle = false;
   } catch { /* offline for a moment: the next tick retries */ }
   finally { SHARE.sending = false; }
 }
