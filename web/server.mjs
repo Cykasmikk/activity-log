@@ -19,13 +19,17 @@
 //                    user did ("seen on screen"); 0 = off.
 //       REGION, OIDC_*, AL_SESSION_SECRET, AI_ALLOW_EXTERNAL, AI_ALLOWED_HOSTS, AL_SHUTDOWN_GRACE_MS, LOG_LEVEL:
 //                    production settings, see config.mjs (sign-in modes: auth.mjs).
+//       S3_*, VB_*, RETENTION_*: durable storage on S3-compatible object storage (Ceph RGW or Oracle Object Storage),
+//                    encrypted client-side into virtual buckets (s3-store.mjs, vb-crypto.mjs), and retention
+//                    (retention.mjs), see config.mjs. With S3 on, start-up first migrates the v0.1.0 plaintext
+//                    layout (once), then restores sessions from object storage.
 //
 // Live push: GET /api/stream (Server-Sent Events, live.mjs) tells each signed-in person's open tabs when a session
 // they can read is deleted or changed, so every tab drops or refreshes it at once. Deleting a session writes an
 // audit line ({ event: 'audit', action: 'session.delete', actor, session, counts }, no content).
 //
 // Probes (no Host check, no sign-in): GET /healthz (alive) and GET /readyz (database answers, sign-in ready,
-// not shutting down). Logs are JSON lines (logger.mjs), one per request with request_id/trace_id; the
+// with S3 on: the bucket answers and the active encryption key is loaded; not shutting down; never any details). Logs are JSON lines (logger.mjs), one per request with request_id/trace_id; the
 // request id is echoed in X-Request-Id and trace headers are passed on to the AI model.
 // SIGTERM/SIGINT: /readyz turns 503, new connections stop, in-flight requests finish (AL_SHUTDOWN_GRACE_MS),
 // the recording session is saved and SQLite closed.
@@ -40,6 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './sqlite-db.mjs';
 import { createLiveHub, liveActor, LOCAL_ACTOR } from './live.mjs';
 import { createS3Store } from './s3-store.mjs';
+import { createRetentionSweeper } from './retention.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
@@ -76,6 +81,17 @@ export async function relabelScreens(db, from, to, { app, window, url, vm = null
     filter: (e) => e.kind === 'screen' && (e.app !== app || w(e) || (url && !e.url) || (vm && e.in_vm !== vm)) });
   for (const e of list) await db.put('events', { ...e, app, ...(w(e) ? { window } : {}), ...(url && !e.url ? { url } : {}), ...(vm ? { in_vm: vm } : {}) });
   return list.length;
+}
+
+// The environment a child process (tesseract) is started with: only what it needs to find itself, its language data and a
+// locale. Never the server's own environment: that holds VB_MASTER_KEYS, S3 credentials, the AI key and session secrets,
+// and a child (or anything it loads from TESSDATA_PREFIX) would inherit them.
+export const OCR_ENV_KEYS = Object.freeze(['PATH', 'LANG', 'LC_ALL', 'TESSDATA_PREFIX']);
+export function ocrEnv(env = process.env) {
+  const out = {};
+  for (const k of OCR_ENV_KEYS) if (typeof env[k] === 'string' && env[k] !== '') out[k] = env[k];
+  out.HOME = '/tmp';                       // read-only root filesystem: /tmp is the writable mount
+  return out;
 }
 
 export function cleanOcr(tsv) {
@@ -127,11 +143,20 @@ export async function startServer(cfg, {
 
   fs.mkdirSync(cfg.dataDir, { recursive: true });
   const s3 = cfg.s3 ? createS3Store(cfg, { log: apiLog, fetch: fetchImpl }) : null;
-  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog });
+  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog, vbGroupPriority: cfg.vb?.groupPriority ?? [] });
   if (s3) {
+    if (!s3.keysReady()) log.error('the active encryption key (VB_ACTIVE_KID) is not loaded: nothing is written to object storage and /readyz stays 503');
+    try {
+      // once (a done marker in SQLite and, sealed, in object storage); S3_MIGRATE_LEGACY=1 runs it again on purpose
+      const mig = await db.migrateLegacyS3({ force: cfg.s3.migrateLegacy === true });
+      if (!mig.ran) log.debug('legacy object storage migration already done', { done_at: mig.done_at ?? undefined });
+      else if (!mig.done_at) log.warn('legacy object storage migration not finished: what failed is retried at the next start', { failed: mig.failed });
+    } catch (e) {
+      log.error('legacy object storage migration failed at startup; it is retried at the next start', { err: e?.message });
+    }
     try {
       const h = await db.hydrateFromS3();
-      log.info('object storage hydrated', { bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.restored, skipped: h.skipped });
+      log.info('object storage hydrated', { provider: s3.provider, bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.loaded, skipped: h.skipped });
     } catch (e) {
       log.warn('object storage hydration failed at startup; continuing with local SQLite', { err: e?.message });
     }
@@ -175,14 +200,15 @@ export async function startServer(cfg, {
   }
 
   // ---------------------------------------------------------------- reading text off a picture
-  const OCR = spawnSync('tesseract', ['--version'], { encoding: 'utf8' }).status === 0;
+  const OCR_ENV = ocrEnv();
+  const OCR = spawnSync('tesseract', ['--version'], { encoding: 'utf8', env: OCR_ENV }).status === 0;
   if (!OCR) log.warn('tesseract not found: shared pictures are recorded without their text (the container image includes it)');
   let ocrBusy = 0;
   function ocr(buf) {
     if (!OCR || ocrBusy >= 2) return Promise.resolve('');      // falling behind: skip this picture's text
     ocrBusy++;
     return new Promise((resolve) => {
-      const p = spawn('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '3', 'tsv'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const p = spawn('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '3', 'tsv'], { stdio: ['pipe', 'pipe', 'ignore'], env: OCR_ENV });
       let out = '';
       const t = setTimeout(() => p.kill('SIGKILL'), 30_000);
       p.stdout.on('data', (d) => { out += d; });
@@ -324,6 +350,9 @@ export async function startServer(cfg, {
     return rt;
   }
   const pruneAll = () => db.pruneAll(new Date(Date.now() - cfg.keepDays * 864e5).toISOString());
+  // RETENTION_*: sessions past RETENTION_SESSIONS_DAYS go through the same delete cascade + live push as a person
+  // deleting them; training telemetry retention plugs in through retention.setTrainingHook().
+  const retention = createRetentionSweeper({ db, retention: cfg.retention, log, notify: sessionNotice });
 
   const timers = [
     // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
@@ -347,6 +376,7 @@ export async function startServer(cfg, {
   ];
   for (const t of timers) t.unref();
   pruneAll().catch((e) => log.warn('pruning old activity failed', { err: e }));
+  retention.start();                                         // now, then every ~6 h (unref'd)
 
   // ---------------------------------------------------------------- http
   const HOSTS = new Set(cfg.hosts);
@@ -380,8 +410,8 @@ export async function startServer(cfg, {
       if (url.pathname === '/healthz' || url.pathname === '/readyz') {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"method not allowed"}');
         if (url.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, region: cfg.region }));
-        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready() } : {}), draining };
-        const ready = checks.db && checks.auth && (checks.s3 ?? true) && !draining;
+        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready(), keys: s3.keysReady() } : {}), draining };
+        const ready = checks.db && checks.auth && (checks.s3 ?? true) && (checks.keys ?? true) && !draining;
         return send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, region: cfg.region, checks }));
       }
       const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
@@ -430,6 +460,8 @@ export async function startServer(cfg, {
         const headers = Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding|keep-alive|upgrade)$/i.test(k));
         const request = new Request(`http://local${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
         const rt = runtimeFor(actor);
+        const delId = req.method === 'DELETE' ? url.pathname.match(/^\/api\/sessions\/([\w-]+)$/)?.[1] : null;
+        const delVb = delId ? db.vbOf(delId) : undefined;            // for the audit line only (taken before it goes)
         const r = await rt.events.api(request);
         if (r.status === 500) {                                    // the shared API's own message stays in the log
           rlog.error('api error', { path: url.pathname, detail: (await r.text().catch(() => '')).slice(0, 2000) });
@@ -443,7 +475,7 @@ export async function startServer(cfg, {
           const bodyText = await r.text();
           let parsed = null; try { parsed = JSON.parse(bodyText); } catch { /* counts unknown */ }
           const d = parsed?.deleted ?? {};
-          rlog.info('audit', { event: 'audit', action: 'session.delete', actor: seen.who?.sub ?? LOCAL_ACTOR.sub, session: delMatch[1],
+          rlog.info('audit', { event: 'audit', action: 'session.delete', actor: seen.who?.sub ?? LOCAL_ACTOR.sub, session: delMatch[1], vb: delVb,
             counts: { events: Number(d.events) || 0, frames: Number(d.frames) || 0 } });
           return send(res, 200, bodyText);
         }
@@ -467,7 +499,7 @@ export async function startServer(cfg, {
         }
         if (s3 && url.pathname === '/api/settings' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
-          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, s3: { bucket: cfg.s3.bucket, region: cfg.s3.region } }));
+          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, s3: { bucket: cfg.s3.bucket, region: cfg.s3.region, provider: s3.provider, label: s3.label } }));
         }
         res.writeHead(r.status, { ...Object.fromEntries(r.headers), ...SECURITY });
         if (!r.body) return res.end();
@@ -526,6 +558,7 @@ export async function startServer(cfg, {
       const deadline = Date.now() + cfg.shutdownGraceMs;
       log.info('shutting down: draining', { signal, inflight, grace_ms: cfg.shutdownGraceMs });
       for (const t of timers) clearInterval(t);
+      retention.stop();
       if (drainDelayMs > 0) await sleep(Math.min(drainDelayMs, cfg.shutdownGraceMs));
       const closed = new Promise((r) => server.close(() => r()));
       server.closeIdleConnections();
@@ -547,6 +580,11 @@ export async function startServer(cfg, {
         const finished = await Promise.race([rt.events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
         if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { user: rt.sub ?? undefined, waited_ms: rest });
       }
+      {
+        const rest = Math.max(0, deadline - Date.now());
+        const swept = await Promise.race([retention.idle().then(() => true, () => true), sleep(rest).then(() => false)]);
+        if (!swept) log.warn('shutdown: the retention sweep did not finish in time', { waited_ms: rest });
+      }
       if (s3) {
         const rest = Math.max(0, deadline - Date.now());
         const synced = await Promise.race([db.flushS3().then(() => true, () => true), sleep(rest).then(() => false)]);
@@ -559,7 +597,8 @@ export async function startServer(cfg, {
   }
 
   // runtimeOf(sub): a person's event API (single-user: the one), for tests and diagnostics; not reachable over HTTP
-  return { server, port, shutdown, auth, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
+  // retention: the sweeper (sweep(), idle(), setTrainingHook()), for tests and the training telemetry slice
+  return { server, port, shutdown, auth, retention, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 
 // ---------------------------------------------------------------- `node web/server.mjs`

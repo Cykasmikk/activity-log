@@ -21,7 +21,7 @@ const VENDOR = ['vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendo
 const VIEWER = ['index.html', 'app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js'];   // + installable app (PWA)
 const ICONS = ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg'];   // PWA icons; icon.svg is also the favicon and on the sign-in page
 // web/: the server modules, plus what may sit next to them without shipping (all UI lives in viewer/)
-const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'live.mjs'];
+const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vb-crypto.mjs', 'retention.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'live.mjs'];
 const WEB_ALLOWED = new Set([...WEB_MODULES, 'Dockerfile', 'compose.yaml', 'README.md']);
 
 // Files in a folder that would be shipped or committed: tracked, or new and not git-ignored. A developer's ignored

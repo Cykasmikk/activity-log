@@ -1911,7 +1911,7 @@ async function openSettings(tab) {
     setFoot();
     if (browser) {
       const { usage, quota, s3 } = ST.cur, known = usage != null;
-      const s3Note = s3 ? ` Durable backup: Oracle Object Storage (${s3.bucket}, ${s3.region}).` : '';
+      const s3Note = s3 ? ` Durable backup: ${s3.label || 'Oracle Object Storage'} (${s3.bucket}, ${s3.region}).` : '';
       $('#setUsage').textContent = (known ? `Using ${fmtBytes(usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity${quota ? ` · ${fmtBytes(Math.max(quota - usage, 0))} free` : ''}.` : '') + s3Note;
       const pct = known && quota ? Math.min(100, Math.max(1, Math.round((usage / quota) * 100))) : null;
       $('#setUsageBar').hidden = pct == null;

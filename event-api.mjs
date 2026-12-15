@@ -112,9 +112,12 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       s.scope = { only_apps: [...new Set([...(s.scope?.only_apps ?? []), ...apps])] };
       s.changes = [...(s.changes ?? []), { time: end, only_apps: apps }];
     }
-    if (final) { s.ended_at = end; await setState({ current: null }); }
+    if (final) s.ended_at = end;
     s.saved_at = end;
-    await db.put('sessions', s);
+    // update-only: a session deleted since it was read is not brought back. On Stop it is still the current
+    // recording while this final save runs (nothing deletes a session that is recording); only then is it not.
+    try { await db.put('sessions', s, { update: true }); } catch (e) { if (e?.status === 404) return null; throw e; }   // gone: as above
+    finally { if (final) await setState({ current: null }); }
     if (final) emit('changed', s.id);
     return s;
   });
@@ -139,7 +142,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     if (finalize) s.finalized = true;
     s.saved_at = new Date().toISOString();
-    await db.put('sessions', s);
+    try { await db.put('sessions', s, { update: true }); } catch (e) { if (e?.status === 404) return null; throw e; }   // deleted meanwhile (owner, admin, retention): stays deleted
     if (finalize) emit('changed', id);
     return s;
   });
@@ -326,7 +329,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
     sessions: {
       get: (id) => db.get('sessions', id),
-      update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s); } }),
+      update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s, { update: true }); } }),
       currentId: async () => (await getState()).current,
       ...(db.access ? { canWrite, isOwn, access: accessOf } : {}),
     },
@@ -478,7 +481,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         const name = await locked(async () => {
           const s = await db.get('sessions', id);
           if (!s) return null;
-          s.name = cleanName(b.name); await db.put('sessions', s);
+          s.name = cleanName(b.name); await db.put('sessions', s, { update: true });
           return s.name;
         });
         if (name == null) return json(404, { error: 'no such session' });

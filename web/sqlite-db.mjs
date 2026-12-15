@@ -14,11 +14,22 @@
 // else's), its Object Storage copy; audienceOf(id) (root store) says who may read a session, for the live push.
 //
 // Hybrid storage: with { s3 } (web/s3-store.mjs) ended, finalized or shared sessions are copied, with their kept
-// frames, to Oracle Object Storage in the background (flushS3() waits for that); deleting deletes there too;
-// hydrateFromS3() restores sessions into a fresh database on start-up (frames are fetched when first opened).
+// frames, to S3-compatible object storage (Ceph RGW or Oracle Object Storage) in the background (flushS3() waits for
+// that), encrypted into the session's virtual bucket; deleting deletes there too; hydrateFromS3() restores sessions
+// into a fresh database on start-up (frames are fetched when first opened); migrateLegacyS3() moves the v0.1.0
+// plaintext layout into the encrypted one once.
+//
+// Virtual buckets: every session row has a `vb` (personal | g-<16 hex> | training, web/vb-crypto.mjs), chosen when the
+// session is created from its owner's holding groups (VB_GROUP_PRIORITY, else the lexicographically first; none =
+// personal) and never changed afterwards (not by group changes, edits, sharing or admins). Access control stays here
+// (forActor) and is independent of the vb: a member of a group the session is shared with reads it from whichever vb
+// it lives in (the server decrypts; keys never leave it). The vb is server-side only: never in API answers.
 import { DatabaseSync } from 'node:sqlite';
+import { vbForGroups, isVbId, PERSONAL_VB } from './vb-crypto.mjs';
 
 export const LOCAL_OWNER = 'local';
+const MIGRATION_KV = 'sys:s3-legacy-migration';         // not a kv:/state: key: no API reaches it
+const MIGRATION_MARKER = 'legacy-migration';
 const LOCAL_ACTOR = Object.freeze({ sub: LOCAL_OWNER, name: '', holdingGroups: Object.freeze([]), admin: false });
 const ANNOTATIONS = ['owner', 'owner_name', 'visibility', 'shared_groups', 'access'];
 const MAX_SHARED_GROUPS = 32;
@@ -60,7 +71,7 @@ export function canWriteSession(actor, row) {
   return row.owner === a.sub || a.admin;
 }
 
-export function openDb(file, { s3 = null, log = SILENT } = {}) {
+export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } = {}) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -86,6 +97,7 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     add('sessions', 'owner_name', "TEXT NOT NULL DEFAULT ''");
     add('sessions', 'visibility', "TEXT NOT NULL DEFAULT 'private'");
     add('sessions', 'shared_groups', "TEXT NOT NULL DEFAULT '[]'");
+    add('sessions', 'vb', "TEXT NOT NULL DEFAULT 'personal'");        // sessions from before virtual buckets: personal
     const fresh = !db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'session_frames'").get();
     db.exec(`
       CREATE INDEX IF NOT EXISTS events_owner_time ON events(owner, time);
@@ -101,6 +113,10 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
         for (const f of frameIdsOf(s)) ins.run(f, r.id);
       }
     }
+    // imported sessions expire by when they were imported (retention): one imported before imported_at was kept
+    // counts from now (never earlier than its owner could expect)
+    db.prepare(`UPDATE sessions SET data = json_set(data, '$.imported_at', ?) WHERE json_valid(data) AND json_extract(data, '$.imported')
+      AND json_type(data, '$.imported_at') IS NOT 'text'`).run(new Date().toISOString());
   });
 
   const q = (sql) => db.prepare(sql);
@@ -125,15 +141,23 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     frCount: q('SELECT COUNT(*) AS n FROM frames WHERE owner = ?'),
     // sessions of the frame's own owner that show this frame (a session can't lend someone else's frame)
     frSessions: q('SELECT s.id, s.owner, s.visibility, s.shared_groups FROM session_frames sf JOIN sessions s ON s.id = sf.session WHERE sf.frame = ? AND s.owner = ?'),
-    frSessionsAny: q('SELECT s.id, s.owner, s.visibility, s.shared_groups, s.data FROM session_frames sf JOIN sessions s ON s.id = sf.session WHERE sf.frame = ?'),
-    seUpsert: q(`INSERT INTO sessions (id, data, owner, owner_name, visibility, shared_groups) VALUES (?, ?, ?, ?, ?, ?)
+    frSessionsAny: q('SELECT s.id, s.owner, s.visibility, s.shared_groups, s.data, s.vb FROM session_frames sf JOIN sessions s ON s.id = sf.session WHERE sf.frame = ?'),
+    // the vb is set when the row is created and never updated (no vb in the DO UPDATE)
+    seUpsert: q(`INSERT INTO sessions (id, data, owner, owner_name, visibility, shared_groups, vb) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET data = excluded.data, owner_name = excluded.owner_name WHERE sessions.owner = excluded.owner`),
-    seRow: q('SELECT id, data, owner, owner_name, visibility, shared_groups FROM sessions WHERE id = ?'),
+    seRow: q('SELECT id, data, owner, owner_name, visibility, shared_groups, vb FROM sessions WHERE id = ?'),
     seExists: q('SELECT 1 AS x FROM sessions WHERE id = ?'),
     seDel: q('DELETE FROM sessions WHERE id = ?'),
     seReadable: q("SELECT id, data, owner, owner_name, visibility, shared_groups FROM sessions WHERE owner = ? OR visibility = 'group'"),
     seAllRows: q('SELECT id, data, owner, owner_name, visibility, shared_groups FROM sessions'),
     seSharing: q('UPDATE sessions SET visibility = ?, shared_groups = ? WHERE id = ?'),
+    seVb: q('SELECT vb FROM sessions WHERE id = ?'),
+    // sessions older than a cutoff (retention): an imported one by when it was imported (imported_at: an old recording
+    // imported today is not deleted at the next sweep); any other by its window, ended_at, else saved_at, else
+    // started_at. Never undated ones.
+    seExpired: q(`SELECT id, owner, vb FROM sessions WHERE (CASE WHEN json_valid(data) THEN (CASE WHEN json_extract(data, '$.imported')
+        THEN (CASE WHEN json_type(data, '$.imported_at') = 'text' THEN json_extract(data, '$.imported_at') END)
+        ELSE COALESCE(json_extract(data, '$.ended_at'), json_extract(data, '$.saved_at'), json_extract(data, '$.started_at')) END) END) < ? ORDER BY id`),
     sfDel: q('DELETE FROM session_frames WHERE session = ?'),
     sfPut: q('INSERT OR IGNORE INTO session_frames (frame, session) VALUES (?, ?)'),
     kvGet: q('SELECT v FROM kv WHERE k = ?'),
@@ -147,6 +171,10 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
   const frame = (r) => (r ? { id: r.id, time: r.time, size: r.size, blob: new Blob([r.blob], { type: r.type || 'image/jpeg' }) } : undefined);
   const strip = (s) => { const c = { ...s }; for (const k of ANNOTATIONS) delete c[k]; return c; };
   const setSessionFrames = (id, s) => { S.sfDel.run(id); for (const f of frameIdsOf(s)) S.sfPut.run(f, id); };
+  const vbOfRow = (row) => (isVbId(row?.vb) ? row.vb : PERSONAL_VB);
+  // an imported session without its import time gets one now (retention counts imports from when they were imported)
+  const stampImport = (s) => { if (s.imported && typeof s.imported_at !== 'string') s.imported_at = new Date().toISOString(); return s; };
+  const priority = Array.isArray(vbGroupPriority) ? vbGroupPriority.filter((g) => typeof g === 'string' && g) : [];
 
   // ---------------------------------------------------------------- object storage sync (background, per session in order)
   const queues = new Map(), pending = new Map();
@@ -175,7 +203,7 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
         const fr = S.frGet.get(fid);
         if (fr && fr.owner === row.owner) frames.set(fid, { blob: fr.blob, type: fr.type || 'image/jpeg' });
       }
-      await s3.saveSession(row.owner, session, frames, { ownerName: row.owner_name, visibility: row.visibility, sharedGroups: parseGroups(row.shared_groups), refreshFrames: flags.refreshFrames });
+      await s3.saveSession(row.owner, session, frames, { vb: vbOfRow(row), ownerName: row.owner_name, visibility: row.visibility, sharedGroups: parseGroups(row.shared_groups), refreshFrames: flags.refreshFrames });
     });
   }
   function scheduleDelete(row) {
@@ -183,7 +211,7 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     pending.delete(row.id);
     let frameIds = [];
     try { frameIds = frameIdsOf(JSON.parse(row.data)); } catch { /* still delete the folder */ }
-    enqueue(row.id, () => s3.deleteSession(row.owner, row.id, frameIds));
+    enqueue(row.id, () => s3.deleteSession(row.owner, row.id, frameIds, { vb: vbOfRow(row) }));
   }
   // A frame that isn't in SQLite (e.g. after hydrateFromS3), fetched from its session's owner folder and cached.
   async function frameFromS3(id, readable) {
@@ -191,7 +219,7 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     for (const r of S.frSessionsAny.all(id)) {
       if (!readable(r)) continue;
       let s; try { s = JSON.parse(r.data); } catch { continue; }
-      const obj = await s3.loadFrame(r.owner, r.id, id).catch((e) => { log.warn('object storage frame read failed', { session: r.id, err: e?.message }); return null; });
+      const obj = await s3.loadFrame(r.owner, r.id, id, { vb: vbOfRow(r) }).catch((e) => { log.warn('object storage frame read failed', { session: r.id, err: e?.message }); return null; });
       if (!obj) continue;
       const time = (s.captures ?? []).find((c) => Number(c?.frame) === id)?.time ?? s.started_at ?? new Date(0).toISOString();
       S.frInsertIgnore.run(id, String(time), obj.body.length, obj.contentType || 'image/jpeg', new Uint8Array(obj.body), r.owner);
@@ -215,17 +243,22 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     const conflict = (what) => httpError(409, `${what} id is already in use`);
 
     const view = {
-      async put(name, v) {
+      // put(name, value, { update }): update = only change a session that is still there (404 otherwise). Writers that
+      // read a session, await, then save it (autosave, Stop, the post-Stop refresh, rename, engagements) pass it, so a
+      // session deleted in between (by its owner, an admin or the retention sweeper) is never brought back.
+      async put(name, v, { update = false } = {}) {
         if (name === 'events') {
           if (S.evPut.run(v.id, v.time, JSON.stringify(v), me).changes === 0) throw conflict('event');
         } else if (name === 'sessions') {
           const row = S.seRow.get(v.id);                   // check and write with no await between them
+          if (!row && update) throw httpError(404, 'no such session');
           if (row && !canWrite(row)) throw httpError(403, 'only the owner of this session can change it');
           const owner = row ? row.owner : me;
           const ownerName = row ? (row.owner === me && actor.name ? actor.name : row.owner_name) : actor.name;
-          const clean = strip(v);
+          const clean = row ? strip(v) : stampImport(strip(v));
+          const vb = row ? vbOfRow(row) : vbForGroups(actor.holdingGroups, priority);   // chosen once, at creation
           tx(() => {
-            S.seUpsert.run(v.id, JSON.stringify(clean), owner, ownerName, row?.visibility ?? 'private', row?.shared_groups ?? '[]');
+            S.seUpsert.run(v.id, JSON.stringify(clean), owner, ownerName, row?.visibility ?? 'private', row?.shared_groups ?? '[]', vb);
             setSessionFrames(v.id, clean);
           });
           scheduleSync(v.id);
@@ -259,8 +292,8 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
       // Storage copy. Never another person's rows, nothing outside the window, and for an imported session none of
       // the owner's own live activity (it wasn't recorded into it). undefined = not readable (404, no hint),
       // 403 = read-only, 409 = its owner is still recording it.
-      // Answers { counts: { events, frames }, audience: { owner, visibility, shared_groups }, window } — who could read
-      // it, taken before it went (for the live push), and no content.
+      // Answers { counts: { events, frames }, audience: { owner, visibility, shared_groups }, window, vb } — who could
+      // read it, taken before it went (for the live push), the virtual bucket it lived in (for the audit), no content.
       async deleteSession(id) {
         const row = S.seRow.get(id);
         if (!row || !canRead(row)) return undefined;
@@ -289,7 +322,7 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
         });
         scheduleDelete(row);
         return { counts, audience: { owner: row.owner, visibility: row.visibility, shared_groups: parseGroups(row.shared_groups) },
-          window: s.imported ? null : { start, end, owner: row.owner } };
+          window: s.imported ? null : { start, end, owner: row.owner }, vb: vbOfRow(row) };
       },
       async all(name) {
         if (name === 'events') return S.evAll.all(me).map(parse);
@@ -374,6 +407,10 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
     },
     // the same store, seen as one signed-in user
     forActor: (actor) => scoped(actor, { plain: false }),
+    // The virtual bucket a session lives in (server-side only: audit, retention), or undefined.
+    vbOf(id) { const r = typeof id === 'string' ? S.seVb.get(id) : undefined; return r ? vbOfRow(r) : undefined; },
+    // Sessions whose window ended before `cutoffIso` (retention): [{ id, owner, vb }]. No content.
+    expiredSessions(cutoffIso) { return S.seExpired.all(String(cutoffIso)).map((r) => ({ id: r.id, owner: r.owner, vb: vbOfRow(r) })); },
     // Load durable sessions from object storage into SQLite (sessions already here are kept as they are).
     async hydrateFromS3() {
       if (!s3) return { loaded: 0, skipped: 0 };
@@ -385,15 +422,62 @@ export function openDb(file, { s3 = null, log = SILENT } = {}) {
           skipped++;
           continue;
         }
-        const clean = strip(it.session), groups = it.visibility === 'group' ? parseGroups(it.shared_groups) : [];
+        const clean = stampImport(strip(it.session)), groups = it.visibility === 'group' ? parseGroups(it.shared_groups) : [];
         tx(() => {
-          S.seUpsert.run(id, JSON.stringify(clean), it.owner, it.owner_name ?? '', groups.length ? 'group' : 'private', JSON.stringify(groups));
+          S.seUpsert.run(id, JSON.stringify(clean), it.owner, it.owner_name ?? '', groups.length ? 'group' : 'private', JSON.stringify(groups), isVbId(it.vb) ? it.vb : PERSONAL_VB);
           setSessionFrames(id, clean);
         });
         loaded++;
       }
       if (loaded || skipped) log.info('sessions restored from object storage', { loaded, skipped });
       return { loaded, skipped };
+    },
+    // Move the v0.1.0 plaintext object layout into the encrypted virtual buckets ONCE. Anyone who can write to the
+    // bucket can write a plaintext object, so nothing about access is taken from one: a session SQLite already has
+    // keeps its row's vb and sharing; any other is migrated private to its owner (who must re-share it) into the vb
+    // its earlier copies are in, else personal. One time: when a run has nothing left that failed, a done marker is
+    // kept here and, sealed, in object storage (a fresh volume sees it); later starts skip it unless S3_MIGRATE_LEGACY=1
+    // (force). A run that failed part-way is retried at the next start, but only for objects from before the first
+    // run started (a legacy object written since then is not one from before the upgrade).
+    // Answers { ran, started_at, done_at, sessions, frames, skipped, failed, newer, reshare }.
+    async migrateLegacyS3({ force = false } = {}) {
+      const none = { ran: false, sessions: 0, frames: 0, skipped: 0, failed: 0, newer: 0, reshare: 0 };
+      if (!s3?.migrateLegacy) return none;
+      const readKv = () => { try { const r = S.kvGet.get(MIGRATION_KV); return r ? JSON.parse(r.v) : null; } catch { return null; } };
+      const saveKv = (m) => S.kvPut.run(MIGRATION_KV, JSON.stringify(m));
+      let mark = readKv();
+      if (!force && mark?.done_at) return { ...none, started_at: mark.started_at ?? null, done_at: mark.done_at };
+      if (!force && !mark?.started_at) {
+        const remote = await s3.readMarker(MIGRATION_MARKER);
+        if (remote?.unreadable) {                       // there but not readable with the loaded keys: never rerun on a guess
+          log.error('the legacy migration marker in object storage cannot be read: the migration is not run (set S3_MIGRATE_LEGACY=1 to run it on purpose)');
+          return { ...none, started_at: null, done_at: null };
+        }
+        if (remote?.done_at) { saveKv(remote); return { ...none, started_at: remote.started_at ?? null, done_at: remote.done_at }; }
+        if (remote?.started_at) mark = { started_at: remote.started_at };
+      }
+      const isTime = (t) => typeof t === 'string' && Number.isFinite(Date.parse(t));
+      const startedAt = (!force && isTime(mark?.started_at) && mark.started_at) || new Date().toISOString();
+      if (mark?.started_at !== startedAt) {
+        mark = { started_at: startedAt };
+        saveKv(mark);
+        await s3.writeMarker(MIGRATION_MARKER, mark);
+      }
+      const counts = await s3.migrateLegacy({
+        notAfter: Date.parse(startedAt),
+        planFor: ({ owner, sessionId }) => {
+          const row = S.seRow.get(sessionId);
+          return row && row.owner === owner ? { vb: vbOfRow(row), visibility: row.visibility === 'group' ? 'group' : 'private', sharedGroups: parseGroups(row.shared_groups) } : null;
+        },
+      });
+      let doneAt = null;
+      if (counts.failed === 0) {
+        doneAt = new Date().toISOString();
+        const done = { started_at: startedAt, done_at: doneAt, counts };
+        saveKv(done);
+        await s3.writeMarker(MIGRATION_MARKER, done);
+      }
+      return { ran: true, started_at: startedAt, done_at: doneAt, ...counts };
     },
     // wait for background object storage copies/deletes (tests, graceful shutdown)
     async flushS3() { while (queues.size) await Promise.allSettled([...queues.values()]); },

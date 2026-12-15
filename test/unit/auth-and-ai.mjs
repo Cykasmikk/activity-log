@@ -641,7 +641,7 @@ try {
 
   // ---------------------------------------------------------------- production region: proxy sign-in + AI egress
   {
-    const s = await startServer('prod', { REGION: 'east', OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, AI_VISION: '0' });
+    const s = await startServer('prod', { REGION: 'east', RETENTION_TRAINING_DAYS: '730', OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, AI_VISION: '0' });
     ok(s.exitCode() === undefined, 'server (REGION=east, proxy) started');
     const who = { 'x-forwarded-user': 'ana', 'x-forwarded-groups': GROUP };
     let r = await req(s.port, '/readyz');
@@ -676,7 +676,7 @@ try {
   }
   {
     // AI_ALLOWED_HOSTS: only the listed LiteLLM host, even another internal one is refused
-    const s = await startServer('prod-allow', { REGION: 'central', OIDC_MODE: 'proxy', AI_ALLOWED_HOSTS: 'litellm.central.corp.internal', AI_VISION: '0' });
+    const s = await startServer('prod-allow', { REGION: 'central', RETENTION_TRAINING_DAYS: '730', OIDC_MODE: 'proxy', AI_ALLOWED_HOSTS: 'litellm.central.corp.internal', AI_VISION: '0' });
     const who = { 'x-forwarded-user': 'ana' };
     const post = (b) => req(s.port, '/api/ai', { method: 'POST', headers: { ...who, 'x-sp-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) });
     let r = await post({ listModels: true, baseUrl: `http://127.0.0.1:${aiPort}/v1` });
@@ -689,7 +689,7 @@ try {
     await Promise.race([s.exited, sleep(8000)]);
   }
   {
-    const s = await startServer('prod-bad', { REGION: 'west', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt-4o' });
+    const s = await startServer('prod-bad', { REGION: 'west', RETENTION_TRAINING_DAYS: '730', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt-4o' });
     ok(s.exitCode === 1 && /egress/.test(s.out) && s.out.trim().split('\n').every((l) => { try { return JSON.parse(l).level; } catch { return false; } }),
       'startup: a public AI_BASE_URL in a production region refuses to start (logged as JSON)');
   }

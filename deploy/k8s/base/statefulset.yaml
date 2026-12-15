@@ -123,6 +123,8 @@ spec:
                   items:
                     - key: ca-bundle.crt
                       path: corp-ca.crt
+  # The SQLite volume lives on the shared Ceph RBD cluster: each overlay sets storageClassName to an ENCRYPTED
+  # ceph-csi RBD StorageClass (storage-patch.yaml); SQLite columns themselves are not encrypted.
   volumeClaimTemplates:
     - metadata:
         name: data

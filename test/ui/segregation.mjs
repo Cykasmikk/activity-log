@@ -8,6 +8,8 @@
 //     toast); Charlie, signed in at the same time, receives nothing about it.
 //   - Stream lifetime: the server ends a live stream after its maximum age and the page reconnects by itself.
 //   - Settings › Storage displays Oracle Object Storage backup bucket/region (no credentials).
+//   - Restart from object storage only: the server restarts on an empty data folder against the same (mock) S3, which
+//     holds only encrypted objects; Bob still opens Alice's shared session, which lives in her group's virtual bucket.
 //   - WCAG AA ≥ 4.5:1 across all 10 Patina themes; saves screenshots for visual inspection; 0 console/page errors.
 // Usage: node test/ui/segregation.mjs
 import { chromium } from 'playwright-core';
@@ -81,8 +83,9 @@ const cfg = loadConfig({
   OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins',
   S3_ENDPOINT: s3Mock.url, S3_BUCKET: 'al-e2e-bucket', S3_REGION: 'us-ashburn-1',
   S3_ACCESS_KEY_ID: `key-${crypto.randomBytes(4).toString('hex')}`, S3_SECRET_ACCESS_KEY: crypto.randomBytes(24).toString('base64'),
+  VB_MASTER_KEYS: `ui-k1:${crypto.randomBytes(32).toString('base64')}`, VB_ACTIVE_KID: 'ui-k1',          // throwaway key
 });
-const app = await startServer(cfg, { log: silent, drainDelayMs: 0 });
+let app = await startServer(cfg, { log: silent, drainDelayMs: 0 });
 cleanups.push(() => app.shutdown('test'));
 const BASE = `http://localhost:${app.port}`;
 
@@ -197,6 +200,28 @@ try {
   await pB.waitForSelector('#sumBody .ro-notice', { timeout: 10000 });
   ok(await pB.evaluate(() => $('#sumBuild').hidden && !$('#sumCopy').hidden), 'Bob Summary hides Regenerate while keeping Copy');
   await cB.close();
+
+  // 2b. restart from object storage only: graceful shutdown flushes S3, the server comes back on the same port with an
+  //     EMPTY data folder, so SQLite is rebuilt from the (encrypted) objects alone; Bob still opens Alice's session
+  {
+    await app.shutdown('test');
+    const sealed = [...s3Mock.objects.entries()];
+    const vbOf = (k) => k.match(/\/vb\/([^/]+)\//)?.[1];
+    ok(sealed.length > 0 && sealed.every(([k, o]) => vbOf(k) && o.body.subarray(0, 4).toString('ascii') === 'ALVB' && !o.body.includes(Buffer.from('Case Alpha Holding'))),
+      `restart: object storage holds only encrypted objects in the vb layout (${sealed.length})`);
+    ok(sealed.some(([k]) => /^g-[0-9a-f]{16}$/.test(vbOf(k) ?? '') && /\/sessions\/[^/]+\/session\.alvb$/.test(k)), 'restart: Alice\'s session lives in her group virtual bucket (g-…)');
+    const data2 = fs.mkdtempSync(path.join(os.tmpdir(), 'al-seg-ui-restart-'));
+    cleanups.push(() => fs.rmSync(data2, { recursive: true, force: true }));
+    app = await startServer({ ...cfg, dataDir: data2 }, { log: silent, drainDelayMs: 0 });
+    ok(app.port === cfg.port, `restart: same address, empty data folder (${data2})`);
+    const { ctx: cR, p: pR } = await openAs('bob', 'al-users,al-holding-alpha');
+    await pR.waitForSelector('.sess .badge-shared-in', { timeout: 10000 });
+    await pR.getByRole('button', { name: 'Open Case Alpha Holding' }).click();
+    await pR.locator('[data-view="timeline"]').click();
+    const opened = await pR.waitForFunction(() => S.openSession && S.sessionMeta && !S.loading && /shared read-only/.test(document.querySelector('#banner').textContent), null, { timeout: 10000 }).then(() => true, () => false);
+    ok(opened, 'restart: Bob opens Alice\'s shared session restored from her encrypted group vb (read-only)');
+    await cR.close();
+  }
 
   // 3. Charlie (al-holding-beta) sees 0 sessions
   const { ctx: cC, p: pC } = await openAs('charlie', 'al-users,al-holding-beta');

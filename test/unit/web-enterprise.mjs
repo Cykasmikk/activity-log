@@ -1052,18 +1052,18 @@ try {
 
     // regions
     for (const r of ['east', 'central', 'west']) {
-      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy' });
+      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730' });
       ok(c.region === r && c.production === true && c.ai.egress.enforce === true, `config: REGION=${r} is production`);
     }
     ok(loadConfig({ REGION: 'LOCAL' }).region === 'local', 'config: region names are case-insensitive');
     ok(throwsConfig({ REGION: 'east' })?.message.includes('production region') === true, 'config: production regions need sign-in');
-    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass' }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
+    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass', RETENTION_TRAINING_DAYS: '730' }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
 
     // OIDC
     const SECRET = 'S'.repeat(48);
     const oidcEnv = { OIDC_MODE: 'oidc', OIDC_ISSUER_URL: 'https://sso.corp.example.com', OIDC_CLIENT_ID: 'activity-log', OIDC_CLIENT_SECRET: 'ping-client-secret',
       OIDC_REDIRECT_URI: 'https://activity.corp.example.com/auth/callback', AL_HOSTS: 'activity.corp.example.com', AL_SESSION_SECRET: SECRET,
-      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
+      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
     const o = loadConfig(oidcEnv);
     ok(o.auth.mode === 'oidc' && o.auth.issuerUrl === 'https://sso.corp.example.com' && o.auth.clientId === 'activity-log' && o.auth.audience === 'activity-log'
       && JSON.stringify(o.auth.scopes) === '["openid","profile","email"]' && JSON.stringify(o.auth.requiredGroups) === '["SOC-Analysts","SOC-Leads"]'
@@ -1097,9 +1097,9 @@ try {
     ok(throwsConfig({ OIDC_MODE: 'none', AL_HOSTS: 'activity.example.com', AL_PASSWORD: 'x'.repeat(16) }), 'config: explicit none with remote hosts is invalid');
 
     // AI egress policy
-    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
-    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
-    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
+    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
+    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
+    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
     ok(throwsConfig({ AI_BASE_URL: 'http://10.1.2.3:4000/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: 'litellm.corp.example.com' }), 'egress: an allow-list is strict, even locally and for private IPs');
     ok(loadConfig({ AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' }).warnings.some((w) => /AI_ALLOWED_HOSTS/.test(w)), 'egress: locally, a public endpoint is only a warning (backwards compatible)');
     ok(throwsConfig({ AI_ALLOWED_HOSTS: 'not a host' }), 'egress: bad allow-list entries rejected');

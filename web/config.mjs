@@ -38,21 +38,39 @@
 //                         OIDC_ADMIN_GROUPS is a holding group.
 //   OIDC_ADMIN_GROUPS     comma-separated Ping groups whose members may read and manage every session (audit).
 //
-// Durable storage on Oracle Object Storage through its S3 Compatibility API (all opt-in: with none of these set,
-// S3 is off and SQLite alone is used, exactly as before). S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and
-// S3_SECRET_ACCESS_KEY are needed together:
-//   S3_ENDPOINT           https:// origin, e.g. https://objectstorage.<region>.corp.internal (the region's private S3 Compatibility endpoint)
-//                         (http:// only for localhost). Never a link-local / cloud metadata address.
+// Durable storage on an S3-compatible object store (Ceph RGW or Oracle Object Storage), one physical bucket per
+// region holding encrypted "virtual buckets" (web/vb-crypto.mjs). All opt-in: with none of these set, S3 is off and
+// SQLite alone is used, exactly as before. S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are
+// needed together, and with them VB_MASTER_KEYS + VB_ACTIVE_KID (nothing is ever uploaded unencrypted):
+//   S3_PROVIDER           oracle (default) | ceph: which provider profile web/s3-store.mjs uses (S3_PROVIDERS)
+//   S3_ENDPOINT           https:// origin, e.g. https://objectstorage.<region>.corp.internal (the region's private
+//                         S3 endpoint: Oracle's S3 Compatibility API or a Ceph RGW). http:// only for localhost.
+//                         Never a link-local / cloud metadata address.
 //   S3_BUCKET             bucket name (3-63 of a-z 0-9 . -)
-//   S3_REGION             the region requests are signed for (default us-ashburn-1 with REGION=local, else REGION;
-//                         set it to the OCI region identifier in production)
+//   S3_REGION             the region requests are signed for (oracle: default us-ashburn-1 with REGION=local, else
+//                         REGION, set it to the OCI region identifier in production; ceph: default "default", the
+//                         RGW zonegroup)
 //   S3_PREFIX             key prefix inside the bucket (default activity-log)
-//   S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY   an OCI Customer Secret Key (never logged or echoed)
-//   S3_FORCE_PATH_STYLE   1 = https://endpoint/<bucket>/<key> (default, what OCI expects); 0 = virtual-hosted
+//   S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY   the S3 credentials (OCI Customer Secret Key / RGW user key; never logged)
+//   S3_FORCE_PATH_STYLE   1 = https://endpoint/<bucket>/<key> (default for both providers); 0 = virtual-hosted
+//   S3_MIGRATE_LEGACY     1 = run the one-time migration of the v0.1.0 plaintext layout again at this start even though
+//                         it is marked done (default 0). Legacy sessions are migrated private (their sharing is never
+//                         taken from object storage). Unset it again afterwards: while it is 1 it runs at every start.
+//   VB_MASTER_KEYS        secret: "kid1:base64(32 bytes),kid2:base64(32 bytes)" (kid: 1-32 of a-z 0-9 -). Each virtual
+//                         bucket's AES-256-GCM data key is HKDF-derived from these. Never logged; the summary shows kids.
+//   VB_ACTIVE_KID         the kid new objects are encrypted with (not secret); every listed kid stays readable (rotation)
+//   VB_GROUP_PRIORITY     comma-separated holding groups: an owner in several picks the first listed one as the vb of
+//                         new sessions (default: the lexicographically first holding group)
+//
+// Retention (validated here, enforced by web/retention.mjs every ~6 h and at start-up):
+//   RETENTION_SESSIONS_DAYS         sessions are hard-deleted this many days after they ended (default 0 = kept until deleted)
+//   RETENTION_TRAINING_DAYS         training telemetry kept this long (default 730; required, at most 1825, in production)
+//   RETENTION_TRAINING_FRAMES_DAYS  pictures in training telemetry (default 180, at most RETENTION_TRAINING_DAYS)
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redact } from './logger.mjs';
+import { parseMasterKeys, createKeyring, KID_PATTERN } from './vb-crypto.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,10 +78,13 @@ export const REGIONS = Object.freeze(['east', 'central', 'west', 'local']);
 export const AUTH_MODES = Object.freeze(['none', 'basic', 'oidc', 'proxy']);
 export const LOG_LEVELS = Object.freeze(['debug', 'info', 'warn', 'error']);
 export const LOCAL_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
+export const S3_PROVIDER_NAMES = Object.freeze(['oracle', 'ceph']);
 export const DEFAULTS = Object.freeze({
   port: 3050, host: '127.0.0.1', keepDays: 30, shutdownGraceMs: 10_000, region: 'local', logLevel: 'info',
   scopes: 'openid profile email', userHeader: 'x-forwarded-user', groupsHeader: 'x-forwarded-groups',
+  retentionSessionsDays: 0, retentionTrainingDays: 730, retentionTrainingFramesDays: 180,
 });
+export const MAX_TRAINING_DAYS_PROD = 1825;
 const MIN_SESSION_SECRET = 32;
 const MIN_PROD_PASSWORD = 12;
 
@@ -321,12 +342,13 @@ export function loadConfig(env = process.env) {
     warnings.push(`SECURITY_GROUP_PREFIX / SECURITY_GROUPS / OIDC_ADMIN_GROUPS need group claims: they are ignored when OIDC_MODE=${mode}`);
   }
 
-  // ---- durable storage: Oracle Object Storage (S3 Compatibility API)
+  // ---- durable storage: S3-compatible (Ceph RGW or Oracle Object Storage)
   const S3_REQUIRED = ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'];
   const secretRaw = (k) => (env[k] == null ? '' : String(env[k]));
   const s3Set = S3_REQUIRED.some((k) => (k === 'S3_SECRET_ACCESS_KEY' ? secretRaw(k) !== '' : has(k)));
   let s3 = null;
   if (s3Set) {
+    const provider = oneOf('S3_PROVIDER', S3_PROVIDER_NAMES, 'oracle');
     const missing = S3_REQUIRED.filter((k) => (k === 'S3_SECRET_ACCESS_KEY' ? secretRaw(k) === '' : !has(k)));
     if (missing.length) problems.push(`S3 storage needs ${S3_REQUIRED.join(', ')} together: missing ${missing.join(', ')}`);
     let endpoint = '';
@@ -342,9 +364,9 @@ export function loadConfig(env = process.env) {
     }
     const bucket = raw('S3_BUCKET');
     if (bucket && !(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) && !bucket.includes('..') && !net.isIPv4(bucket))) problems.push('S3_BUCKET must be 3-63 characters of a-z, 0-9, "." and "-", starting and ending with a letter or digit');
-    const s3Region = raw('S3_REGION') || (production ? region : 'us-ashburn-1');
+    const s3Region = raw('S3_REGION') || (provider === 'ceph' ? 'default' : production ? region : 'us-ashburn-1');
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(s3Region)) problems.push('S3_REGION must be a region identifier such as us-ashburn-1 (letters, digits, "-" and "_")');
-    else if (production && !has('S3_REGION')) warnings.push(`S3_REGION is not set, so requests are signed for "${s3Region}": set it to the Oracle Cloud region identifier (e.g. us-ashburn-1)`);
+    else if (production && provider === 'oracle' && !has('S3_REGION')) warnings.push(`S3_REGION is not set, so requests are signed for "${s3Region}": set it to the Oracle Cloud region identifier (e.g. us-ashburn-1)`);
     const prefix = (has('S3_PREFIX') ? raw('S3_PREFIX') : 'activity-log').replace(/^\/+|\/+$/g, '');
     const segs = prefix.split('/');
     if (!prefix || prefix.length > 200 || !/^[A-Za-z0-9._\/-]+$/.test(prefix) || segs.some((x) => !x || x === '.' || x === '..')) problems.push('S3_PREFIX must be 1-200 characters of letters, digits, ".", "_", "-" and "/", with no empty, "." or ".." parts');
@@ -353,15 +375,52 @@ export function loadConfig(env = process.env) {
     if (secretAccessKey && (secretAccessKey.length > 512 || CONTROL.test(secretAccessKey))) problems.push('S3_SECRET_ACCESS_KEY must be at most 512 characters with no control characters');
     const forcePathStyle = bool('S3_FORCE_PATH_STYLE', true);
     if (!forcePathStyle && bucket.includes('.') && endpoint.startsWith('https:')) warnings.push('S3_BUCKET has dots: virtual-hosted requests (S3_FORCE_PATH_STYLE=0) fail TLS name checks; keep path style');
-    s3 = { endpoint, bucket, region: s3Region, keyRegion: region, prefix, accessKeyId, secretAccessKey, forcePathStyle };
+    const migrateLegacy = bool('S3_MIGRATE_LEGACY', false);
+    if (migrateLegacy) warnings.push('S3_MIGRATE_LEGACY=1: the legacy plaintext migration runs at every start; set it back to 0 once it has run');
+    s3 = { provider, endpoint, bucket, region: s3Region, keyRegion: region, prefix, accessKeyId, secretAccessKey, forcePathStyle, migrateLegacy };
   } else {
-    for (const k of ['S3_REGION', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE']) if (has(k)) warnings.push(`${k} is ignored without S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY`);
+    for (const k of ['S3_PROVIDER', 'S3_REGION', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE', 'S3_MIGRATE_LEGACY']) if (has(k)) warnings.push(`${k} is ignored without S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY`);
+  }
+
+  // ---- virtual buckets: client-side encryption keys (secret) and group priority
+  // Problems name the variable, an entry position or a kid; never key material.
+  const masterRaw = secretRaw('VB_MASTER_KEYS').trim();
+  const activeKid = raw('VB_ACTIVE_KID');
+  let keyring = null;
+  if (activeKid && !KID_PATTERN.test(activeKid)) problems.push('VB_ACTIVE_KID must be 1-32 characters of a-z, 0-9 and "-"');
+  if (masterRaw) {
+    const { keys, problems: keyProblems } = parseMasterKeys(masterRaw);
+    problems.push(...keyProblems);
+    if (!keyProblems.length) {
+      if (!activeKid) problems.push('VB_MASTER_KEYS is set without VB_ACTIVE_KID: name the kid new objects are encrypted with');
+      else if (KID_PATTERN.test(activeKid) && !keys.has(activeKid)) problems.push(`VB_ACTIVE_KID "${activeKid}" is not one of the kids in VB_MASTER_KEYS (${[...keys.keys()].join(', ')})`);
+      else if (KID_PATTERN.test(activeKid)) keyring = createKeyring(keys, activeKid);
+    }
+    for (const k of keys.values()) k.fill(0);                    // the keyring holds its own copies
+    if (!s3Set) warnings.push('VB_MASTER_KEYS is only used with S3 storage (S3_ENDPOINT, ...)');
+  } else if (activeKid) problems.push('VB_ACTIVE_KID is set without VB_MASTER_KEYS');
+  if (s3Set && !masterRaw) problems.push('S3 storage needs VB_MASTER_KEYS and VB_ACTIVE_KID: every object is encrypted before upload (there are no plaintext uploads)');
+  const vb = { activeKid: keyring ? activeKid : '', kids: keyring ? [...keyring.kids] : [], groupPriority: groupsFrom('VB_GROUP_PRIORITY'), keyring };
+
+  // ---- retention
+  const retention = {
+    sessionsDays: int('RETENTION_SESSIONS_DAYS', DEFAULTS.retentionSessionsDays, 0, 36_500),
+    trainingDays: int('RETENTION_TRAINING_DAYS', DEFAULTS.retentionTrainingDays, 1, 36_500),
+    trainingFramesDays: 0,
+  };
+  if (has('RETENTION_TRAINING_FRAMES_DAYS')) {
+    retention.trainingFramesDays = int('RETENTION_TRAINING_FRAMES_DAYS', DEFAULTS.retentionTrainingFramesDays, 1, 36_500);
+    if (retention.trainingFramesDays > retention.trainingDays) problems.push(`RETENTION_TRAINING_FRAMES_DAYS (${retention.trainingFramesDays}) may not be more than RETENTION_TRAINING_DAYS (${retention.trainingDays})`);
+  } else retention.trainingFramesDays = Math.min(DEFAULTS.retentionTrainingFramesDays, retention.trainingDays);
+  if (production) {
+    if (!has('RETENTION_TRAINING_DAYS')) problems.push(`REGION=${region} is a production region: set RETENTION_TRAINING_DAYS (1-${MAX_TRAINING_DAYS_PROD}) explicitly`);
+    else if (retention.trainingDays > MAX_TRAINING_DAYS_PROD) problems.push(`RETENTION_TRAINING_DAYS must be at most ${MAX_TRAINING_DAYS_PROD} in a production region`);
   }
 
   if (problems.length) throw new ConfigError(problems);
   return deepFreeze({
     dataDir: path.resolve(dataDir), port, host, hosts, remote, password, keepDays, shutdownGraceMs, region, production, logLevel,
-    auth, access, ai: { defaults, vision, egress }, s3, warnings,
+    auth, access, ai: { defaults, vision, egress }, s3, vb, retention, warnings,
   });
 }
 

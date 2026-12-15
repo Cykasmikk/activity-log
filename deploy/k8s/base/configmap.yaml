@@ -1,8 +1,9 @@
 # Non-secret settings, validated at start-up by web/config.mjs (the pod refuses to start on a bad value).
-# Each overlay adds REGION, AL_HOSTS, OIDC_ISSUER_URL, OIDC_CLIENT_ID, OIDC_REDIRECT_URI, AI_BASE_URL, AI_ALLOWED_HOSTS
-# and replaces the S3_ENDPOINT / S3_BUCKET / S3_REGION placeholders below (they fail validation if left as they are).
-# Secrets (OIDC_CLIENT_SECRET, AL_SESSION_SECRET, AI_API_KEY, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY) come from
-# externalsecret.yaml, never from here.
+# Each overlay adds REGION, AL_HOSTS, OIDC_ISSUER_URL, OIDC_CLIENT_ID, OIDC_REDIRECT_URI, AI_BASE_URL, AI_ALLOWED_HOSTS,
+# S3_PROVIDER, VB_ACTIVE_KID and RETENTION_* and replaces the S3_ENDPOINT / S3_BUCKET / S3_REGION placeholders below
+# (they fail validation if left as they are).
+# Secrets (OIDC_CLIENT_SECRET, AL_SESSION_SECRET, AI_API_KEY, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, VB_MASTER_KEYS)
+# come from externalsecret.yaml, never from here.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -36,10 +37,19 @@ data:
   SECURITY_GROUPS: ""
   # members may read and manage every session (admins / auditors) and change Settings › AI model
   OIDC_ADMIN_GROUPS: al-admins
-  # durable storage: Oracle Object Storage through its S3 Compatibility API (path style, SigV4).
-  # REGION in these three is a placeholder each overlay replaces.
+  # durable storage: S3-compatible object storage (Ceph RGW or Oracle Object Storage; path style, SigV4), one
+  # physical bucket per region holding encrypted virtual buckets. Each overlay sets S3_PROVIDER (oracle | ceph) and
+  # replaces the REGION placeholder in these three.
   S3_ENDPOINT: https://objectstorage.REGION.corp.internal
   S3_BUCKET: activity-log-REGION
   S3_REGION: REGION
   S3_PREFIX: activity-log
   S3_FORCE_PATH_STYLE: "1"
+  # the v0.1.0 plaintext layout is migrated once (done marker in SQLite and, sealed, in the bucket); "1" runs it again
+  # at the next start on purpose (legacy sessions arrive private) - change it back to "0" in git afterwards
+  S3_MIGRATE_LEGACY: "0"
+  # virtual buckets: every object is AES-256-GCM encrypted before upload with a per-vb key HKDF-derived from
+  # VB_MASTER_KEYS (ExternalSecret, never here). Each overlay sets VB_ACTIVE_KID (the kid name is not secret) and the
+  # RETENTION_* days. VB_GROUP_PRIORITY: comma-separated holding groups; an owner in several stores new sessions in
+  # the first one listed (empty = the alphabetically first).
+  VB_GROUP_PRIORITY: ""

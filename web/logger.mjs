@@ -8,15 +8,16 @@
 //   rlog.error('request failed', { err });
 //
 // Every line has: ts, level, service, region, request_id, trace_id, msg, then any extra fields.
-// Values under keys that look like secrets (password, secret, token, authorization, cookie, api key, access key)
-// are replaced with "[REDACTED]" at any depth, and bearer/basic credentials inside strings are masked.
+// Values under keys that look like secrets (password, secret, token, authorization, cookie, api key, access key,
+// master / data / private key) are replaced with "[REDACTED]" at any depth, and bearer/basic credentials inside
+// strings are masked.
 // The logger also has the warn/error/info(message) shape of `console`, so it can be passed anywhere
 // the shared modules take `log = console`.
 import crypto from 'node:crypto';
 
 export const SERVICE = 'activity-log';
 export const LEVELS = Object.freeze({ debug: 10, info: 20, warn: 30, error: 40 });
-export const REDACT_KEY = /pass|secret|token|authorization|cookie|api_?key|access_?key/i;
+export const REDACT_KEY = /pass|secret|token|authorization|cookie|api_?key|access_?key|master_?key|data_?key|private_?key/i;
 export const REDACTED = '[REDACTED]';
 
 const CORE = new Set(['ts', 'level', 'service', 'region', 'request_id', 'trace_id', 'msg']);

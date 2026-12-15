@@ -2,7 +2,7 @@
 //   node test/unit/s3-and-segregation.mjs
 // (a) web/config.mjs: security-group settings, S3_* validation (required together, SSRF, no secret echo) and
 //     web/logger.mjs redaction of S3 credentials;
-// (b) web/s3-store.mjs against a local mock S3 server that verifies every AWS SigV4 signature itself
+// (b) web/s3-store.mjs (raw client + encrypted store) against a local mock S3 server that verifies every AWS SigV4 signature itself
 //     (independently of the signer under test), requires a real x-amz-content-sha256, requires every x-amz-meta-*
 //     header to be signed and refuses x-amz-tagging like Oracle does; plus published AWS SigV4 test vectors;
 // (c) web/sqlite-db.mjs: legacy migration, per-user isolation, sharing with Ping security groups, admin override
@@ -12,14 +12,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import http from 'node:http';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Writable } from 'node:stream';
 import { loadConfig, safeConfig, ConfigError, holdingGroupsOf, isAdminUser } from '../../web/config.mjs';
 import { createLogger, REDACTED } from '../../web/logger.mjs';
-import { createS3Store, signS3Request, ownerPrefix, rfc3986, encodeGroups, decodeGroups, S3Error } from '../../web/s3-store.mjs';
+import { createS3Store, createS3Client, signS3Request, ownerPrefix, rfc3986, encodeGroups, decodeGroups, S3Error } from '../../web/s3-store.mjs';
+import { groupVbId, envelopeKid } from '../../web/vb-crypto.mjs';
+import { startMockS3 } from '../lib/mock-s3.mjs';
 import { openDb, canReadSession, canWriteSession, LOCAL_OWNER } from '../../web/sqlite-db.mjs';
 import { startServer } from '../../web/server.mjs';
 import { STATE_DEFAULTS } from '../../event-api.mjs';
@@ -33,103 +34,11 @@ const rejects = async (p) => { try { await p; return null; } catch (e) { return 
 const ACCESS_KEY = `ocid-test-${crypto.randomBytes(6).toString('hex')}`;
 const SECRET_KEY = crypto.randomBytes(30).toString('base64');
 const BUCKET = 'al-test-bucket';
-const S3_ENV = { S3_ENDPOINT: 'http://127.0.0.1:1', S3_BUCKET: BUCKET, S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY };
+const VB_KEY = crypto.randomBytes(32).toString('base64');            // throwaway virtual-bucket master key
+const S3_ENV = { S3_ENDPOINT: 'http://127.0.0.1:1', S3_BUCKET: BUCKET, S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY, VB_MASTER_KEYS: `kid-a:${VB_KEY}`, VB_ACTIVE_KID: 'kid-a' };
+const isSealed = (b) => b.subarray(0, 4).toString('ascii') === 'ALVB';
 
-// ---------------------------------------------------------------- mock Oracle S3 (independent SigV4 verifier)
-const strictEnc = (s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-function startMockS3({ accessKey, secretKey, bucket, pageSize = 2 }) {
-  const objects = new Map();                       // key -> { body, contentType, meta }
-  const log = [];                                  // { method, path, query, status, signed, metaHeaders }
-  const faults = [];                               // statuses to answer next, before checking anything
-  const xmlErr = (res, status, code) => { res.writeHead(status, { 'content-type': 'application/xml' }); res.end(`<?xml version="1.0"?><Error><Code>${code}</Code></Error>`); return status; };
-  const verify = (req, body) => {
-    if (req.headers['x-amz-tagging'] !== undefined) return 'NotImplemented';                 // Oracle: no object tagging
-    const m = /^AWS4-HMAC-SHA256 Credential=([^/,\s]+)\/(\d{8})\/([A-Za-z0-9_-]+)\/s3\/aws4_request, SignedHeaders=([a-z0-9;-]+), Signature=([0-9a-f]{64})$/.exec(req.headers.authorization ?? '');
-    if (!m) return 'AccessDenied';
-    const [, ak, day, region, signedList, sig] = m;
-    if (ak !== accessKey) return 'InvalidAccessKeyId';
-    const date = req.headers['x-amz-date'] ?? '';
-    if (!/^\d{8}T\d{6}Z$/.test(date) || date.slice(0, 8) !== day) return 'AccessDenied';
-    const t = Date.parse(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`);
-    if (Math.abs(Date.now() - t) > 15 * 60_000) return 'RequestTimeTooSkewed';
-    const hash = req.headers['x-amz-content-sha256'] ?? '';
-    if (!/^[0-9a-f]{64}$/.test(hash)) return 'InvalidRequest';                               // never UNSIGNED-PAYLOAD
-    if (crypto.createHash('sha256').update(body).digest('hex') !== hash) return 'XAmzContentSHA256Mismatch';
-    const signed = signedList.split(';');
-    if (signed.join(';') !== [...signed].sort().join(';')) return 'AccessDenied';
-    for (const need of ['host', 'x-amz-date', 'x-amz-content-sha256']) if (!signed.includes(need)) return 'AccessDenied';
-    for (const h of Object.keys(req.headers)) if (h.startsWith('x-amz-') && !signed.includes(h)) return 'SignatureDoesNotMatch';   // OCI: unsigned meta = 403
-    const [rawPath, rawQuery = ''] = req.url.split('?');
-    const rePath = rawPath.split('/').map((seg) => strictEnc(decodeURIComponent(seg))).join('/');
-    if (rePath !== rawPath) return 'InvalidURI';                                             // strictly RFC 3986 encoded
-    const query = rawQuery ? rawQuery.split('&').map((p) => p.split('=')).map(([k, v = '']) => [strictEnc(decodeURIComponent(k)), strictEnc(decodeURIComponent(v))])
-      .sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('&') : '';
-    const headerLines = signed.map((h) => `${h}:${String(req.headers[h] ?? '').trim().replace(/\s+/g, ' ')}\n`).join('');
-    const canonical = [req.method, rawPath, query, headerLines, signedList, hash].join('\n');
-    const scope = `${day}/${region}/s3/aws4_request`;
-    const sts = ['AWS4-HMAC-SHA256', date, scope, crypto.createHash('sha256').update(canonical).digest('hex')].join('\n');
-    let k = crypto.createHmac('sha256', `AWS4${secretKey}`).update(day).digest();
-    for (const part of [region, 's3', 'aws4_request']) k = crypto.createHmac('sha256', k).update(part).digest();
-    const expect = crypto.createHmac('sha256', k).update(sts).digest('hex');
-    if (!crypto.timingSafeEqual(Buffer.from(expect), Buffer.from(sig))) return 'SignatureDoesNotMatch';
-    return { signed, region };
-  };
-  const server = http.createServer((req, res) => {
-    const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      const body = Buffer.concat(chunks);
-      const entry = { method: req.method, path: req.url.split('?')[0], query: new URLSearchParams(req.url.split('?')[1] ?? ''), headers: req.headers };
-      log.push(entry);
-      if (faults.length) {
-        const st = faults.shift();
-        res.setHeader('retry-after', st === 429 ? '1' : '0');
-        entry.status = xmlErr(res, st, st === 429 ? 'TooManyRequests' : 'ServiceUnavailable');
-        return;
-      }
-      const v = verify(req, body);
-      if (typeof v === 'string') { entry.status = xmlErr(res, v === 'NotImplemented' ? 501 : v === 'InvalidURI' || v === 'InvalidRequest' || v === 'XAmzContentSHA256Mismatch' ? 400 : 403, v); entry.code = v; return; }
-      entry.signed = v.signed;
-      const parts = entry.path.split('/').slice(1).map(decodeURIComponent);
-      if (parts[0] !== bucket) { entry.status = 404; res.writeHead(404); res.end(); return; }
-      const key = parts.slice(1).join('/');
-      if (!key) {
-        if (req.method === 'HEAD') { entry.status = 200; res.writeHead(200); res.end(); return; }
-        if (req.method === 'GET' && entry.query.get('list-type') === '2') {
-          const pre = entry.query.get('prefix') ?? '', all = [...objects.keys()].filter((x) => x.startsWith(pre)).sort();
-          const start = Number(entry.query.get('continuation-token')?.replace(/^tok-/, '') ?? 0);
-          const page = all.slice(start, start + pageSize), more = start + pageSize < all.length;
-          const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          res.writeHead(200, { 'content-type': 'application/xml' });
-          res.end(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>${bucket}</Name><Prefix>${esc(pre)}</Prefix><KeyCount>${page.length}</KeyCount>`
-            + page.map((x) => `<Contents><Key>${esc(x)}</Key><Size>${objects.get(x).body.length}</Size></Contents>`).join('')
-            + `<IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>tok-${start + pageSize}</NextContinuationToken>` : ''}</ListBucketResult>`);
-          entry.status = 200;
-          return;
-        }
-        entry.status = xmlErr(res, 400, 'InvalidRequest'); return;
-      }
-      if (req.method === 'PUT') {
-        const meta = Object.fromEntries(Object.entries(req.headers).filter(([h]) => h.startsWith('x-amz-meta-')).map(([h, x]) => [h.slice(11), x]));
-        entry.meta = meta;
-        objects.set(key, { body, contentType: req.headers['content-type'] ?? '', meta });
-        entry.status = 200; res.writeHead(200, { etag: '"x"' }); res.end(); return;
-      }
-      const obj = objects.get(key);
-      if (req.method === 'GET') {
-        if (!obj) { entry.status = xmlErr(res, 404, 'NoSuchKey'); return; }
-        const h = { 'content-type': obj.contentType };
-        for (const [mk, mv] of Object.entries(obj.meta)) h[`opc-meta-${mk}`] = mv;            // Oracle answers with opc-meta-*
-        entry.status = 200; res.writeHead(200, h); res.end(obj.body); return;
-      }
-      if (req.method === 'DELETE') { objects.delete(key); entry.status = 204; res.writeHead(204); res.end(); return; }
-      entry.status = xmlErr(res, 405, 'MethodNotAllowed');
-    });
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-    endpoint: `http://127.0.0.1:${server.address().port}`, objects, log, faults, close: () => new Promise((r) => server.close(r)),
-  })));
-}
+// The mock Oracle S3 (an independent SigV4 verifier) lives in test/lib/mock-s3.mjs, shared with virtual-buckets.mjs.
 
 try {
   // ====================================================================== (a) config + logger
@@ -161,9 +70,9 @@ try {
       `S3 settings: origin, bucket, prefix normalised, region us-ashburn-1 locally, path style by default (${JSON.stringify(safeConfig(s3).s3)})`);
     ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'http://localhost:9000' }).s3.prefix === 'activity-log', 'S3_PREFIX defaults to activity-log; http:// allowed for localhost');
     ok(loadConfig({ ...S3_ENV, S3_FORCE_PATH_STYLE: '0' }).s3.forcePathStyle === false, 'S3_FORCE_PATH_STYLE=0 turns path style off');
-    const prod = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy' });
+    const prod = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730' });
     ok(prod.s3.region === 'east' && prod.s3.keyRegion === 'east' && /S3_REGION is not set/.test(prod.warnings.join()), 'production: S3_REGION defaults to REGION, with a warning to set the OCI region');
-    ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', S3_REGION: 'us-phoenix-1' }).s3.region === 'us-phoenix-1', 'S3_REGION is used as given');
+    ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', S3_REGION: 'us-phoenix-1' }).s3.region === 'us-phoenix-1', 'S3_REGION is used as given');
 
     for (const missing of ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']) {
       const e = configError({ ...S3_ENV, [missing]: '' });
@@ -188,7 +97,7 @@ try {
     ok(/ignored without S3_ENDPOINT/.test(loadConfig({ S3_PREFIX: 'x' }).warnings.join()), 'S3_PREFIX alone is ignored with a warning');
 
     const safe = JSON.stringify(safeConfig(s3));
-    ok(!safe.includes(SECRET_KEY) && !safe.includes(ACCESS_KEY) && safe.includes(REDACTED), 'safeConfig masks S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY');
+    ok(!safe.includes(SECRET_KEY) && !safe.includes(ACCESS_KEY) && !safe.includes(VB_KEY) && safe.includes(REDACTED), 'safeConfig masks S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and the virtual-bucket keys');
     let out = '';
     const sink = new Writable({ write(c, _e, cb) { out += c; cb(); } });
     const lg = createLogger({ stream: sink, level: 'debug' });
@@ -218,18 +127,18 @@ try {
     ok(/^alice-example-com-[0-9a-f]{12}$/.test(op) && op === ownerPrefix('alice@example.com') && op !== ownerPrefix('Alice@example.com'), `ownerPrefix is a deterministic slug + 12 hex of SHA-256: ${op}`);
     for (const sub of ['../../etc/passwd', '/', 'a/b', '..', '😀', ' ']) { const p = ownerPrefix(sub); ok(/^[a-z0-9-]+$/.test(p) && !p.includes('..'), `ownerPrefix(${JSON.stringify(sub)}) is a safe segment: ${p}`); }
     ok(ownerPrefix('x'.repeat(500)).length <= 45, 'ownerPrefix is bounded');
-    ok(JSON.stringify(decodeGroups(encodeGroups(['b grp', 'a,é', 'b grp']))) === '["a,é","b grp"]' && /^[\x21-\x7e]*$/.test(encodeGroups(['a,é', 'b grp'])), 'security groups travel as sorted, ASCII-safe metadata and decode back');
-    ok(encodeGroups(Array.from({ length: 200 }, (_, i) => `group-${i}`), 100).length <= 100, 'the security-groups metadata value is capped');
+    ok(JSON.stringify(decodeGroups(encodeGroups(['b grp', 'a,é', 'b grp']))) === '["a,é","b grp"]' && /^[\x21-\x7e]*$/.test(encodeGroups(['a,é', 'b grp'])), 'encodeGroups: security groups as a sorted, ASCII-safe value that decodes back');
+    ok(encodeGroups(Array.from({ length: 200 }, (_, i) => `group-${i}`), 100).length <= 100, 'the encodeGroups value is capped');
 
     const mock = await startMockS3({ accessKey: ACCESS_KEY, secretKey: SECRET_KEY, bucket: BUCKET });
     cleanups.push(() => mock.close());
     const cfg = loadConfig({ ...S3_ENV, S3_ENDPOINT: mock.endpoint, S3_PREFIX: 'activity-log' });
     const sleeps = [];
-    const s3 = createS3Store(cfg, { sleep: async (ms) => { sleeps.push(ms); }, retryBaseMs: 1 });
+    const s3 = createS3Client(cfg, { sleep: async (ms) => { sleeps.push(ms); }, retryBaseMs: 1 });
     ok(await s3.headBucket() === true && mock.log.at(-1).method === 'HEAD' && mock.log.at(-1).path === `/${BUCKET}`, 'headBucket: signed path-style HEAD /<bucket> is accepted');
-    const wrongBucket = createS3Store({ ...cfg.s3, bucket: 'other-bucket' });
+    const wrongBucket = createS3Client({ ...cfg.s3, bucket: 'other-bucket' });
     ok(await wrongBucket.headBucket() === false, 'headBucket is false for a bucket that does not answer');
-    const badKey = createS3Store({ ...cfg.s3, secretAccessKey: 'not-the-secret' });
+    const badKey = createS3Client({ ...cfg.s3, secretAccessKey: 'not-the-secret' });
     ok(await badKey.headBucket() === false && mock.log.at(-1).code === 'SignatureDoesNotMatch', 'the mock server really verifies signatures (wrong secret → SignatureDoesNotMatch)');
 
     const key = 'activity-log/local/test/a b/ü+(x)!.txt';
@@ -274,34 +183,37 @@ try {
     mock.faults.push(403);
     const n2 = mock.log.length;
     ok((await rejects(s3.putObject('activity-log/no', 'r')))?.status === 403 && mock.log.length - n2 === 1, '403 is not retried');
-    const flaky = createS3Store(cfg, { fetch: async () => { throw new TypeError(`fetch failed ${SECRET_KEY}`); }, sleep: async () => {} });
+    const flaky = createS3Client(cfg, { fetch: async () => { throw new TypeError(`fetch failed ${SECRET_KEY}`); }, sleep: async () => {} });
     const ne = await rejects(flaky.putObject('k', 'x'));
     ok(ne instanceof S3Error && !ne.message.includes(SECRET_KEY), 'network failures become an S3Error after retries, without echoing details');
 
-    // high-level layout
+    // high-level layout: the encrypted store, personal virtual bucket
+    const vs = createS3Store(cfg, { sleep: async () => {}, retryBaseMs: 1 });
+    const VB = 'personal';
     const frames = new Map([[1700000000001, Buffer.from('jpeg-1')], [1700000000002, new Blob([Buffer.from('jpeg-2')], { type: 'image/jpeg' })]]);
     const sess = { id: '2026-12-11_09-00-00', name: 'Layout', started_at: '2026-12-11T09:00:00.000Z', ended_at: '2026-12-11T09:10:00.000Z', captures: [{ frame: 1700000000001 }, { frame: 1700000000002 }] };
-    await s3.saveSession('alice@example.com', sess, frames, { ownerName: 'Alice', visibility: 'group', sharedGroups: ['al-holding-alpha'] });
-    const dir = `activity-log/local/users/${ownerPrefix('alice@example.com')}/sessions/2026-12-11_09-00-00/`;
-    ok(s3.sessionKey('alice@example.com', sess.id) === `${dir}session.json` && mock.objects.has(`${dir}session.json`) && mock.objects.has(`${dir}frames/1700000000001.jpg`) && mock.objects.has(`${dir}frames/1700000000002.jpg`),
-      `saveSession writes <prefix>/<region>/users/<owner>/sessions/<id>/session.json and frames/<frame>.jpg`);
-    const m = mock.objects.get(`${dir}session.json`).meta;
-    ok(m.owner === ownerPrefix('alice@example.com') && m.visibility === 'group' && m['security-groups'] === 'al-holding-alpha' && m.region === 'local', `session metadata: owner, visibility, security-groups, region (${JSON.stringify(m)})`);
+    await vs.saveSession('alice@example.com', sess, frames, { vb: VB, ownerName: 'Alice', visibility: 'group', sharedGroups: ['al-holding-alpha'] });
+    const dir = `activity-log/local/vb/personal/${ownerPrefix('alice@example.com')}/sessions/2026-12-11_09-00-00/`;
+    ok(vs.sessionKey(VB, 'alice@example.com', sess.id) === `${dir}session.alvb` && mock.objects.has(`${dir}session.alvb`) && mock.objects.has(`${dir}frames/1700000000001.alvb`) && mock.objects.has(`${dir}frames/1700000000002.alvb`),
+      `saveSession writes <prefix>/<region>/vb/<vbId>/<owner>/sessions/<id>/session.alvb and frames/<frame>.alvb`);
+    const m = mock.objects.get(`${dir}session.alvb`).meta;
+    ok(JSON.stringify(Object.keys(m).sort()) === '["al-kid","al-vb"]' && m['al-kid'] === 'kid-a' && m['al-vb'] === VB && [...mock.objects.values()].filter((o) => o.meta['al-vb']).every((o) => isSealed(o.body)),
+      `object metadata is only al-kid + al-vb: owner, visibility and groups travel encrypted (${JSON.stringify(m)})`);
     ok(![...mock.objects.keys()].some((k) => k.includes('alice@example.com')), 'no raw user id appears in any key');
-    ok(await rejects(s3.saveSession('a', { ...sess, id: '../x' })) instanceof TypeError && await rejects(s3.loadFrame('a', sess.id, '../../x')) instanceof TypeError, 'session and frame ids that could traverse are refused');
+    ok(await rejects(vs.saveSession('a', { ...sess, id: '../x' }, new Map(), { vb: VB })) instanceof TypeError && await rejects(vs.loadFrame('a', sess.id, '../../x', { vb: VB })) instanceof TypeError, 'session and frame ids that could traverse are refused');
     const puts0 = mock.log.filter((x) => x.method === 'PUT').length;
-    await s3.saveSession('alice@example.com', sess, frames, { ownerName: 'Alice', visibility: 'group', sharedGroups: ['al-holding-alpha'] });
-    ok(mock.log.filter((x) => x.method === 'PUT').length - puts0 === 1, 'saving again uploads only session.json (frames already stored are skipped)');
-    const all = await s3.loadAllSessions();
+    await vs.saveSession('alice@example.com', sess, frames, { vb: VB, ownerName: 'Alice', visibility: 'group', sharedGroups: ['al-holding-alpha'] });
+    ok(mock.log.filter((x) => x.method === 'PUT').length - puts0 === 1, 'saving again uploads only session.alvb (frames already stored are skipped)');
+    const all = await vs.loadAllSessions();
     const mine = all.find((x) => x.session.id === sess.id);
-    ok(mine && mine.owner === 'alice@example.com' && mine.owner_name === 'Alice' && mine.visibility === 'group' && mine.shared_groups.join() === 'al-holding-alpha' && mine.frameIds.length === 2, 'loadAllSessions returns owner, visibility, groups and frame ids');
-    // an object whose envelope claims another owner than its folder is ignored
-    const forged = `activity-log/local/users/${ownerPrefix('mallory')}/sessions/2026-12-11_09-30-00/session.json`;
-    await s3.putObject(forged, JSON.stringify({ format: 'activity-log-s3/1', owner: 'alice@example.com', visibility: 'private', shared_groups: [], session: { id: '2026-12-11_09-30-00' } }));
-    ok(!(await s3.loadAllSessions()).some((x) => x.session.id === '2026-12-11_09-30-00'), 'loadAllSessions skips a session.json whose owner does not match its folder');
+    ok(mine && mine.vb === VB && mine.owner === 'alice@example.com' && mine.owner_name === 'Alice' && mine.visibility === 'group' && mine.shared_groups.join() === 'al-holding-alpha' && mine.frameIds.length === 2, 'loadAllSessions returns vb, owner, visibility, groups and frame ids');
+    // a sealed envelope that claims another owner than its folder is ignored
+    const forged = `activity-log/local/vb/personal/${ownerPrefix('mallory')}/sessions/2026-12-11_09-30-00/session.alvb`;
+    await vs.putSealed(VB, forged, Buffer.from(JSON.stringify({ format: 'activity-log-vb/1', vb: VB, owner: 'alice@example.com', visibility: 'private', shared_groups: [], session: { id: '2026-12-11_09-30-00' } })));
+    ok(!(await vs.loadAllSessions()).some((x) => x.session.id === '2026-12-11_09-30-00'), 'loadAllSessions skips a session whose owner does not match its folder');
     await s3.deleteObject(forged);
-    ok((await s3.loadFrame('alice@example.com', sess.id, 1700000000002))?.body.toString() === 'jpeg-2', 'loadFrame reads a frame back');
-    await s3.deleteSession('alice@example.com', sess.id, [1700000000001, 1700000000002]);
+    ok((await vs.loadFrame('alice@example.com', sess.id, 1700000000002, { vb: VB }))?.body.toString() === 'jpeg-2', 'loadFrame reads a frame back (decrypted)');
+    await vs.deleteSession('alice@example.com', sess.id, [1700000000001, 1700000000002], { vb: VB });
     ok(![...mock.objects.keys()].some((k) => k.startsWith(dir)), 'deleteSession removes the session folder');
   }
 
@@ -411,17 +323,19 @@ try {
     await A.updateSharing(SID, ['al-holding-alpha']);
     ok(!(await C.get('sessions', SID)), 'unsharing takes the access away again');
 
-    // ended + shared session goes to object storage with its frames and metadata
+    // ended + shared session goes to object storage, encrypted into Alice's group virtual bucket, with its frames
     await A.put('sessions', { ...(await A.get('sessions', SID)), ended_at: '2026-12-11T10:30:00.000Z' });
     await db.flushS3();
-    const dir = `activity-log/local/users/${ownerPrefix('alice-sub')}/sessions/${SID}/`;
-    const sj = mock.objects.get(`${dir}session.json`);
-    ok(sj && mock.objects.has(`${dir}frames/1700000001001.jpg`) && mock.objects.has(`${dir}frames/1700000001002.jpg`) && !mock.objects.has(`${dir}frames/1700000001003.jpg`), 'an ended session is copied to object storage with its kept frames only');
-    ok(sj.meta.owner === ownerPrefix('alice-sub') && sj.meta.visibility === 'group' && sj.meta['security-groups'] === 'al-holding-alpha' && sj.meta.region === 'local', `object metadata carries owner, visibility, security groups, region (${JSON.stringify(sj.meta)})`);
-    ok(mock.objects.get(`${dir}frames/1700000001001.jpg`).meta.visibility === 'group', 'frames carry the same access metadata');
+    const VBA = groupVbId('al-holding-alpha');
+    const dir = `activity-log/local/vb/${VBA}/${ownerPrefix('alice-sub')}/sessions/${SID}/`;
+    const sj = mock.objects.get(`${dir}session.alvb`);
+    ok(sj && mock.objects.has(`${dir}frames/1700000001001.alvb`) && mock.objects.has(`${dir}frames/1700000001002.alvb`) && !mock.objects.has(`${dir}frames/1700000001003.alvb`), 'an ended session is copied to object storage (its group vb) with its kept frames only');
+    ok(sj.meta['al-vb'] === VBA && sj.meta['al-kid'] === 'kid-a' && !('owner' in sj.meta) && !('security-groups' in sj.meta) && envelopeKid(sj.body) === 'kid-a', `object metadata carries the vb and kid only (${JSON.stringify(sj.meta)})`);
+    ok(mock.objects.get(`${dir}frames/1700000001001.alvb`).meta['al-vb'] === VBA && isSealed(mock.objects.get(`${dir}frames/1700000001001.alvb`).body) && !mock.objects.get(`${dir}frames/1700000001001.alvb`).body.includes(Buffer.from('alice-frame-1')), 'frames are sealed in the same vb (no picture bytes in clear)');
     ok(mock.log.every((x) => !('x-amz-tagging' in x.headers)) && mock.log.every((x) => !x.code), 'no request carried x-amz-tagging, and every signature verified');
-    const env = JSON.parse(sj.body);
-    ok(env.owner === 'alice-sub' && env.owner_name === 'Alice' && env.session.name === 'Renamed by audit' && !('access' in env.session) && !('owner' in env.session), 'session.json holds the owner and the clean session');
+    const env = JSON.parse((await s3.getSealed(VBA, `${dir}session.alvb`)).body);
+    ok(env.vb === VBA && env.owner === 'alice-sub' && env.owner_name === 'Alice' && env.visibility === 'group' && env.shared_groups.join() === 'al-holding-alpha' && env.session.name === 'Renamed by audit' && !('access' in env.session) && !('owner' in env.session),
+      'the sealed session.alvb holds the vb, owner, sharing and the clean session');
 
     // Bob's own ended session, private: synced, and never readable by Alice
     const BSID = '2026-12-11_11-00-00';
@@ -452,7 +366,7 @@ try {
     ok(!(await B.get('sessions', BSID)) && ![...mock.objects.keys()].some((k) => k.includes(BSID)), 'admin can delete any session');
 
     // a failing object store never breaks the SQLite write
-    const broken = openDb(path.join(TMP, 'broken.db'), { s3: createS3Store({ ...s3cfg.s3, secretAccessKey: 'wrong' }, { sleep: async () => {} }) });
+    const broken = openDb(path.join(TMP, 'broken.db'), { s3: createS3Store({ ...s3cfg.s3, secretAccessKey: 'wrong' }, { keyring: s3cfg.vb.keyring, sleep: async () => {} }) });
     const BA = broken.forActor(ALICE);
     await BA.put('sessions', { id: SID, name: 'Kept locally', ended_at: '2026-12-11T12:00:00.000Z', captures: [] });
     await broken.flushS3();
@@ -471,6 +385,7 @@ try {
       AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'info', AI_VISION: '0',
       OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins',
       S3_ENDPOINT: mock2.endpoint, S3_BUCKET: BUCKET, S3_REGION: 'us-ashburn-1', S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY,
+      VB_MASTER_KEYS: S3_ENV.VB_MASTER_KEYS, VB_ACTIVE_KID: S3_ENV.VB_ACTIVE_KID,
     });
     const logs = [];
     const lg = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, (m, f) => logs.push([k, m, f])]));
@@ -572,6 +487,8 @@ try {
     const reReadCharlie = await call(srv2.port, `/api/sessions/${aliceId}`, { headers: { ...CHARLIE_H, host: `localhost:${srv2.port}` } });
     ok(reReadBob.status === 200 && reReadBob.j?.access === 'shared' && reFrameBob.status === 200 && reReadCharlie.status === 404,
       'e2e restart hydration: fresh container restores sessions, sharing tags, and lazy frames from Oracle S3');
+    ok([...mock2.objects.values()].length > 0 && [...mock2.objects.values()].every((o) => isSealed(o.body)) && [...mock2.objects.keys()].every((k) => k.includes('/vb/')),
+      `e2e: every object the server uploaded is sealed in the vb layout (${mock2.objects.size} objects)`);
     await srv2.shutdown('test');
   }
 } catch (e) {
