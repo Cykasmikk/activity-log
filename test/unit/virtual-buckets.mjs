@@ -160,7 +160,7 @@ try {
   {
     const S3 = { S3_ENDPOINT: 'https://objectstorage.local.corp.internal', S3_BUCKET: BUCKET, S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY };
     const VB = { VB_MASTER_KEYS: VB_KEYS, VB_ACTIVE_KID: 'kid-1' };
-    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY };
+    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' };
     const none = loadConfig({});
     ok(none.s3 === null && none.vb.keyring === null && none.vb.activeKid === '' && none.retention.sessionsDays === 0 && none.retention.trainingDays === 730 && none.retention.trainingFramesDays === 180,
       'config: SQLite-only needs no keys; retention defaults 0 / 730 / 180 days');

@@ -30,6 +30,14 @@ import { vbForGroups, isVbId, PERSONAL_VB } from './vb-crypto.mjs';
 
 export const LOCAL_OWNER = 'local';
 const MIGRATION_KV = 'sys:s3-legacy-migration';         // not a kv:/state: key: no API reaches it
+const TRAINING_SEQ_KV = 'sys:training-done-seq';         // last done_seq handed out (never reused)
+// training data admin queries: written (done) trajectories with an id; filters are named parameters, NULL = no filter
+const TR_DONE = "t.status = 'done' AND t.gz IS NOT NULL AND t.trajectory_id IS NOT NULL AND t.done_seq IS NOT NULL";
+const TR_FILTER = `${TR_DONE} AND ($since IS NULL OR t.started_at >= $since) AND ($until IS NULL OR t.started_at < $until)
+  AND ($operator IS NULL OR t.operator = $operator) AND ($outcome IS NULL OR COALESCE(t.outcome, 'unknown') = $outcome)`;
+const TR_COLS = `t.session AS session, t.trajectory_id AS trajectory_id, t.done_seq AS done_seq, t.operator AS operator, t.operator_groups AS operator_groups,
+  t.started_at AS started_at, t.ended_at AS ended_at, t.steps AS steps, t.frames_n AS frames_n, t.images_n AS images_n, COALESCE(t.outcome, 'unknown') AS outcome,
+  t.instruction AS instruction, t.truncated AS truncated, t.frames_pruned AS frames_pruned, t.gz_bytes AS gz_bytes, t.raw_bytes AS raw_bytes`;
 const MIGRATION_MARKER = 'legacy-migration';
 const LOCAL_ACTOR = Object.freeze({ sub: LOCAL_OWNER, name: '', holdingGroups: Object.freeze([]), admin: false });
 const ANNOTATIONS = ['owner', 'owner_name', 'visibility', 'shared_groups', 'access'];
@@ -125,11 +133,34 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     add('training_trajectories', 'obs', 'INTEGER NOT NULL DEFAULT 0');
     add('training_trajectories', 'version', 'INTEGER NOT NULL DEFAULT 0');    // bumped by every store (uploads mark theirs)
     add('training_frames', 'uploaded', 'INTEGER NOT NULL DEFAULT 0');
+    // training data admin (web/training-admin.mjs): the header facts lists and filters need without unzipping every
+    // trajectory, the operator's display name (audited identity export only), and done_seq: the order trajectories
+    // were first written in (stable export cursors; from a counter in kv, so a purge never makes a number come back)
+    add('training_trajectories', 'owner_name', 'TEXT');
+    add('training_trajectories', 'outcome', 'TEXT');
+    add('training_trajectories', 'instruction', 'TEXT');
+    add('training_trajectories', 'frames_n', 'INTEGER');
+    add('training_trajectories', 'images_n', 'INTEGER');
+    add('training_trajectories', 'gz_bytes', 'INTEGER');
+    add('training_trajectories', 'raw_bytes', 'INTEGER');
+    add('training_trajectories', 'done_seq', 'INTEGER');
     db.exec(`
       CREATE INDEX IF NOT EXISTS training_trajectories_tid ON training_trajectories(trajectory_id);
       CREATE INDEX IF NOT EXISTS training_trajectories_status ON training_trajectories(status, uploaded);
       CREATE INDEX IF NOT EXISTS training_frames_uploaded ON training_frames(uploaded);
+      CREATE INDEX IF NOT EXISTS training_trajectories_seq ON training_trajectories(done_seq);
+      CREATE INDEX IF NOT EXISTS training_trajectories_operator ON training_trajectories(operator);
+      -- object storage deletes that failed (a purge or retention): retried until they succeed
+      CREATE TABLE IF NOT EXISTS training_deletes (kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (kind, id));
     `);
+    // trajectories written before done_seq existed: numbered once, in the order they were created
+    if (db.prepare("SELECT 1 AS x FROM training_trajectories WHERE status = 'done' AND done_seq IS NULL LIMIT 1").get()) {
+      const kvSeq = () => { const r = db.prepare('SELECT v FROM kv WHERE k = ?').get(TRAINING_SEQ_KV); return r ? Number(JSON.parse(r.v)) || 0 : 0; };
+      let seq = Math.max(kvSeq(), db.prepare('SELECT COALESCE(MAX(done_seq), 0) AS m FROM training_trajectories').get().m);
+      const set = db.prepare('UPDATE training_trajectories SET done_seq = ? WHERE session = ?');
+      for (const r of db.prepare("SELECT session FROM training_trajectories WHERE status = 'done' AND done_seq IS NULL ORDER BY created_at, session").all()) set.run(++seq, r.session);
+      db.prepare('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)').run(TRAINING_SEQ_KV, JSON.stringify(seq));
+    }
     const fresh = !db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'session_frames'").get();
     db.exec(`
       CREATE INDEX IF NOT EXISTS events_owner_time ON events(owner, time);
@@ -196,12 +227,49 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     kvPut: q('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)'),
     kvStates: q("SELECT k, v FROM kv WHERE k LIKE 'state:%'"),
     // training telemetry
-    trBegin: q("INSERT OR IGNORE INTO training_trajectories (session, trajectory_id, owner_sub, operator, operator_groups, started_at, last_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'recording', ?)"),
+    trBegin: q("INSERT OR IGNORE INTO training_trajectories (session, trajectory_id, owner_sub, owner_name, operator, operator_groups, started_at, last_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'recording', ?)"),
     trMeta: q(`SELECT session, trajectory_id, owner_sub, operator, operator_groups, started_at, ended_at, last_at, status, steps, frames_pruned, uploaded,
-      truncated, looks, obs, version FROM training_trajectories WHERE session = ?`),
+      truncated, looks, obs, version, done_seq FROM training_trajectories WHERE session = ?`),
     trGz: q('SELECT gz FROM training_trajectories WHERE session = ?'),
     trStore: q(`UPDATE training_trajectories SET gz = ?, ended_at = ?, steps = ?, status = 'done', frames_pruned = MAX(frames_pruned, ?),
-      truncated = MAX(truncated, ?), trajectory_id = COALESCE(trajectory_id, ?), uploaded = 0, version = version + 1 WHERE session = ?`),
+      truncated = MAX(truncated, ?), trajectory_id = COALESCE(trajectory_id, ?), uploaded = 0, version = version + 1,
+      outcome = ?, instruction = ?, frames_n = ?, images_n = ?, gz_bytes = ?, raw_bytes = ? WHERE session = ?`),
+    trSeqOf: q('SELECT done_seq FROM training_trajectories WHERE session = ?'),
+    trMaxSeq: q('SELECT COALESCE(MAX(done_seq), 0) AS m FROM training_trajectories'),
+    trSetSeq: q('UPDATE training_trajectories SET done_seq = ? WHERE session = ? AND done_seq IS NULL'),
+    trHeaderless: q("SELECT session, gz FROM training_trajectories WHERE status = 'done' AND gz IS NOT NULL AND (outcome IS NULL OR raw_bytes IS NULL) ORDER BY session LIMIT ?"),
+    trSetHeader: q('UPDATE training_trajectories SET outcome = ?, instruction = ?, frames_n = ?, images_n = ?, gz_bytes = ?, raw_bytes = ? WHERE session = ?'),
+    trAny: q('SELECT 1 AS x FROM training_trajectories LIMIT 1'),
+    tfAny: q('SELECT 1 AS x FROM training_frames LIMIT 1'),
+    // training data admin: done trajectories only, filtered (named parameters; NULL = no filter)
+    adTotals: q(`SELECT COUNT(*) AS trajectories, COALESCE(SUM(t.steps), 0) AS steps, COALESCE(SUM(t.frames_n), 0) AS frames,
+      COALESCE(SUM(t.images_n), 0) AS images, COALESCE(SUM(t.gz_bytes), 0) AS gz_bytes, COALESCE(SUM(t.raw_bytes), 0) AS raw_bytes
+      FROM training_trajectories t WHERE ${TR_FILTER}`),
+    adImages: q(`SELECT COUNT(*) AS n, COALESCE(SUM(length(f.blob)), 0) AS bytes FROM training_frames f JOIN training_trajectories t ON t.session = f.session WHERE ${TR_FILTER}`),
+    adByDay: q(`SELECT substr(t.started_at, 1, 10) AS day, COUNT(*) AS trajectories, COALESCE(SUM(t.steps), 0) AS steps FROM training_trajectories t
+      WHERE ${TR_FILTER} GROUP BY day ORDER BY day DESC LIMIT 400`),
+    adByOperator: q(`SELECT t.operator AS operator, COUNT(*) AS trajectories, COALESCE(SUM(t.steps), 0) AS steps FROM training_trajectories t
+      WHERE ${TR_FILTER} GROUP BY t.operator ORDER BY trajectories DESC, t.operator LIMIT 200`),
+    adOperators: q(`SELECT COUNT(DISTINCT t.operator) AS n FROM training_trajectories t WHERE ${TR_FILTER}`),
+    adByOutcome: q(`SELECT COALESCE(t.outcome, 'unknown') AS outcome, COUNT(*) AS trajectories FROM training_trajectories t WHERE ${TR_FILTER} GROUP BY 1`),
+    adOpen: q("SELECT COUNT(*) AS n FROM training_trajectories WHERE status = 'recording'"),
+    adList: q(`SELECT ${TR_COLS} FROM training_trajectories t WHERE ${TR_FILTER} AND ($before IS NULL OR t.done_seq < $before)
+      ORDER BY t.done_seq DESC LIMIT $limit`),
+    adNext: q(`SELECT ${TR_COLS} FROM training_trajectories t WHERE ${TR_FILTER} AND t.done_seq > $after ORDER BY t.done_seq ASC LIMIT $limit`),
+    adEstimate: q(`SELECT COUNT(*) AS n, COALESCE(SUM(x.raw), 0) AS raw, COALESCE(SUM(x.img), 0) AS images FROM (SELECT t.raw_bytes AS raw,
+      (SELECT COALESCE(SUM(length(f.blob)), 0) FROM training_frames f WHERE f.session = t.session) AS img
+      FROM training_trajectories t WHERE ${TR_FILTER} AND t.done_seq > $after ORDER BY t.done_seq ASC LIMIT $limit) x`),
+    adByTid: q(`SELECT ${TR_COLS}, t.version AS version FROM training_trajectories t WHERE t.trajectory_id = ? AND ${TR_DONE}`),
+    adAnyByTid: q('SELECT session, trajectory_id FROM training_trajectories WHERE trajectory_id = ?'),
+    adByOwner: q('SELECT session, trajectory_id FROM training_trajectories WHERE owner_sub = ? ORDER BY session'),
+    adByOperatorAll: q('SELECT session, trajectory_id FROM training_trajectories WHERE operator = ? ORDER BY session'),
+    adBySession: q('SELECT session, trajectory_id FROM training_trajectories WHERE session = ?'),
+    adIdentity: q('SELECT t.owner_sub AS owner_sub, COALESCE(t.owner_name, s.owner_name) AS owner_name FROM training_trajectories t LEFT JOIN sessions s ON s.id = t.session WHERE t.session = ?'),
+    tfSizes: q('SELECT id, length(blob) AS n FROM training_frames WHERE session = ?'),
+    tfBytes: q('SELECT session, blob FROM training_frames WHERE id = ?'),
+    tdAdd: q('INSERT OR IGNORE INTO training_deletes (kind, id) VALUES (?, ?)'),
+    tdAll: q('SELECT kind, id FROM training_deletes ORDER BY kind, id LIMIT ?'),
+    tdDel: q('DELETE FROM training_deletes WHERE kind = ? AND id = ?'),
     trVersion: q('SELECT version FROM training_trajectories WHERE session = ?'),
     trUploaded: q('UPDATE training_trajectories SET uploaded = 1 WHERE session = ? AND version = ?'),
     trPending: q("SELECT session, trajectory_id, gz, version FROM training_trajectories WHERE status = 'done' AND uploaded = 0 AND gz IS NOT NULL ORDER BY session LIMIT ?"),
@@ -243,6 +311,24 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
   // an imported session without its import time gets one now (retention counts imports from when they were imported)
   const stampImport = (s) => { if (s.imported && typeof s.imported_at !== 'string') s.imported_at = new Date().toISOString(); return s; };
   const priority = Array.isArray(vbGroupPriority) ? vbGroupPriority.filter((g) => typeof g === 'string' && g) : [];
+  // training: the next done_seq (inside a transaction), header facts as columns, admin filters as named parameters
+  const nextSeq = () => {
+    const r = S.kvGet.get(TRAINING_SEQ_KV);
+    let n = 0; try { n = r ? Number(JSON.parse(r.v)) || 0 : 0; } catch { /* restart the count above the highest */ }
+    n = Math.max(n, S.trMaxSeq.get().m) + 1;
+    S.kvPut.run(TRAINING_SEQ_KV, JSON.stringify(n));
+    return n;
+  };
+  const int0 = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const headerCols = (m = {}, gz = null) => [typeof m.outcome === 'string' ? m.outcome.slice(0, 20) : null, typeof m.instruction === 'string' ? m.instruction.slice(0, 400) : null,
+    int0(m.frames), int0(m.images), gz ? gz.length : null, int0(m.rawBytes)];
+  const filterParams = (f = {}) => ({ since: f.since ?? null, until: f.until ?? null, operator: f.operator ?? null, outcome: f.outcome ?? null });
+  const adminRow = (r) => {
+    let groups = []; try { groups = JSON.parse(r.operator_groups); } catch { /* none */ }
+    return { session: r.session, trajectory_id: r.trajectory_id, seq: r.done_seq, operator: r.operator, operator_groups: Array.isArray(groups) ? groups : [],
+      started_at: r.started_at, ended_at: r.ended_at, steps: r.steps, frames: r.frames_n ?? null, images: r.images_n ?? null, outcome: r.outcome,
+      instruction: r.instruction ?? null, truncated: r.truncated === 1, frames_pruned: r.frames_pruned === 1, gz_bytes: r.gz_bytes ?? 0, raw_bytes: r.raw_bytes ?? 0 };
+  };
 
   // ---------------------------------------------------------------- object storage sync (background, per session in order)
   const queues = new Map(), pending = new Map();
@@ -579,9 +665,10 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     },
     // Training telemetry (web/trajectory.mjs is the only user). Never reachable through an actor's view or the API.
     training: Object.freeze({
-      begin({ session, trajectoryId, ownerSub, operator, operatorGroups, startedAt }) {
+      begin({ session, trajectoryId, ownerSub, ownerName = null, operator, operatorGroups, startedAt }) {
         const now = new Date().toISOString();
-        S.trBegin.run(String(session), trajectoryId ?? null, String(ownerSub), String(operator), JSON.stringify(operatorGroups ?? []), String(startedAt), String(startedAt), now);
+        const name = typeof ownerName === 'string' && ownerName ? ownerName.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200) : null;
+        S.trBegin.run(String(session), trajectoryId ?? null, String(ownerSub), name, String(operator), JSON.stringify(operatorGroups ?? []), String(startedAt), String(startedAt), now);
       },
       meta(session) {
         const r = typeof session === 'string' ? S.trMeta.get(session) : undefined;
@@ -590,11 +677,16 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         return { ...r, operator_groups: Array.isArray(groups) ? groups : [] };
       },
       trajectory(session) { const r = typeof session === 'string' ? S.trGz.get(session) : undefined; return r?.gz ? { gz: Buffer.from(r.gz) } : null; },
-      // the trajectory written: done, not yet uploaded; its looks and pictures go. Answers its version (uploads mark it).
-      store(session, { gz, endedAt, steps, framesPruned = false, truncated = false, trajectoryId = null }) {
+      // the trajectory written: done, not yet uploaded; its looks and pictures go. Answers its version (uploads mark it),
+      // or null when the row is gone (purged meanwhile: nothing is written back). meta: header facts for the admin API
+      // ({ outcome, instruction, frames, images, rawBytes }). The first write numbers it (done_seq, never reused).
+      store(session, { gz, endedAt, steps, framesPruned = false, truncated = false, trajectoryId = null, meta = {} }) {
         return tx(() => {
-          S.trStore.run(new Uint8Array(gz), endedAt ?? null, Number(steps) || 0, framesPruned ? 1 : 0, truncated ? 1 : 0, trajectoryId, session);
+          const changed = S.trStore.run(new Uint8Array(gz), endedAt ?? null, Number(steps) || 0, framesPruned ? 1 : 0, truncated ? 1 : 0, trajectoryId,
+            ...headerCols(meta, gz), session).changes;
           S.tlDel.run(session); S.toDel.run(session);
+          if (!changed) return null;
+          if (S.trSeqOf.get(session)?.done_seq == null) S.trSetSeq.run(nextSeq(), session);
           return S.trVersion.get(session)?.version ?? 0;
         });
       },
@@ -651,6 +743,42 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       deleteFrames(ids) { tx(() => { for (const id of ids) S.tfDel.run(id); }); },
       expiredTrajectories: (cutoffIso) => S.trExpired.all(String(cutoffIso)),
       deleteTrajectory(session) { tx(() => { S.trDel.run(session); S.tlDel.run(session); S.toDel.run(session); S.tfDelOf.run(session); }); },
+      // is any training data held at all (retention runs whenever there is, even with TRAINING_ENABLED=0)
+      hasAny: () => !!(S.trAny.get() || S.tfAny.get()),
+      // rows written before the header facts existed (the admin API fills them in once)
+      headerless: (limit = 200) => S.trHeaderless.all(limit).map((r) => ({ session: r.session, gz: Buffer.from(r.gz) })),
+      setHeader(session, meta, gz) { S.trSetHeader.run(...headerCols(meta, gz), session); },
+      // ---- training data admin (web/training-admin.mjs): written trajectories only; never a session id or sub in an
+      // answer except identity() (audited identity export) and the purge selectors
+      admin: Object.freeze({
+        summary(f) {
+          const p = filterParams(f);
+          const ops = S.adByOperator.all(p);
+          return { totals: { ...S.adTotals.get(p) }, images: { ...S.adImages.get(p) }, byDay: S.adByDay.all(p).map((r) => ({ ...r })),
+            byOperator: ops.map((r) => ({ ...r })), operators: S.adOperators.get(p).n, byOutcome: S.adByOutcome.all(p).map((r) => ({ ...r })), open: S.adOpen.get().n };
+        },
+        count: (f) => S.adTotals.get(filterParams(f)).trajectories,
+        // newest written first; before: a done_seq (exclusive)
+        list: (f, { before = null, limit = 50 } = {}) => S.adList.all({ ...filterParams(f), before, limit }).map(adminRow),
+        // oldest written first; after: a done_seq (exclusive); limit -1 = all
+        next: (f, { after = 0, limit = 50 } = {}) => S.adNext.all({ ...filterParams(f), after, limit }).map(adminRow),
+        estimate(f, { after = 0, limit = -1 } = {}) { const r = S.adEstimate.get({ ...filterParams(f), after, limit }); return { trajectories: r.n, raw: r.raw, images: r.images }; },
+        byTid(tid) { const r = typeof tid === 'string' ? S.adByTid.get(tid) : undefined; return r ? { ...adminRow(r), version: r.version } : undefined; },
+        // a trajectory row (any status) by id, by owner sub, by operator pseudonym or by session: [{ session, trajectory_id }]
+        select({ trajectoryId, ownerSub, operator, session } = {}) {
+          const rows = trajectoryId != null ? [S.adAnyByTid.get(String(trajectoryId))] : ownerSub != null ? S.adByOwner.all(String(ownerSub))
+            : operator != null ? S.adByOperatorAll.all(String(operator)) : session != null ? [S.adBySession.get(String(session))] : [];
+          return rows.filter(Boolean).map((r) => ({ session: r.session, trajectory_id: r.trajectory_id }));
+        },
+        // the operator's sub and display name and the raw session id: identity=true exports only (audited)
+        identity(session) { const r = S.adIdentity.get(String(session)); return r ? { operator_sub: r.owner_sub, operator_name: r.owner_name ?? null, session_id: String(session) } : null; },
+        imageSizes: (session) => new Map(S.tfSizes.all(String(session)).map((r) => [r.id, r.n])),
+        image(id) { const r = Number.isSafeInteger(id) ? S.tfBytes.get(id) : undefined; return r ? { session: r.session, bytes: Buffer.from(r.blob) } : undefined; },
+      }),
+      // object storage deletes that failed: kept and retried (purge, retention)
+      queueDelete(kind, id) { S.tdAdd.run(String(kind), String(id)); },
+      pendingDeletes: (limit = 500) => S.tdAll.all(limit).map((r) => ({ kind: r.kind, id: r.kind === 'frame' && /^\d{1,17}$/.test(r.id) ? Number(r.id) : r.id })),
+      doneDelete(kind, id) { S.tdDel.run(String(kind), String(id)); },
       // the per-install pseudonym key when TRAINING_PSEUDONYM_KEY isn't set (local / single-user only)
       localKey() {
         const r = S.kvGet.get('sys:training-pseudonym-key');

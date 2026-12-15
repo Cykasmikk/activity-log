@@ -1,0 +1,310 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "div",
+   "cls": "picker tr-dialog tr-export",
+   "box": "0,0,720,567",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|16px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-head",
+   "box": "0,0,720,91",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|20px 24px 16px|16px 16px 0px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "box": "24,20,429,55",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "h2",
+   "id": "trDlgTitle",
+   "text": "Export training data",
+   "box": "24,20,429,32",
+   "style": "26px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "id": "trDlgSub",
+   "text": "Everything. A gzip JSON Lines file; its last line says where to resume if it stops early.",
+   "box": "24,56,429,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "icon-btn",
+   "attrs": "aria-label=Close",
+   "box": "668,20,28,28",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "674,26,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "678,30,9,9",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-body",
+   "box": "0,91,720,418",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|18px 24px 24px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "fieldset",
+   "cls": "set-group",
+   "box": "24,109,672,132",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "legend",
+   "text": "Format",
+   "box": "24,109,39,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "tr-radio",
+   "box": "24,135,672,53",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "29,144,13,13",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|50%"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "box": "55,141,278,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "strong",
+   "text": "Raw trajectories",
+   "box": "55,141,278,21",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "small",
+   "text": "al-trajectory/1 records as stored: header, frames, steps.",
+   "box": "55,164,278,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "tr-radio",
+   "box": "24,188,672,53",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "29,197,13,13",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|50%"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "box": "55,194,382,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "strong",
+   "text": "Chat fine-tuning",
+   "box": "55,194,382,21",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "small",
+   "text": "One OpenAI-compatible chat example per step, with the action as a tool call.",
+   "box": "55,217,382,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "fieldset",
+   "cls": "set-group",
+   "box": "24,261,672,185",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "legend",
+   "text": "Screenshots",
+   "box": "24,261,67,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "tr-radio",
+   "box": "24,287,672,53",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "29,296,13,13",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|50%"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "box": "55,293,200,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "strong",
+   "text": "None",
+   "box": "55,293,200,21",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "small",
+   "text": "Text only (screen text, actions, reasons).",
+   "box": "55,316,200,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "tr-radio",
+   "box": "24,340,672,53",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "29,349,13,13",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|50%"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "box": "55,346,303,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "strong",
+   "text": "Links",
+   "box": "55,346,303,21",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "small",
+   "text": "Links to this server: open them signed in as a training admin.",
+   "box": "55,369,303,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "tr-radio",
+   "box": "24,393,672,53",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "29,402,13,13",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|50%"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "box": "55,399,225,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "strong",
+   "text": "Embedded",
+   "box": "55,399,225,21",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "small",
+   "text": "Each image in the file (base64): much larger.",
+   "box": "55,422,225,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "p",
+   "id": "trEstimate",
+   "cls": "tr-estimate",
+   "text": "(estimate)",
+   "box": "24,466,672,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-foot tr-foot",
+   "box": "0,509,720,58",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 24px|0px 0px 16px 16px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "btn",
+   "text": "Cancel",
+   "box": "528,521,68,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 14px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "id": "trExportGo",
+   "cls": "btn btn-primary",
+   "text": "Export",
+   "box": "604,521,92,34",
+   "style": "13px|600|rgb(1, 37, 37)|rgb(241, 235, 222)|rgb(1, 37, 37)|0px 14px|4px 4px 8px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "618,529,18,18",
+   "style": "13px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-download",
+   "box": "621,531,12,12",
+   "style": "13px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  }
+ ],
+ "needs": []
+}

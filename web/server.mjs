@@ -46,13 +46,14 @@ import { createLiveHub, liveActor, LOCAL_ACTOR } from './live.mjs';
 import { createS3Store } from './s3-store.mjs';
 import { createRetentionSweeper } from './retention.mjs';
 import { createTrainingPipeline, ocrLines, jpegSize, APP_VERSION } from './trajectory.mjs';
+import { createTrainingAdmin } from './training-admin.mjs';
 import { redactText, redactCap } from '../redact.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
 import { cropJpeg } from '../crop.mjs';
 import { createScreenReader } from './vision.mjs';
-import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser, ConfigError } from './config.mjs';
+import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser, isTrainingAdmin, isTrainingIdentity, ConfigError } from './config.mjs';
 import { createLogger, requestContext } from './logger.mjs';
 import { createAuthProvider } from './auth.mjs';
 
@@ -145,6 +146,7 @@ export async function startServer(cfg, {
   drainDelayMs = Math.min(5_000, Math.floor(cfg.shutdownGraceMs / 3)),   // time for probes/load balancers to see 503 before closing
   authOptions = {},
   liveMaxAgeMs = 10 * 60_000,             // a live stream's longest life before the browser reconnects (and signs in again)
+  trainingAdminOptions = {},              // tests: createTrainingAdmin limits (orphanScanLimit, loadsAtOnce, exportsPerActor)
 } = {}) {
   for (const w of cfg.warnings) log.warn(`config: ${w}`);
   const als = new AsyncLocalStorage();
@@ -156,8 +158,10 @@ export async function startServer(cfg, {
   const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog, vbGroupPriority: cfg.vb?.groupPriority ?? [] });
   // training telemetry (web/trajectory.mjs): one trajectory per recording, frames kept for training; admins' data
   const trainingCfg = cfg.training ?? { enabled: false, captureFrames: false, pseudonymKey: null };
+  // the key also while training is off (privacy purges by sub / by session need it for data still held): the configured
+  // one always; the per-install one only once training was on here (never made just for this)
   const training = createTrainingPipeline({ db, s3, training: trainingCfg, region: cfg.region, appVersion: APP_VERSION, log: apiLog,
-    pseudonymKey: trainingCfg.enabled ? (trainingCfg.pseudonymKey ?? db.training.localKey()) : null,
+    pseudonymKey: trainingCfg.pseudonymKey ?? (trainingCfg.enabled || db.training.hasAny() ? db.training.localKey() : null),
     isRecording: (who, id) => db.isRecordingSession(who, id) });     // the sweep leaves stale rows of live recordings alone
   if (s3) {
     if (!s3.keysReady()) log.error('the active encryption key (VB_ACTIVE_KID) is not loaded: nothing is written to object storage and /readyz stays 503');
@@ -204,6 +208,18 @@ export async function startServer(cfg, {
     }
     hub.publish('session.changed', { id }, [db.audienceOf(id), info?.before]);
   }
+
+  // ---------------------------------------------------------------- training data admin (/api/admin/training/...)
+  // A separate duty: TRAINING_ADMIN_GROUPS members in oidc / proxy (OIDC_ADMIN_GROUPS alone never grants it); the
+  // single-user modes only with TRAINING_ADMIN_LOCAL=1 outside production (config refuses it there). Identity export
+  // needs TRAINING_IDENTITY_GROUPS as well. Live: training.changed goes only to training admins' streams.
+  const trainingRights = (u) => {
+    if (!u) return { admin: false, identity: false, bearer: false };
+    if (multiUser) return { admin: isTrainingAdmin(u.groups, cfg), identity: isTrainingIdentity(u.groups, cfg), bearer: u.via === 'bearer' };
+    return { admin: !cfg.production && trainingCfg.adminLocal === true, identity: false, bearer: false };
+  };
+  const trainingAdmin = createTrainingAdmin({ ...trainingAdminOptions, db, training, log: apiLog, maxExportBytes: trainingCfg.exportMaxBytes ?? 2 * 1024 ** 3, headers: SECURITY,
+    notify: (data) => hub.publishRole('training.changed', data, 'training-admin') });
 
   // ---------------------------------------------------------------- AI egress policy + trace propagation
   const egress = cfg.ai.egress.enforce ? cfg.ai.egress : { allowExternal: true };     // link-local is refused either way
@@ -325,7 +341,7 @@ export async function startServer(cfg, {
         async started(st) {
           lastBeat = Date.now(); shown = null; vision?.reset();
           const s = training.enabled && st?.current ? await proxyDb.get('sessions', st.current) : null;
-          if (s) await training.begin({ session: s.id, startedAt: s.started_at, sub: sub ?? 'local', holdingGroups: actor?.holdingGroups ?? [] }).catch((e) => apiLog.warn('training trajectory not started', { err: e?.message }));
+          if (s) await training.begin({ session: s.id, startedAt: s.started_at, sub: sub ?? 'local', name: actor?.name ?? null, holdingGroups: actor?.holdingGroups ?? [] }).catch((e) => apiLog.warn('training trajectory not started', { err: e?.message }));
         },
         async stopped() { shown = null; },
         // after Stop, once the screen reader has read the last pictures: the trajectory, with the stop-time inference.
@@ -388,8 +404,11 @@ export async function startServer(cfg, {
   }
   const pruneAll = () => db.pruneAll(new Date(Date.now() - cfg.keepDays * 864e5).toISOString());
   // RETENTION_*: sessions past RETENTION_SESSIONS_DAYS go through the same delete cascade + live push as a person
-  // deleting them; training telemetry (trajectories, training frames) is swept by the training pipeline's hook.
-  const retention = createRetentionSweeper({ db, retention: cfg.retention, log, notify: sessionNotice, training: training.enabled ? (x) => training.sweep(x) : null });
+  // deleting them; training telemetry (trajectories, training frames) is swept by the training pipeline's hook,
+  // whenever training data may be held: also after TRAINING_ENABLED was turned off (rows in SQLite, or objects in the
+  // training vb of object storage); off, no object storage and nothing in SQLite: nothing to sweep.
+  const retention = createRetentionSweeper({ db, retention: cfg.retention, log, notify: sessionNotice,
+    training: (x) => (training.enabled || s3 || db.training.hasAny() ? training.sweep(x) : null) });
   // trajectories a restart left open (their recording is over) are finished now; recordings still on finish at their Stop
   training.recover({ isRecording: (who, id) => db.isRecordingSession(who, id), endedAtOf: (id) => db.sessionEndedAt(id) })
     .catch((e) => log.warn('training telemetry: recovery failed (retried at the next start)', { err: e?.message }));
@@ -484,9 +503,25 @@ export async function startServer(cfg, {
         if (draining) return send(res, 503, '{"error":"shutting down"}');
         const liveFor = liveActor(multiUser, actorOf(seen.who));
         if (!liveFor) return send(res, 401, '{"error":"not signed in"}');
-        if (hub.open(res, liveFor)) return undefined;                                  // stays open until the tab goes
+        const roles = trainingRights(seen.who).admin ? ['training-admin'] : [];
+        if (hub.open(res, liveFor, { roles })) return undefined;                       // stays open until the tab goes
         res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '30', ...SECURITY });
         return res.end(JSON.stringify({ error: `too many live connections (at most ${LIVE_PER_PERSON} per person)` }));
+      }
+      if (trainingAdmin.handles(url.pathname)) {
+        const rights = trainingRights(seen.who);
+        const who = seen.who?.sub ?? LOCAL_ACTOR.sub;
+        if (rights.admin) {
+          // a bearer client (API token) may read and export; purges are for people signed in to the viewer
+          if (rights.bearer && req.method !== 'GET' && req.method !== 'HEAD') {
+            rlog.warn('audit', { event: 'audit', action: 'training.denied', actor: who, reason: 'bearer_write', method: req.method, identity: false, requestId: ctx.request_id });
+            return send(res, 403, '{"error":"forbidden"}');
+          }
+          return await trainingAdmin.handle(req, res, url, { actorSub: who, rights, rlog, requestId: ctx.request_id, draining });
+        }
+        // everyone else: audited, then exactly the answer any unknown /api route gets (403 without the viewer's
+        // header for a write, else 404): nothing tells them this area exists
+        rlog.warn('audit', { event: 'audit', action: 'training.denied', actor: who, reason: 'not_training_admin', method: req.method, identity: false, requestId: ctx.request_id });
       }
       if (url.pathname.startsWith('/api/')) {
         // state-changing calls need the viewer's header: a cross-site page can't send it without a CORS preflight we never grant
@@ -529,7 +564,11 @@ export async function startServer(cfg, {
         // The signed-in person, for the viewer's account badge: only where people sign in as themselves
         // (oidc, proxy). Other modes and the other flavours never send it, so their UI is unchanged.
         // Training telemetry on: status.training carries the start menu's notice (data the other flavours never send).
-        const account = accountOf(seen.who);
+        // Training data admins: account.trainingAdmin (+ trainingIdentity) shows them the Training data view; no one
+        // else is ever sent the keys (so the view's DOM is never built for them).
+        let account = accountOf(seen.who);
+        const tr = url.pathname === '/api/status' ? trainingRights(seen.who) : null;
+        if (tr?.admin && !tr.bearer) account = { ...(account ?? {}), trainingAdmin: true, ...(tr.identity ? { trainingIdentity: true } : {}) };
         if ((account || training.enabled) && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
           if (st && typeof st === 'object') {
@@ -598,6 +637,7 @@ export async function startServer(cfg, {
     stopping ??= (async () => {
       draining = true;
       hub.closeAll();                     // live streams would otherwise hold the drain open for the whole grace period
+      trainingAdmin.abortAll();           // so would exports (resumable from their last next_cursor)
       const deadline = Date.now() + cfg.shutdownGraceMs;
       log.info('shutting down: draining', { signal, inflight, grace_ms: cfg.shutdownGraceMs });
       for (const t of timers) clearInterval(t);
@@ -646,7 +686,8 @@ export async function startServer(cfg, {
 
   // runtimeOf(sub): a person's event API (single-user: the one), for tests and diagnostics; not reachable over HTTP
   // retention: the sweeper (sweep(), idle(), setTrainingHook()), for tests and the training telemetry slice
-  return { server, port, shutdown, auth, retention, training, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
+  // trainingAdmin: the training data admin (stats(): exports running, trajectories read), for tests
+  return { server, port, shutdown, auth, retention, training, trainingAdmin, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 
 // ---------------------------------------------------------------- `node web/server.mjs`

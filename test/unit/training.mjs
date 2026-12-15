@@ -285,7 +285,7 @@ try {
       const e = configError({ TRAINING_PSEUDONYM_KEY: val });
       ok(e && !e.wrong && /TRAINING_PSEUDONYM_KEY/.test(e.message) && !e.message.includes(val), `config: TRAINING_PSEUDONYM_KEY ${what} is refused without echoing it`);
     }
-    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730' };
+    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_ADMIN_GROUPS: 'al-training-admins' };
     ok(/TRAINING_PSEUDONYM_KEY/.test(configError(PROD)?.message ?? ''), 'config: a production region with training on needs TRAINING_PSEUDONYM_KEY');
     ok(loadConfig({ ...PROD, TRAINING_ENABLED: '0' }).training.enabled === false && loadConfig({ ...PROD, TRAINING_PSEUDONYM_KEY: keyB64 }).training.enabled === true, 'config: ... unless training is off, or the key is set');
     const shown = JSON.stringify(safeConfig(withKey)) + JSON.stringify(withKey, (k, val) => (Buffer.isBuffer(val) ? val.toString('base64') : val));

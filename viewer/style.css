@@ -1418,3 +1418,73 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 :is([data-theme="neon"], [data-theme="neon-light"]) :is(.seg-btn[aria-pressed="true"], .look-mode:has(input:checked)) { box-shadow: inset 0 -2px 0 var(--accent) }
 :is([data-theme="neon"], [data-theme="neon-light"]) input[type=radio] { accent-color: var(--accent) }
 :is([data-theme="neon"], [data-theme="neon-light"]) .look-opt:has(input:checked) .look-name .ic { color: var(--accent) }
+
+/* ---- Training data: training admins only (app.js builds it when status.account.trainingAdmin arrives) ---------- */
+.main.view-training #timeline, .main.view-training .more, .main.view-training #newPill, .main.view-training .pagehead { display: none !important }
+.tr-title { margin: 0 }
+.tr-title:focus { outline: 0 }
+.tr-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+.tr-body { display: grid; gap: 14px; padding: 14px 16px 16px }
+.tr-kpis { margin: 0 }
+.tr-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px }
+.tr-filters .field { margin: 0; min-width: 150px }
+.tr-filters .field .select { height: 34px; width: 220px; font-size: 13px }
+.tr-filter-btns { display: flex; gap: 8px; padding-bottom: 1px }
+.tr-filters input[type=date], .tr-dialog .field textarea {
+  --_edge: var(--line-strong); --_rule: 1px; --_rx: 58%; --_ry: 125%; --_fill: var(--well);
+  min-width: 0; border: 0; border-radius: 0; color: var(--ink); box-shadow: none; color-scheme: inherit;
+  background: linear-gradient(var(--_edge), var(--_edge)) 0 100% / 100% var(--_rule) no-repeat,
+    radial-gradient(var(--_rx) var(--_ry) at 50% 100%, var(--_fill) 28%, color-mix(in oklab, var(--_fill) 55%, transparent) 62%, transparent 100%) }
+.tr-filters input[type=date] { height: 34px; padding: 0 10px; font: 13px var(--sans) }
+.tr-dialog .field textarea { width: 100%; padding: 8px 12px; font: 13.5px/1.45 var(--sans); resize: vertical }
+.tr-filters input[type=date]:focus, .tr-dialog .field textarea:focus { --_edge: var(--seaglass-ink); --_rule: 2px; --_rx: 78%; --_ry: 175%; outline: 0 }
+.tr-filters input[aria-invalid="true"] { --_edge: var(--danger-ink); --_rule: 2px }
+.tr-error { margin: 0; color: var(--danger-ink); font-size: 13px }
+.tr-table-wrap { overflow-x: auto; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--line) }
+.tr-table { width: 100%; border-collapse: collapse; font-size: 13px }
+.tr-table th { padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--ink-muted); font: 600 11.5px var(--sans); letter-spacing: .02em; text-align: left; white-space: nowrap }
+.tr-table td { padding: 7px 10px; border-bottom: 1px solid color-mix(in oklab, var(--line) 45%, transparent); color: var(--ink); vertical-align: middle }
+.tr-table tbody tr:last-child td { border-bottom: 0 }
+.tr-when, .tr-num { white-space: nowrap; font-variant-numeric: tabular-nums }
+.tr-op { color: var(--ink); font: 12px var(--mono) }
+.tr-instr { max-width: 320px; overflow-wrap: anywhere }
+.tr-none { color: var(--ink-muted); font-style: italic }
+.tr-acts { white-space: nowrap; text-align: right }
+.tr-acts .btn + .btn { margin-left: 6px }
+.tr-outcome { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; white-space: nowrap }
+.tr-outcome::before { content: ""; width: 8px; height: 8px; border-radius: 1px; background: var(--ink-muted) }
+.tr-o-done::before { background: var(--seaglass-ink) }
+.tr-o-partial::before { background: var(--warning-ink) }
+.tr-o-abandoned::before { background: var(--danger-ink) }
+.tr-empty { padding: 28px 10px; color: var(--ink-muted); text-align: center }
+.tr-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px }
+.tr-range { margin-right: auto; color: var(--ink-muted); font-size: 12.5px; font-variant-numeric: tabular-nums }
+.tr-dialog { width: min(720px, 100%) }
+.tr-dialog.tr-preview { width: min(980px, 100%) }
+.tr-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px }
+.tr-foot .pick-count { margin-right: auto }
+.tr-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin: 0 0 16px }
+.tr-facts dt { color: var(--ink-muted); font-size: 11.5px }
+.tr-facts dd { margin: 2px 0 0; color: var(--ink); font-size: 13px; overflow-wrap: anywhere }
+.tr-steps { display: grid; gap: 14px; margin: 0 0 12px; padding: 0; list-style: none }
+.tr-step { padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2) }
+.tr-step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; color: var(--ink); font-size: 13px }
+.tr-step-n { font-weight: 600 }
+.tr-act { color: var(--seaglass-ink); font: 600 12px var(--mono) }
+.tr-app { margin-left: auto; color: var(--ink-muted); font-size: 12px }
+.tr-thought { margin: 6px 0 0; color: var(--ink-muted); font-size: 12.5px }
+.tr-shots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px }
+.tr-shot { margin: 0 }
+.tr-shot figcaption { margin-top: 4px; color: var(--ink-muted); font-size: 11.5px }
+.tr-img { position: relative; line-height: 0 }
+.tr-img img { width: 100%; height: auto; border-radius: var(--radius-xs); background: var(--well); box-shadow: 0 0 0 1px var(--line) }
+.tr-marker { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 2px solid var(--danger-ink); border-radius: 50%; box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 4px var(--danger-ink); pointer-events: none }
+.tr-noimg { display: grid; place-items: center; aspect-ratio: 16 / 9; border-radius: var(--radius-xs); background: var(--well); color: var(--ink-muted); font-size: 12px; line-height: 1.4 }
+.tr-radio { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; color: var(--ink); cursor: pointer }
+.tr-radio input { margin-top: 3px; accent-color: var(--seaglass-ink) }
+.tr-radio span { display: grid; gap: 2px }
+.tr-radio small { color: var(--ink-muted); font-size: 12px }
+.tr-estimate { margin: 4px 0 0; color: var(--ink-muted); font-size: 12.5px }
+.tr-identity { margin: 0 0 14px }
+.tr-warn { margin: 0; color: var(--ink); font-size: 13.5px; line-height: 1.5 }
+@media (max-width: 860px) { .tr-shots { grid-template-columns: 1fr } .tr-filters .field .select { width: 100% } }

@@ -216,6 +216,9 @@ export function buildTrajectory({ session, looks = [], frames = [], meta = {}, i
 export const toJsonl = (t) => [t.header, ...(t.frames ?? []), ...t.steps].map((x) => JSON.stringify(x)).join('\n') + '\n';
 // asynchronous: a big trajectory never blocks the event loop
 export const gzipTrajectory = (t) => gzipAsync(Buffer.from(toJsonl(t), 'utf8'), { level: 6 });
+// the header facts the training data admin lists and filters by (stored as columns next to the gzip)
+export const headerMeta = (t) => ({ outcome: t.header.outcome ?? 'unknown', instruction: t.header.instruction ?? null, frames: t.header.frames ?? 0,
+  images: t.header.images ?? 0, rawBytes: Buffer.byteLength(toJsonl(t), 'utf8') });
 // bounded: a stored (or tampered) object can't inflate past maxOutputLength
 export async function readTrajectory(gz, { maxOutputLength = GUNZIP_MAX } = {}) {
   const lines = (await gunzipAsync(gz, { maxOutputLength })).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -269,6 +272,8 @@ export function validateInference(d, stepCount) {
 }
 
 // ---------------------------------------------------------------- the pipeline (SQLite + the training vb)
+// stored trajectories one purgeOrphans call reads at most (each is fetched and gunzipped): the caller continues the scan
+export const ORPHAN_SCAN_LIMIT = 100;
 // db: the SQLite store (db.training); s3: the S3 store (putTraining/getTraining/deleteTraining/listTraining) or null.
 // Capture methods are no-ops while training is disabled. Content is never logged.
 // isRecording(sub, session): whether that recording is still going (stale rows of live recordings are left alone).
@@ -289,28 +294,52 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
   const tidOf = (row) => row.trajectory_id ?? (pseudonymKey ? trajectoryId(pseudonymKey, row.session) : null);
   const capped = (session, what, max) => { if (T.markTruncated(session)) log.warn(`training telemetry: ${what} capped for a recording (trajectory marked truncated)`, { session, max }); };
 
-  // the trajectory to object storage; marked uploaded only if it is still the version written (a rewrite re-arms it)
+  // the trajectory to object storage; marked uploaded only if it is still the version written (a rewrite re-arms it).
+  // Answers true (uploaded), false (failed: retried later) or null (purged meanwhile: the object went again).
   async function upload(session, tid, gz, version) {
     if (!s3 || !tid) return false;
-    try { await s3.putTraining('trajectory', tid, gz); T.markUploaded(session, version); return true; } catch (e) {
+    try {
+      await s3.putTraining('trajectory', tid, gz);
+      // purged while it was uploading: the object goes again (never left behind for a trajectory that no longer exists)
+      if (!T.byTrajectoryId(tid)) { await removeObject('trajectory', tid); return null; }
+      T.markUploaded(session, version); return true;
+    } catch (e) {
       log.warn('training trajectory upload failed (kept in SQLite, retried at the next sweep or start)', { err: e?.message });
       return false;
     }
+  }
+  // delete one training object; a failure is kept (training_deletes) and retried by the next purge or sweep
+  async function removeObject(kind, id) {
+    if (!s3) return false;
+    try { await s3.deleteTraining(kind, id); T.doneDelete(kind, id); return true; } catch (e) {
+      T.queueDelete(kind, id);
+      log.warn('training object delete failed (retried at the next sweep)', { kind, err: e?.message });
+      return false;
+    }
+  }
+  async function retryDeletes(limit = 500) {
+    if (!s3) return 0;
+    let n = 0;
+    for (const d of T.pendingDeletes(limit)) { if (!(await removeObject(d.kind, d.id))) break; n++; }
+    return n;
   }
   async function retryUploads(limit = 500) {
     if (!s3) return 0;
     let n = 0;
     for (const f of T.pendingFrames(limit)) {
       if (uploads.has(f.session)) continue;                   // its recording's own upload is still in flight
-      try { await s3.putTraining('frame', f.id, f.blob); T.markFrameUploaded(f.id); n++; } catch (e) {
+      try { await s3.putTraining('frame', f.id, f.blob); } catch (e) {
         log.warn('training frame upload retry failed (retried later)', { err: e?.message });
         return n;
       }
+      // purged (or swept) while it was uploading: what was put goes again, as on the live path
+      if (T.hasFrame(f.id)) { T.markFrameUploaded(f.id); n++; } else await removeObject('frame', f.id);
     }
     for (const r of T.pendingTrajectories(limit)) {
       if (finishing.has(r.session)) continue;
-      if (!(await upload(r.session, tidOf(r), r.gz, r.version))) return n;
-      n++;
+      const up = await upload(r.session, tidOf(r), r.gz, r.version);
+      if (up === false) return n;                             // object storage failing: the rest waits for the next retry
+      if (up) n++;
     }
     return n;
   }
@@ -336,7 +365,8 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
     const inf = await infer(client, t);
     if (inf) t = buildTrajectory({ ...opts, inference: inf });
     const gz = await gzipTrajectory(t);
-    const version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, trajectoryId: tid });
+    const version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, trajectoryId: tid , meta: headerMeta(t) });
+    if (version === null) return null;                           // purged while it was being finished: nothing is written back
     await flush(session);                                      // this recording's frames first (never another's)
     await upload(session, tid, gz, version);
     return t.header;
@@ -357,10 +387,10 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
   return {
     enabled,
     // A recording started: its trajectory row (operator pseudonym, trajectory id; the real sub and session id on the row only).
-    async begin({ session, startedAt, sub, holdingGroups = [] }) {
+    async begin({ session, startedAt, sub, name = null, holdingGroups = [] }) {
       if (!enabled || !session || !startedAt) return;
       const who = String(sub ?? 'local');
-      T.begin({ session, trajectoryId: trajectoryId(pseudonymKey, session), ownerSub: who, operator: pseudonym(pseudonymKey, who), operatorGroups: operatorGroups(holdingGroups), startedAt });
+      T.begin({ session, trajectoryId: trajectoryId(pseudonymKey, session), ownerSub: who, ownerName: name, operator: pseudonym(pseudonymKey, who), operatorGroups: operatorGroups(holdingGroups), startedAt });
     },
     // A picture the page sent: recorded once (size, OCR) for the steps, and its image kept for training (independent of
     // "Keep screenshots") when TRAINING_CAPTURE_FRAMES=1, under its own random id. Answers { obs, image, w, h } or null.
@@ -373,7 +403,7 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
       const got = T.addObs({ session, id, time, w: size.w, h: size.h, ocr, image: training.captureFrames ? buf : null }, maxObs);
       if (!got) { capped(session, 'pictures', maxObs); return null; }
       if (got.image !== null && s3) {
-        track(session, s3.putTraining('frame', got.image, buf).then(() => T.markFrameUploaded(got.image),
+        track(session, s3.putTraining('frame', got.image, buf).then(() => (T.hasFrame(got.image) ? T.markFrameUploaded(got.image) : removeObject('frame', got.image)),
           (e) => log.warn('training frame upload failed (kept in SQLite, retried at the next sweep or start)', { err: e?.message })));
       }
       return { obs: got.obs, image: got.image, w: size.w, h: size.h };
@@ -414,7 +444,8 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
       if (finished || uploaded) log.info('training telemetry: recovered after a restart', { finished, uploaded });
       return { finished, uploaded };
     },
-    // Retention (web/retention.mjs training hook; web/server.mjs installs it while training is on):
+    // Retention (web/retention.mjs training hook; web/server.mjs installs it always: training data that exists is kept
+    // only as long as RETENTION_TRAINING_*_DAYS say, even after TRAINING_ENABLED is turned off):
     //  1. recording rows idle for staleMs whose recording is over: finished, ended at their last activity;
     //  2. images older than framesCutoffIso go (trajectories keep text, OCR and structure; image refs become null);
     //  3. rows of any status whose last activity is before cutoffIso go, with their looks, pictures and images;
@@ -435,7 +466,8 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
         if (!row || row.status !== 'done' || finishing.has(session)) continue;
         const t = pruneImageRefs(await readTrajectory(T.trajectory(session).gz), T.hasFrame);
         const gz = await gzipTrajectory(t);
-        const version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, framesPruned: true, trajectoryId: tidOf(row) });
+        const version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, framesPruned: true, trajectoryId: tidOf(row), meta: headerMeta(t) });
+        if (version === null) continue;
         await upload(session, tidOf(row), gz, version);
       }
       for (const r of T.expiredTrajectories(cutoffIso)) {
@@ -445,11 +477,12 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
         counts.trajectories++;
         counts.frames += fids.length;
         if (s3) {
-          if (tid) await s3.deleteTraining('trajectory', tid).catch((e) => log.warn('training trajectory delete failed (retried at the next sweep)', { err: e?.message }));
-          for (const id of fids) await s3.deleteTraining('frame', id).catch(() => {});
+          if (tid) await removeObject('trajectory', tid);
+          for (const id of fids) await removeObject('frame', id);
         }
       }
       if (enabled) counts.uploads_retried = await retryUploads();
+      await retryDeletes();
       if (s3) {
         for (const o of await s3.listTraining('frame').catch(() => [])) {
           if (o.lastModified < Date.parse(framesCutoffIso) && !T.hasFrame(o.id)) { await s3.deleteTraining('frame', o.id).catch(() => {}); counts.frames++; }
@@ -460,7 +493,60 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
       }
       return { byVb: { training: counts } };
     },
-    // read side (tests, and the admin export in a later slice)
+    // Privacy / admin purge (web/training-admin.mjs): every trajectory row of these sessions (any status, a recording
+    // still going included: it records nothing more) goes at once with its looks, pictures and images, in SQLite and in
+    // object storage. A finish or upload still in flight for one of them writes nothing back (store answers null,
+    // an upload deletes what it put). Failed object deletes are kept and retried. Answers { trajectories, frames, objects, failed }.
+    async purge(sessions) {
+      const counts = { trajectories: 0, frames: 0, objects: 0, failed: 0 };
+      const objects = [];
+      for (const session of new Set(sessions)) {
+        const row = T.meta(session);
+        if (!row) continue;
+        const fids = T.framesOf(session), tid = tidOf(row);
+        T.deleteTrajectory(session);
+        counts.trajectories++;
+        counts.frames += fids.length;
+        if (tid) objects.push(['trajectory', tid]);
+        for (const id of fids) objects.push(['frame', id]);
+      }
+      if (s3) {
+        for (const [kind, id] of objects) { if (await removeObject(kind, id)) counts.objects++; else counts.failed++; }
+        await retryDeletes();
+      }
+      return counts;
+    },
+    // Trajectories only object storage still holds (a lost data volume): the one with this id, or every one whose header
+    // names this operator pseudonym, goes with the images its frame records name. Bounded: one call reads at most
+    // `limit` stored trajectories (in id order, after `after`; copies SQLite still holds are skipped and not counted)
+    // and says whether the scan reached the end; if not, call again with after = next.
+    // Answers { trajectories, objects, failed, scanned, complete, next? }.
+    async purgeOrphans({ operator = null, trajectoryId: wanted = null, limit = ORPHAN_SCAN_LIMIT, after = null } = {}) {
+      const counts = { trajectories: 0, objects: 0, failed: 0, scanned: 0, complete: true };
+      if (!s3 || (!operator && !wanted)) return counts;
+      const ids = wanted ? [String(wanted)] : (await s3.listTraining('trajectory')).map((o) => String(o.id)).filter((id) => after === null || id > after).sort();
+      const held = (id) => !!T.byTrajectoryId(id);
+      let i = 0;
+      for (; i < ids.length && counts.scanned < limit; i++) {
+        const id = ids[i];
+        if (held(id)) continue;                                // purged with its row (or not this person's to purge here)
+        counts.scanned++;
+        const body = await s3.getTraining('trajectory', id).catch(() => null);
+        if (!body) continue;
+        let t = null; try { t = await readTrajectory(body); } catch { /* unreadable: left to retention */ }
+        if (!t || (operator && t.header?.operator !== operator)) continue;
+        counts.trajectories++;
+        for (const f of t.frames) if (Number.isSafeInteger(f.image)) { if (await removeObject('frame', f.image)) counts.objects++; else counts.failed++; }
+        if (await removeObject('trajectory', id)) counts.objects++; else counts.failed++;
+      }
+      while (i < ids.length && held(ids[i])) i++;
+      if (i < ids.length) { counts.complete = false; counts.next = ids[i - 1]; }
+      return counts;
+    },
+    // pseudonyms with this install's key (privacy purges by sub or by session); null without a key
+    operatorOf: (sub) => (pseudonymKey ? pseudonym(pseudonymKey, String(sub)) : null),
+    trajectoryIdOf: (session) => (pseudonymKey ? trajectoryId(pseudonymKey, String(session)) : null),
+    // read side (tests, the training data admin)
     async read(session) { const r = T.trajectory(session); return r?.gz ? readTrajectory(r.gz) : null; },
     framesOf: (session) => T.framesOf(session),
     hasImage: (id) => T.hasFrame(id),

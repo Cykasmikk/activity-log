@@ -27,6 +27,7 @@
 // `req` only needs `headers` (Node's lower-cased IncomingHttpHeaders). No dependencies: node:crypto only.
 import crypto from 'node:crypto';
 import { renderSignin, SIGNIN_CSP, LIVING_JS } from './signin.mjs';
+import { holdingGroupsOf } from './config.mjs';
 
 export const ALGS = Object.freeze({
   RS256: { kty: 'RSA', hash: 'sha256' }, RS384: { kty: 'RSA', hash: 'sha384' }, RS512: { kty: 'RSA', hash: 'sha512' },
@@ -39,6 +40,8 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 const CONTROL = /[\x00-\x1f\x7f]/;
 const BASIC_CHALLENGE = 'Basic realm="Activity Log", charset="UTF-8"';
 const SIGNIN_ERRORS = new Set(['forbidden', 'refused', 'expired', 'failed', 'unavailable']);
+// a browser session is one sealed cookie: kept well under the 4096 bytes browsers allow for a cookie with its attributes
+const MAX_SESSION_COOKIE = 3800, MAX_SESSION_GROUPS = 50;
 const SIGNED_OUT = '/auth/signin?signed_out=1';
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -95,6 +98,13 @@ export function createAuthProvider(cfg, {
   const required = a.requiredGroups ?? [];
   const compareKey = crypto.randomBytes(32);
   const inGroups = (groups) => !required.length || required.some((g) => groups.includes(g));
+  const dutyGroups = new Set([...required, ...(cfg.access?.adminGroups ?? []), ...(cfg.training?.adminGroups ?? []), ...(cfg.training?.identityGroups ?? [])]);
+  // the groups a browser session keeps: duty groups (at most 10), then data-holding groups in the IdP's order
+  const sessionGroups = (groups) => {
+    const duty = groups.filter((g) => dutyGroups.has(g)).slice(0, 10);
+    const holding = new Set(holdingGroupsOf(groups, cfg));
+    return { duty, holding: groups.filter((g) => !dutyGroups.has(g) && holding.has(g)) };
+  };
   const forbidden = () => ({ ok: false, status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'your account is not in a group allowed to use Activity Log' }) });
   const fail = (r) => ({ ok: false, ...r });
   const seal = (key, obj) => { const p = b64u(JSON.stringify(obj)); return `${p}.${b64u(hmac(key, p))}`; };
@@ -449,9 +459,23 @@ export function createAuthProvider(cfg, {
       try { groups = groupsOf(await verify(tokens.access_token, { audience: a.audience })); } catch { /* opaque or other audience: no groups from it */ }
     }
     if (!inGroups(groups)) { log.warn('oidc user not in a required group', { sub: claims.sub }); return wantsHtml(req) ? redirect('/auth/signin?error=forbidden', [clear]) : { ...forbidden(), headers: { ...forbidden().headers, 'Set-Cookie': [clear] } }; }
-    const user = userFrom(claims, 'session', required.length ? groups.filter((g) => required.includes(g)) : groups.slice(0, 50));
-    let sess = seal(sessKey, { v: 1, sub: user.sub, name: user.name, groups: user.groups, iat: now(), exp: now() + sessionTtlMs });
-    if (sess.length > 3800) sess = seal(sessKey, { v: 1, sub: user.sub, name: user.name, groups: required.length ? user.groups.slice(0, 1) : [], iat: now(), exp: now() + sessionTtlMs });
+    // the session keeps the groups that decide access: required, duty (admin, training admin, identity) and data-holding
+    // groups (before, only the required groups were kept, so admins and holders signed in with a browser lost them)
+    // It must fit one cookie: every duty group, then as many holding groups as fit (in order, at most 50 groups in
+    // all); a cut is logged by counts. If the duty groups alone don't fit, the sign-in fails once with a reason
+    // (no session: never a loop back through the IdP).
+    const { duty, holding } = sessionGroups(groups);
+    const user = userFrom(claims, 'session', duty);
+    const iat = now();
+    const sealFor = (list) => seal(sessKey, { v: 1, sub: user.sub, name: user.name, groups: list, iat, exp: iat + sessionTtlMs });
+    let k = Math.min(holding.length, MAX_SESSION_GROUPS - duty.length);
+    let sess = sealFor([...duty, ...holding.slice(0, k)]);
+    while (sess.length > MAX_SESSION_COOKIE && k > 0) sess = sealFor([...duty, ...holding.slice(0, --k)]);
+    if (sess.length > MAX_SESSION_COOKIE) {
+      log.warn('oidc session cookie too large for the duty groups alone: sign-in refused', { sub: user.sub, bytes: sess.length, max: MAX_SESSION_COOKIE, duty_groups: duty.length });
+      return err(400, 'sign-in failed: your account has too many groups to sign in here', 'failed');
+    }
+    if (k < holding.length) log.warn('oidc session cookie: data-holding groups cut to fit', { sub: user.sub, kept: k, cut: holding.length - k, duty_groups: duty.length, bytes: sess.length });
     log.info('signed in', { sub: user.sub });
     return redirect(tx.ret, [clear, cookie(SESSION, sess, Math.floor(sessionTtlMs / 1000))]);
   }

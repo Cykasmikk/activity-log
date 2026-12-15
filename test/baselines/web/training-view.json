@@ -1,0 +1,1263 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "id": "trainingView",
+   "cls": "actions-view tr-view",
+   "box": "0,0,1056,571",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "actions-bar",
+   "box": "0,0,1056,50",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "h2",
+   "id": "trTitle",
+   "cls": "label tr-title",
+   "text": "Training data",
+   "box": "16,17,73,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "actions-note",
+   "text": "Trajectories recorded for fine-tuning. Operators appear only as pseudonyms; every export and purge is audited.",
+   "box": "101,16,558,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "actions-tools",
+   "box": "842,11,202,28",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "id": "trExport",
+   "cls": "btn btn-sm",
+   "text": "Export",
+   "box": "842,11,78,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "852,18,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-download",
+   "box": "855,20,10,10",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "id": "trPrivacy",
+   "cls": "btn btn-sm",
+   "text": "Privacy purge",
+   "box": "927,11,117,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "937,18,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-lock",
+   "box": "940,20,8,10",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "tr-body",
+   "box": "0,50,1056,521",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|14px 16px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "dl",
+   "cls": "kpis tr-kpis",
+   "attrs": "aria-label=Training data totals for these filters",
+   "box": "16,64,1024,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "16,64,116,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Trajectories",
+   "box": "32,76,84,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "trKTraj",
+   "text": "6",
+   "box": "32,98,84,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "140,64,116,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Steps",
+   "box": "156,76,84,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "trKSteps",
+   "text": "18",
+   "box": "156,98,84,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "264,64,116,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Frames",
+   "box": "280,76,84,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "trKFrames",
+   "text": "18",
+   "box": "280,98,84,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "388,64,119,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Stored size",
+   "box": "404,76,87,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "trKSize",
+   "text": "(size)",
+   "box": "404,98,87,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "515,64,116,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Last 7 days",
+   "box": "531,76,84,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "trKWeek",
+   "text": "0",
+   "box": "531,98,84,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "form",
+   "id": "trFilters",
+   "cls": "tr-filters",
+   "attrs": "aria-label=Filter trajectories",
+   "box": "16,151,1024,59",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "field tr-field",
+   "box": "16,151,150,59",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "label",
+   "text": "From (UTC)",
+   "box": "16,151,150,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "id": "trSince",
+   "box": "16,176,150,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "field tr-field",
+   "box": "180,151,150,59",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "label",
+   "text": "To (UTC)",
+   "box": "180,151,150,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "id": "trUntil",
+   "box": "180,176,150,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "field tr-field",
+   "box": "344,151,220,59",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "label",
+   "text": "Operator",
+   "box": "344,151,220,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "select",
+   "id": "trOperator",
+   "cls": "select",
+   "box": "344,176,220,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 36px 0px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "field tr-field",
+   "box": "578,151,220,59",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "label",
+   "text": "Outcome",
+   "box": "578,151,220,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "select",
+   "id": "trOutcome",
+   "cls": "select",
+   "box": "578,176,220,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 36px 0px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "tr-filter-btns",
+   "box": "812,181,132,29",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 0px 1px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "btn btn-primary btn-sm",
+   "text": "Apply",
+   "box": "812,181,74,28",
+   "style": "12px|600|rgb(1, 37, 37)|rgb(241, 235, 222)|rgb(1, 37, 37)|0px 10px|4px 4px 6px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "822,187,15,15",
+   "style": "12px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-filter",
+   "box": "825,190,10,10",
+   "style": "12px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "trReset",
+   "cls": "btn btn-sm",
+   "text": "Reset",
+   "box": "894,181,50,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "tr-table-wrap",
+   "box": "16,224,1024,289",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "table",
+   "id": "trTable",
+   "cls": "tr-table",
+   "box": "16,224,1024,289",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "caption",
+   "cls": "sr-only",
+   "text": "Trajectories, most recently written first",
+   "box": "15,255,1,1",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "thead",
+   "box": "16,224,1024,32",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,224,1024,32",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Started",
+   "box": "16,224,160,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Duration",
+   "box": "176,224,71,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Operator",
+   "box": "247,224,164,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Steps",
+   "box": "411,224,53,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Outcome",
+   "box": "464,224,107,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Instruction",
+   "box": "571,224,267,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "th",
+   "text": "Actions",
+   "box": "838,224,202,32",
+   "style": "11.5px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 10px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tbody",
+   "id": "trRows",
+   "box": "16,256,1024,257",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,256,1024,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-when",
+   "box": "16,256,160,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "time",
+   "text": "2026-11-07 09:30 UTC",
+   "box": "26,268,128,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "7 min",
+   "box": "176,256,71,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "247,256,164,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "code",
+   "cls": "tr-op",
+   "text": "op-af7100e0564270d9",
+   "box": "257,270,132,14",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3",
+   "box": "411,256,53,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "464,256,107,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-o-unknown tr-outcome",
+   "text": "Unknown",
+   "box": "474,267,68,20",
+   "style": "13px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-instr",
+   "text": "Export the monthly access review",
+   "attrs": "title=Export the monthly access review",
+   "box": "571,256,267,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-acts",
+   "box": "838,256,202,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Preview",
+   "attrs": "aria-label=Preview trajectory started 2026-11-07 09:30 UTC",
+   "box": "863,263,86,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "873,269,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "874,272,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm tr-purge",
+   "text": "Purge",
+   "attrs": "aria-label=Purge trajectory started 2026-11-07 09:30 UTC",
+   "box": "955,263,75,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "965,269,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "969,273,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,298,1024,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-when",
+   "box": "16,298,160,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "time",
+   "text": "2026-11-06 09:30 UTC",
+   "box": "26,311,128,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "6 min",
+   "box": "176,298,71,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "247,298,164,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "code",
+   "cls": "tr-op",
+   "text": "op-82c7a13eb6f4da34",
+   "box": "257,313,132,14",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3",
+   "box": "411,298,53,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "464,298,107,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-o-done tr-outcome",
+   "text": "Done",
+   "box": "474,310,43,20",
+   "style": "13px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-instr",
+   "text": "Triage the shared mailbox",
+   "attrs": "title=Triage the shared mailbox",
+   "box": "571,298,267,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-acts",
+   "box": "838,298,202,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Preview",
+   "attrs": "aria-label=Preview trajectory started 2026-11-06 09:30 UTC",
+   "box": "863,306,86,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "873,312,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "874,315,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm tr-purge",
+   "text": "Purge",
+   "attrs": "aria-label=Purge trajectory started 2026-11-06 09:30 UTC",
+   "box": "955,306,75,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "965,312,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "969,316,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,341,1024,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-when",
+   "box": "16,341,160,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "time",
+   "text": "2026-11-05 09:30 UTC",
+   "box": "26,354,128,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "5 min",
+   "box": "176,341,71,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "247,341,164,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "code",
+   "cls": "tr-op",
+   "text": "op-e9cb4b682aa96c21",
+   "box": "257,356,132,14",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3",
+   "box": "411,341,53,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "464,341,107,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-o-abandoned tr-outcome",
+   "text": "Abandoned",
+   "box": "474,353,79,20",
+   "style": "13px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-instr",
+   "box": "571,341,267,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-none",
+   "text": "Not inferred",
+   "box": "581,354,63,16",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-acts",
+   "box": "838,341,202,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Preview",
+   "attrs": "aria-label=Preview trajectory started 2026-11-05 09:30 UTC",
+   "box": "863,349,86,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "873,355,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "874,358,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm tr-purge",
+   "text": "Purge",
+   "attrs": "aria-label=Purge trajectory started 2026-11-05 09:30 UTC",
+   "box": "955,349,75,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "965,355,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "969,359,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,384,1024,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-when",
+   "box": "16,384,160,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "time",
+   "text": "2026-11-04 09:30 UTC",
+   "box": "26,397,128,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "4 min",
+   "box": "176,384,71,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "247,384,164,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "code",
+   "cls": "tr-op",
+   "text": "op-af7100e0564270d9",
+   "box": "257,399,132,14",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3",
+   "box": "411,384,53,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "464,384,107,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-o-done tr-outcome",
+   "text": "Done",
+   "box": "474,396,43,20",
+   "style": "13px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-instr",
+   "text": "File the travel expense claim",
+   "attrs": "title=File the travel expense claim",
+   "box": "571,384,267,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-acts",
+   "box": "838,384,202,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Preview",
+   "attrs": "aria-label=Preview trajectory started 2026-11-04 09:30 UTC",
+   "box": "863,392,86,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "873,398,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "874,401,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm tr-purge",
+   "text": "Purge",
+   "attrs": "aria-label=Purge trajectory started 2026-11-04 09:30 UTC",
+   "box": "955,392,75,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "965,398,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "969,402,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,427,1024,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-when",
+   "box": "16,427,160,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "time",
+   "text": "2026-11-03 09:30 UTC",
+   "box": "26,440,128,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3 min",
+   "box": "176,427,71,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "247,427,164,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "code",
+   "cls": "tr-op",
+   "text": "op-82c7a13eb6f4da34",
+   "box": "257,442,132,14",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3",
+   "box": "411,427,53,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "464,427,107,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-o-partial tr-outcome",
+   "text": "Partial",
+   "box": "474,439,52,20",
+   "style": "13px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-instr",
+   "text": "Update the Q4 forecast workbook",
+   "attrs": "title=Update the Q4 forecast workbook",
+   "box": "571,427,267,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-acts",
+   "box": "838,427,202,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Preview",
+   "attrs": "aria-label=Preview trajectory started 2026-11-03 09:30 UTC",
+   "box": "863,435,86,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "873,441,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "874,444,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm tr-purge",
+   "text": "Purge",
+   "attrs": "aria-label=Purge trajectory started 2026-11-03 09:30 UTC",
+   "box": "955,435,75,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "965,441,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "969,445,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tr",
+   "box": "16,470,1024,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-when",
+   "box": "16,470,160,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "time",
+   "text": "2026-11-02 09:30 UTC",
+   "box": "26,483,128,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "2 min",
+   "box": "176,470,71,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "247,470,164,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "code",
+   "cls": "tr-op",
+   "text": "op-af7100e0564270d9",
+   "box": "257,485,132,14",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-num",
+   "text": "3",
+   "box": "411,470,53,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "box": "464,470,107,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "tr-o-done tr-outcome",
+   "text": "Done",
+   "box": "474,482,43,20",
+   "style": "13px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-instr",
+   "text": "Reconcile the November supplier invoices",
+   "attrs": "title=Reconcile the November supplier invoices",
+   "box": "571,470,267,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "td",
+   "cls": "tr-acts",
+   "box": "838,470,202,43",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|7px 10px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Preview",
+   "attrs": "aria-label=Preview trajectory started 2026-11-02 09:30 UTC",
+   "box": "863,478,86,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "873,484,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "874,487,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "btn btn-sm tr-purge",
+   "text": "Purge",
+   "attrs": "aria-label=Purge trajectory started 2026-11-02 09:30 UTC",
+   "box": "955,478,75,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 8,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "965,484,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "969,488,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "tr-pager",
+   "box": "16,527,1024,28",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "id": "trRange",
+   "cls": "tr-range",
+   "text": "1–6 of 6",
+   "box": "16,531,44,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "id": "trPrev",
+   "cls": "btn btn-sm",
+   "text": "Newer",
+   "box": "881,527,79,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "891,533,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-chevron-left",
+   "box": "897,537,4,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "id": "trNext",
+   "cls": "btn btn-sm",
+   "text": "Older",
+   "box": "968,527,72,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "1015,533,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-chevron-right",
+   "box": "1021,537,4,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  }
+ ],
+ "needs": []
+}

@@ -348,6 +348,7 @@ async function refreshStatus() {
   S.status = st;
   if (!st.viewerDown) S.account = st.account ?? null;
   renderAccount();
+  renderTrainingNav();
   applyFlavour(st.features);
   renderRecControl();
   $('#askBtn').title = 'Ask the local AI about your activity (A)';
@@ -822,7 +823,7 @@ $('#pickerScrim').addEventListener('keydown', (e) => {
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return;
-  const top = ['#helpScrim', '#settingsScrim', '#pickerScrim'].map((q) => $(q)).find((x) => !x.hidden) ?? document.querySelector('.drawer.open');
+  const top = ['#helpScrim', '#settingsScrim', '#pickerScrim', '#trScrim'].map((q) => $(q)).find((x) => x && !x.hidden) ?? document.querySelector('.drawer.open');
   if (!top) return;
   const f = [...top.querySelectorAll(FOCUSABLE)].filter((x) => x.getClientRects().length && !x.closest('[hidden], [inert]'));
   if (!f.length) return;
@@ -1285,11 +1286,14 @@ function setView(v, { load = true } = {}) {
   $('#sessionsView').hidden = v !== 'sessions';
   $('#engageView').hidden = v !== 'engagement';
   $('#summaryView').hidden = v !== 'summary';
+  $('#main').classList.toggle('view-training', v === 'training');
+  if ($('#trainingView')) $('#trainingView').hidden = v !== 'training';
   const filters = document.querySelector('.side-filters');
   if (filters) filters.hidden = v !== 'timeline' && v !== 'actions';
   if (v === 'actions') { renderActions(); if (load) loadActions(); }
   if (v === 'sessions' && load) loadSessions();
   if (v === 'engagement' || v === 'summary') { renderEngagement(); renderSummary(); if (load) loadEngagement(); }
+  if (v === 'training' && load) loadTraining();
   if (S.mode === 'session') setBanner();
 }
 
@@ -1895,6 +1899,7 @@ $('#dCopy').addEventListener('click', async () => { try { await navigator.clipbo
 $('#scrim').addEventListener('click', closeAll);
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeAll));
 document.addEventListener('keydown', (e) => {
+  if (trDialogOpen()) { if (e.key === 'Escape') { e.preventDefault(); trClose(); } return; }        // (focus outside it: Escape still closes it)
   if (!$('#pickerScrim').hidden || !$('#settingsScrim').hidden || !$('#helpScrim').hidden) return;   // dialogs handle their own keys
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
   if (e.key === 'Escape' && sideOpen()) { e.preventDefault(); closeSideDrawer(); return; }
@@ -2469,6 +2474,336 @@ async function loadPlatforms() {
   } catch { $('#platList').hidden = true; $('#platEmpty').hidden = false; }
 }
 
+// ------------------------------------------------------------------ training data (training admins only)
+// The web container marks people in TRAINING_ADMIN_GROUPS with status.account.trainingAdmin (no other person and no
+// other flavour is ever sent it). Only then is this view built: its nav button, section and dialog exist only while
+// that flag does, so nobody else has any of its DOM. Everything shown is pseudonymous (op- operators, ts- trajectory
+// ids); identity export appears only with status.account.trainingIdentity. Dates are shown in UTC, as recorded.
+const TR_API = '/api/admin/training';
+const TR = { on: false, wanted: false, identity: false, f: { since: '', until: '', operator: '', outcome: '' }, cursors: [null], page: 0, limit: 25,
+  list: null, sum: null, operators: [], seq: 0, open: null, lastFocus: null, reloadT: null };
+const TR_OUTCOMES = { done: 'Done', partial: 'Partial', abandoned: 'Abandoned', unknown: 'Unknown' };
+const trUtc = (t) => (typeof t === 'string' && t.length >= 16 ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : '–');
+const trBytes = (n) => (!Number.isFinite(n) ? '–' : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
+const trNum = (n) => (Number.isFinite(n) ? n.toLocaleString('en') : '–');
+const trDialogOpen = () => !!$('#trScrim') && !$('#trScrim').hidden;
+function trQuery(extra = {}) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...TR.f, ...extra })) if (v !== '' && v != null) q.set(k, String(v));
+  return q.toString();
+}
+async function trFetch(path, opts) {
+  const r = await net(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
+  return j;
+}
+function renderTrainingNav() {
+  const on = S.account?.trainingAdmin === true;
+  TR.identity = on && S.account?.trainingIdentity === true;
+  if (on === TR.on) return;
+  TR.on = on;
+  if (on) buildTraining();
+  else {
+    trClose({ restore: false });
+    for (const q of ['#viewSeg [data-view="training"]', '#trainingView', '#trScrim']) $(q)?.remove();
+    if (S.view === 'training') setView('timeline');
+  }
+}
+function buildTraining() {
+  $('#viewSeg').append(h('button', { class: 'nav-btn', type: 'button', 'data-view': 'training', 'aria-pressed': String(S.view === 'training'), title: 'Training data' },
+    icon('target'), h('span', { class: 'nav-label' }, 'Training data')));
+  const field = (id, label, control) => h('div', { class: 'field tr-field' }, h('label', { for: id }, label), control);
+  const kpi = (id, label) => h('div', { class: 'kpi' }, h('dt', {}, label), h('dd', { id }, '–'));
+  const sec = h('section', { id: 'trainingView', class: 'actions-view tr-view', hidden: S.view !== 'training', 'aria-labelledby': 'trTitle' },
+    h('div', { class: 'actions-bar' },
+      h('h2', { class: 'label tr-title', id: 'trTitle', tabindex: '-1' }, 'Training data'),
+      h('span', { class: 'actions-note' }, 'Trajectories recorded for fine-tuning. Operators appear only as pseudonyms; every export and purge is audited.'),
+      h('div', { class: 'actions-tools' },
+        h('button', { class: 'btn btn-sm', id: 'trExport', type: 'button', onclick: () => trExportDialog() }, icon('download'), 'Export'),
+        h('button', { class: 'btn btn-sm', id: 'trPrivacy', type: 'button', onclick: () => trPrivacyDialog() }, icon('lock'), 'Privacy purge'))),
+    h('div', { class: 'tr-body' },
+      h('dl', { class: 'kpis tr-kpis', 'aria-label': 'Training data totals for these filters' },
+        kpi('trKTraj', 'Trajectories'), kpi('trKSteps', 'Steps'), kpi('trKFrames', 'Frames'), kpi('trKSize', 'Stored size'), kpi('trKWeek', 'Last 7 days')),
+      h('form', { class: 'tr-filters', id: 'trFilters', role: 'search', 'aria-label': 'Filter trajectories', onsubmit: (e) => { e.preventDefault(); trApplyFilters(); } },
+        field('trSince', 'From (UTC)', h('input', { type: 'date', id: 'trSince' })),
+        field('trUntil', 'To (UTC)', h('input', { type: 'date', id: 'trUntil' })),
+        field('trOperator', 'Operator', h('select', { class: 'select', id: 'trOperator' }, h('option', { value: '' }, 'All operators'))),
+        field('trOutcome', 'Outcome', h('select', { class: 'select', id: 'trOutcome' }, h('option', { value: '' }, 'All outcomes'),
+          Object.entries(TR_OUTCOMES).map(([v, l]) => h('option', { value: v }, l)))),
+        h('div', { class: 'tr-filter-btns' },
+          h('button', { class: 'btn btn-sm btn-primary', type: 'submit' }, icon('filter'), 'Apply'),
+          h('button', { class: 'btn btn-sm', type: 'button', id: 'trReset', onclick: () => trResetFilters() }, 'Reset'))),
+      h('p', { class: 'tr-error', id: 'trError', role: 'alert', hidden: true }),
+      h('div', { class: 'tr-table-wrap' },
+        h('table', { class: 'tr-table', id: 'trTable' },
+          h('caption', { class: 'sr-only' }, 'Trajectories, most recently written first'),
+          h('thead', {}, h('tr', {}, ['Started', 'Duration', 'Operator', 'Steps', 'Outcome', 'Instruction', 'Actions'].map((c) => h('th', { scope: 'col' }, c)))),
+          h('tbody', { id: 'trRows' }))),
+      h('div', { class: 'tr-pager' },
+        h('span', { class: 'tr-range', id: 'trRange', 'aria-live': 'polite' }),
+        h('button', { class: 'btn btn-sm', type: 'button', id: 'trPrev', disabled: true, onclick: () => trPage(-1) }, icon('chevron-left'), 'Newer'),
+        h('button', { class: 'btn btn-sm', type: 'button', id: 'trNext', disabled: true, onclick: () => trPage(1) }, 'Older', icon('chevron-right')))));
+  $('#summaryView').after(sec);
+  const scrim = h('div', { class: 'picker-scrim tr-scrim', id: 'trScrim', hidden: true });
+  scrim.addEventListener('click', (e) => { if (e.target === e.currentTarget) trClose(); });
+  scrim.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); trClose(); } });
+  document.body.append(scrim);
+}
+function trApplyFilters() {
+  const since = $('#trSince').value, until = $('#trUntil').value;
+  if (since && until && since > until) { trError('“From” must be on or before “To”.'); $('#trSince').setAttribute('aria-invalid', 'true'); $('#trSince').focus(); return; }
+  $('#trSince').removeAttribute('aria-invalid');
+  TR.f = { since, until, operator: $('#trOperator').value, outcome: $('#trOutcome').value };
+  TR.cursors = [null]; TR.page = 0;
+  loadTraining();
+}
+function trResetFilters() {
+  for (const q of ['#trSince', '#trUntil', '#trOperator', '#trOutcome']) $(q).value = '';
+  trApplyFilters();
+}
+function trPage(d) {
+  if (d > 0 && TR.list?.next_cursor) { TR.cursors[TR.page + 1] = TR.list.next_cursor; TR.page++; }
+  else if (d < 0 && TR.page > 0) TR.page--;
+  else return;
+  loadTraining({ focus: d > 0 ? '#trNext' : '#trPrev' });
+}
+function trError(msg) { const e = $('#trError'); if (!e) return; e.hidden = !msg; e.textContent = msg || ''; }
+async function loadTraining({ focus = null } = {}) {
+  if (!TR.on) return;
+  const seq = ++TR.seq;
+  $('#trTable')?.setAttribute('aria-busy', 'true');
+  try {
+    const [sum, list] = await Promise.all([trFetch(`${TR_API}/summary?${trQuery()}`),
+      trFetch(`${TR_API}/trajectories?${trQuery({ limit: TR.limit, cursor: TR.cursors[TR.page] ?? '' })}`)]);
+    if (seq !== TR.seq || !TR.on) return;
+    TR.sum = sum; TR.list = list;
+    if (!TR.f.operator) TR.operators = sum.by_operator.map((o) => o.operator);
+    trError('');
+    renderTraining();
+    if (focus && $(focus) && !$(focus).disabled) $(focus).focus();
+    else if (focus) $('#trTitle')?.focus();
+  } catch (e) {
+    if (seq === TR.seq) trError(`Couldn’t load training data: ${e.message}`);
+  } finally { if (seq === TR.seq) $('#trTable')?.removeAttribute('aria-busy'); }
+}
+function renderTraining() {
+  const s = TR.sum, l = TR.list;
+  if (!s || !l || !$('#trainingView')) return;
+  $('#trKTraj').textContent = trNum(s.totals.trajectories);
+  $('#trKSteps').textContent = trNum(s.totals.steps);
+  $('#trKFrames').textContent = trNum(s.totals.frames);
+  $('#trKSize').textContent = trBytes(s.totals.bytes.stored);
+  $('#trKWeek').textContent = trNum(s.last_7_days.trajectories);
+  const sel = $('#trOperator'), cur = TR.f.operator;
+  const ops = [...new Set([...TR.operators, ...(cur ? [cur] : [])])];
+  sel.replaceChildren(h('option', { value: '' }, 'All operators'), ...ops.map((o) => h('option', { value: o }, o)));
+  sel.value = cur;
+  const rows = l.trajectories.map((t) => h('tr', { 'data-tid': t.trajectory_id },
+    h('td', { class: 'tr-when' }, h('time', { datetime: t.started_at }, trUtc(t.started_at))),
+    h('td', { class: 'tr-num' }, t.duration_ms == null ? '–' : fmtDur(t.duration_ms)),
+    h('td', {}, h('code', { class: 'tr-op' }, t.operator)),
+    h('td', { class: 'tr-num' }, trNum(t.steps)),
+    h('td', {}, h('span', { class: `tr-outcome tr-o-${t.outcome}` }, TR_OUTCOMES[t.outcome] ?? t.outcome)),
+    h('td', { class: 'tr-instr', title: t.instruction || null }, t.instruction ? truncate(t.instruction, 90) : h('span', { class: 'tr-none' }, 'Not inferred')),
+    h('td', { class: 'tr-acts' },
+      h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': `Preview trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPreview(t.trajectory_id, e.currentTarget) }, icon('eye'), 'Preview'),
+      h('button', { class: 'btn btn-sm tr-purge', type: 'button', 'aria-label': `Purge trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPurgeDialog(t, e.currentTarget) }, icon('x'), 'Purge'))));
+  $('#trRows').replaceChildren(...(rows.length ? rows
+    : [h('tr', {}, h('td', { class: 'tr-empty', colspan: '7' }, s.totals.trajectories || TR.page ? 'No trajectories on this page.' : 'No trajectories match these filters.'))]));
+  const from = TR.page * TR.limit;
+  $('#trRange').textContent = l.total ? `${from + 1}–${from + l.trajectories.length} of ${trNum(l.total)}` : '0 trajectories';
+  $('#trPrev').disabled = TR.page === 0;
+  $('#trNext').disabled = !l.next_cursor;
+}
+// ---- dialogs: one at a time in #trScrim; focus moves in, Tab stays in, Escape / Close / the scrim close it and
+// focus returns to what opened it
+function trDialog({ title, sub = null, body, foot = null, cls = '' }) {
+  if (!trDialogOpen()) TR.lastFocus = document.activeElement;
+  const scrim = $('#trScrim');
+  const dlg = h('div', { class: `picker tr-dialog ${cls}`.trim(), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'trDlgTitle', 'aria-describedby': sub ? 'trDlgSub' : null },
+    h('div', { class: 'picker-head' },
+      h('div', {}, h('h2', { id: 'trDlgTitle' }, title), sub ? h('p', { id: 'trDlgSub' }, sub) : null),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => trClose() }, icon('x'))),
+    h('div', { class: 'picker-body' }, body),
+    foot ? h('div', { class: 'picker-foot tr-foot' }, foot) : null);
+  scrim.replaceChildren(dlg);
+  scrim.hidden = false;
+  const shown = (x) => x.getClientRects().length && !x.closest('[hidden]');
+  const first = dlg.querySelector('[data-autofocus]') ?? [...dlg.querySelectorAll(FOCUSABLE)].find((x) => shown(x) && !x.closest('.picker-head'));
+  (first ?? dlg.querySelector('.icon-btn')).focus();
+  return dlg;
+}
+function trClose({ restore = true } = {}) {
+  const scrim = $('#trScrim');
+  if (!scrim || scrim.hidden) return;
+  scrim.hidden = true; scrim.replaceChildren(); TR.open = null;
+  const back = TR.lastFocus; TR.lastFocus = null;
+  if (restore) (back?.isConnected ? back : $('#trTitle'))?.focus();
+}
+// ---- preview: header facts, then each step with its before / after screenshots (the action point marked)
+async function trPreview(tid, opener) {
+  TR.lastFocus = opener ?? document.activeElement;
+  let j;
+  try { j = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?limit=50`); } catch (e) { toast(`Couldn’t open the trajectory: ${e.message}`); return; }
+  const t = j.trajectory, frames = new Map(j.frames.map((f) => [f.frame, f]));
+  const facts = [['Operator', h('code', { class: 'tr-op' }, t.operator)], ['Started', trUtc(t.started_at)], ['Ended', trUtc(t.ended_at)], ['Steps', trNum(j.total_steps)],
+    ['Outcome', TR_OUTCOMES[t.outcome] ?? t.outcome], ['Instruction', t.instruction ?? 'Not inferred'], ['Source', t.source ?? '–'], ['Region', t.region ?? '–']];
+  const list = h('ol', { class: 'tr-steps', 'aria-label': 'Steps' });
+  const more = h('button', { class: 'btn btn-sm', type: 'button', hidden: j.next_offset == null }, 'Show more steps');
+  let next = j.next_offset;
+  const add = (steps) => list.append(...steps.map((s) => trStep(s, frames, tid)));
+  add(j.steps);
+  more.addEventListener('click', async () => {
+    try {
+      const n = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?offset=${next}&limit=50`);
+      const firstNew = list.children.length;
+      add(n.steps); next = n.next_offset; more.hidden = next == null;
+      list.children[firstNew]?.focus();
+    } catch (e) { toast(`Couldn’t load more steps: ${e.message}`); }
+  });
+  TR.open = tid;
+  trDialog({ title: 'Trajectory', sub: `${tid} · ${t.schema}`, cls: 'tr-preview',
+    body: [h('dl', { class: 'tr-facts' }, facts.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))), list, more],
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Close')] });
+}
+function trStep(s, frames, tid) {
+  const a = s.action ?? {}, o = s.observation ?? {};
+  const pt = a.point ?? (a.bbox ? [(a.bbox[0] + a.bbox[2]) / 2, (a.bbox[1] + a.bbox[3]) / 2] : null);
+  const shot = (n, label, mark) => {
+    const f = n == null ? null : frames.get(n);
+    if (!f?.image_url) return h('figure', { class: 'tr-shot' }, h('div', { class: 'tr-noimg' }, 'No screenshot kept'), h('figcaption', {}, label));
+    return h('figure', { class: 'tr-shot' },
+      h('div', { class: 'tr-img' }, h('img', { src: f.image_url, alt: `${label}: screen ${n} of the trajectory`, loading: 'lazy', width: f.w ?? null, height: f.h ?? null }),
+        mark && pt ? h('span', { class: 'tr-marker', style: `left:${pt[0] / 10}%;top:${pt[1] / 10}%`, role: 'img', 'aria-label': `Action point at ${pt[0]}, ${pt[1]} of 1000` }) : null),
+      h('figcaption', {}, label));
+  };
+  const what = [a.target && `“${a.target}”`, a.role && `(${a.role})`, a.text && `typed “${a.text}”`, a.keys && `keys ${a.keys.join(' + ')}`,
+    a.scroll && `scrolled ${a.scroll.dx}, ${a.scroll.dy}`, a.duration_ms && `${Math.round(a.duration_ms / 1000)} s`].filter(Boolean).join(' ');
+  return h('li', { class: 'tr-step', tabindex: '-1' },
+    h('div', { class: 'tr-step-head' }, h('span', { class: 'tr-step-n' }, `Step ${s.step + 1}`), h('span', { class: 'tr-act' }, a.type ?? '?'), h('span', { class: 'tr-what' }, what),
+      h('span', { class: 'tr-app' }, [o.app, o.window].filter(Boolean).join(' · '))),
+    s.thought ? h('p', { class: 'tr-thought' }, `Reason: ${s.thought}`) : null,
+    h('div', { class: 'tr-shots' }, shot(o.frame_before, 'Before', true), shot(o.frame_after, 'After', false)));
+}
+// ---- export: format and screenshots; the estimate comes from the server (dry run); the browser downloads the stream
+function trExportDialog() {
+  const radio = (name, value, label, hint, checked) => h('label', { class: 'tr-radio' }, h('input', { type: 'radio', name, value, checked }),
+    h('span', {}, h('strong', {}, label), h('small', {}, hint)));
+  const est = h('p', { class: 'tr-estimate', id: 'trEstimate', 'aria-live': 'polite' }, 'Estimating…');
+  const filt = [TR.f.since && `from ${TR.f.since}`, TR.f.until && `to ${TR.f.until}`, TR.f.operator && `operator ${TR.f.operator}`, TR.f.outcome && `outcome ${TR_OUTCOMES[TR.f.outcome]}`].filter(Boolean);
+  const idBox = TR.identity ? h('label', { class: 'set-check tr-identity' }, h('input', { type: 'checkbox', id: 'trIdentity' }),
+    h('span', {}, 'Include identities (operator sub, name and session id). Audited: only with a recorded need.')) : null;
+  const dlg = trDialog({ title: 'Export training data', sub: `${filt.length ? `Filtered: ${filt.join(', ')}` : 'Everything'}. A gzip JSON Lines file; its last line says where to resume if it stops early.`, cls: 'tr-export',
+    body: [
+      h('fieldset', { class: 'set-group' }, h('legend', {}, 'Format'),
+        radio('trFormat', 'raw', 'Raw trajectories', 'al-trajectory/1 records as stored: header, frames, steps.', true),
+        radio('trFormat', 'chat', 'Chat fine-tuning', 'One OpenAI-compatible chat example per step, with the action as a tool call.', false)),
+      h('fieldset', { class: 'set-group' }, h('legend', {}, 'Screenshots'),
+        radio('trFrames', 'none', 'None', 'Text only (screen text, actions, reasons).', true),
+        radio('trFrames', 'refs', 'Links', 'Links to this server: open them signed in as a training admin.', false),
+        radio('trFrames', 'inline', 'Embedded', 'Each image in the file (base64): much larger.', false)),
+      idBox, est],
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Cancel'),
+      h('button', { class: 'btn btn-primary', type: 'button', id: 'trExportGo' }, icon('download'), 'Export')] });
+  const opts = () => ({ format: dlg.querySelector('input[name=trFormat]:checked').value, frames: dlg.querySelector('input[name=trFrames]:checked').value,
+    identity: $('#trIdentity')?.checked ? 'true' : '' });
+  let n = 0;
+  const estimate = async () => {
+    const me = ++n, o = opts();
+    est.textContent = 'Estimating…';
+    try {
+      const r = await trFetch(`${TR_API}/export?${trQuery({ format: o.format, frames: o.frames, dry_run: 1 })}`);
+      if (me !== n) return;
+      est.textContent = `${trNum(r.trajectories)} trajectories, about ${trBytes(r.estimated_bytes)} before compression${o.format === 'chat' ? ' (chat lines repeat the prompt per step: expect more)' : ''}.`
+        + (r.over_max ? ` Over the ${trBytes(r.max_bytes)} limit of one export: it stops there and gives a resume point.` : '');
+    } catch (e) { if (me === n) est.textContent = `Couldn’t estimate: ${e.message}`; }
+  };
+  dlg.addEventListener('change', estimate);
+  estimate();
+  $('#trExportGo').addEventListener('click', () => {
+    const o = opts();
+    const a = h('a', { href: `${TR_API}/export?${trQuery({ format: o.format, frames: o.frames, identity: o.identity })}`, download: '', hidden: true });
+    document.body.append(a); a.click(); a.remove();
+    trClose();
+    toast(`Export started (${o.format === 'chat' ? 'chat fine-tuning' : 'raw trajectories'}): your browser saves the file.`, 4500);
+  });
+}
+// ---- purge one: says what goes; Cancel has the focus
+function trPurgeDialog(t, opener) {
+  TR.lastFocus = opener ?? document.activeElement;
+  const go = h('button', { class: 'btn btn-danger', type: 'button' }, 'Purge permanently');
+  trDialog({ title: 'Purge this trajectory?', sub: `${t.trajectory_id} · started ${trUtc(t.started_at)} · ${t.operator}`, cls: 'tr-confirm',
+    body: h('p', { class: 'tr-warn' }, `This deletes the trajectory, its ${trNum(t.images ?? t.frames ?? 0)} screenshots and every stored copy (database and object storage). It can’t be undone.`),
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', 'data-autofocus': '', onclick: () => trClose() }, 'Cancel'), go] });
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      const r = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(t.trajectory_id)}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
+      trClose({ restore: false });
+      toast(`Purged: ${trNum(r.purged.trajectories)} trajectory, ${trNum(r.purged.frames)} screenshots.`, 4500);
+      await loadTraining({ focus: '#trTitle' });
+    } catch (e) { go.disabled = false; toast(`Couldn’t purge: ${e.message}`); }
+  });
+}
+// ---- privacy purge: by operator (pseudonym or sub) or by session; a reason and a typed confirmation are required
+function trPrivacyDialog() {
+  const by = h('select', { class: 'select', id: 'trPBy' }, h('option', { value: 'operator' }, 'Operator pseudonym (op-…)'), h('option', { value: 'operator_sub' }, 'Operator sign-in id (sub)'),
+    h('option', { value: 'session_id' }, 'Session id'));
+  const val = h('input', { type: 'text', id: 'trPVal', autocomplete: 'off', spellcheck: 'false', list: 'trPOps', required: true, 'aria-describedby': 'trPValHint' });
+  const reason = h('textarea', { id: 'trPReason', rows: '3', maxlength: '500', required: true, 'aria-describedby': 'trPReasonHint' });
+  const confirm = h('input', { type: 'text', id: 'trPConfirm', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'trPConfirmHint' });
+  const go = h('button', { class: 'btn btn-danger', type: 'button', id: 'trPGo', disabled: true }, 'Purge permanently');
+  const err = h('p', { class: 'tr-error', id: 'trPErr', role: 'alert', hidden: true });
+  const count = h('span', { class: 'field-hint', id: 'trPReasonHint' }, 'Required: why (a ticket or request reference). 0 / 500');
+  trDialog({ title: 'Privacy purge', sub: 'Deletes every trajectory, screenshot and stored copy of one operator or one session, at once. It can’t be undone and it is audited.', cls: 'tr-privacy',
+    body: [h('div', { class: 'field' }, h('label', { for: 'trPBy' }, 'Purge by'), by),
+      h('div', { class: 'field' }, h('label', { for: 'trPVal' }, 'Operator or session'), val, h('datalist', { id: 'trPOps' }, TR.operators.map((o) => h('option', { value: o }))),
+        h('span', { class: 'field-hint', id: 'trPValHint' }, 'Exactly as it appears: op- and 16 characters, the sign-in id, or the session id.')),
+      h('div', { class: 'field' }, h('label', { for: 'trPReason' }, 'Reason'), reason, count),
+      h('div', { class: 'field' }, h('label', { for: 'trPConfirm' }, 'Type PURGE to confirm'), confirm, h('span', { class: 'field-hint', id: 'trPConfirmHint' }, 'In capitals.')),
+      err],
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Cancel'), go] });
+  const check = () => {
+    count.textContent = `Required: why (a ticket or request reference). ${reason.value.trim().length} / 500`;
+    go.disabled = !(val.value.trim() && reason.value.trim() && confirm.value === 'PURGE');
+  };
+  for (const x of [by, val, reason, confirm]) x.addEventListener('input', check);
+  go.addEventListener('click', async () => {
+    if (go.disabled) return;
+    go.disabled = true; err.hidden = true;
+    try {
+      const ask = { [by.value]: val.value.trim(), reason: reason.value.trim() };
+      const post = (more) => trFetch(`${TR_API}/purge`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify({ ...ask, ...more }) });
+      const p = (await post({})).purged;
+      // object storage is scanned in parts (copies only it still holds): continue until the server says it is complete
+      let scan = p.object_scan, rounds = 0;
+      if (scan && !scan.complete) go.textContent = 'Purging…';
+      while (scan && !scan.complete && scan.next && rounds++ < 200) {
+        const q = (await post({ continue_after: scan.next })).purged;
+        for (const k of ['objects', 'object_only_trajectories', 'failed']) p[k] += q[k];
+        scan = q.object_scan;
+      }
+      trClose({ restore: false });
+      const n = p.trajectories + p.object_only_trajectories;
+      toast(`${n ? `Purged ${trNum(n)} trajectories and ${trNum(p.frames)} screenshots.` : 'Nothing matched: nothing was purged.'}${scan && !scan.complete ? ' Object storage was not fully checked: run the same purge again to finish.' : ''}`, 6000);
+      $('#trPrivacy').focus();
+      await loadTraining();
+    } catch (e) { go.textContent = 'Purge permanently'; err.textContent = e.message; err.hidden = false; check(); }
+  });
+}
+// live: a training admin purged something (here or in another tab): refresh what shows; an open preview of a purged
+// trajectory closes
+function trainingChanged(data) {
+  if (!TR.on) return;
+  let j = null; try { j = JSON.parse(data); } catch { return; }
+  const ids = Array.isArray(j?.trajectories) ? j.trajectories.filter((x) => typeof x === 'string') : [];
+  if (TR.open && ids.includes(TR.open)) { trClose(); announce('This trajectory was purged.'); toast('This trajectory was purged.'); }
+  if (S.view !== 'training') return;
+  clearTimeout(TR.reloadT);
+  TR.reloadT = setTimeout(() => loadTraining(), 300);
+}
+
 // ------------------------------------------------------------------ live push (GET /api/stream)
 // The server tells every open tab when a session it can read was deleted or changed. Without the stream (blocked,
 // over the per-person limit, signed out) the page falls back to polling: the Sessions list notices rows that went,
@@ -2483,6 +2818,7 @@ const LIVE = {
     es.addEventListener('open', () => { this.ok = true; this.wait = 1000; });
     es.addEventListener('session.deleted', (e) => { const id = liveId(e.data); if (id) sessionGone(id, { why: 'remote' }); });
     es.addEventListener('session.changed', (e) => { const id = liveId(e.data); if (id) sessionChanged(id); });
+    es.addEventListener('training.changed', (e) => trainingChanged(e.data));     // sent to training admins only
     es.addEventListener('error', () => {
       this.ok = false;
       if (es.readyState !== EventSource.CLOSED) return;              // the browser reconnects by itself
@@ -2521,9 +2857,13 @@ if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
 
 // ------------------------------------------------------------------ boot
 { const q = new URLSearchParams(location.search).get('view'); if (q) localStorage.setItem('sp.view', q); }
+// (Training data only exists once the status says this person is a training admin: it is chosen then)
+TR.wanted = localStorage.getItem('sp.view') === 'training';
 S.view = ['actions', 'sessions', 'engagement', 'summary'].includes(localStorage.getItem('sp.view')) ? localStorage.getItem('sp.view') : 'timeline';
 setView(S.view, { load: false });       // what shows now; what's in it once the status says what's recording
 refreshStatus().then(() => {
+  if (TR.wanted && TR.on) setView('training');
+  TR.wanted = false;
   loadInitial();                         // (loads Actions too)
   if (S.view === 'sessions') loadSessions();
   if (S.view === 'engagement' || S.view === 'summary') loadEngagement();

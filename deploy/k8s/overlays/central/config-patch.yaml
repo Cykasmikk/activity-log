@@ -20,3 +20,4 @@ data:
   RETENTION_SESSIONS_DAYS: "0"                                          # 0 = sessions kept until someone deletes them
   RETENTION_TRAINING_DAYS: "730"                                        # training telemetry (required here, at most 1825)
   RETENTION_TRAINING_FRAMES_DAYS: "180"                                 # pictures in training telemetry (<= RETENTION_TRAINING_DAYS)
+  TRAINING_ADMIN_GROUPS: SG-AL-TrainingAdmins-central                   # Ping group allowed to see / export / purge training data (placeholder)

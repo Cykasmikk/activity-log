@@ -137,6 +137,7 @@ test:unit:
     - node test/unit/session-lifecycle.mjs
     - node test/unit/virtual-buckets.mjs
     - node test/unit/training.mjs
+    - node test/unit/training-admin.mjs
   artifacts:
     paths: [dist/]
     expire_in: 1 week

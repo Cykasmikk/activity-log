@@ -3,9 +3,12 @@
 // tells exactly the connections whose person could read that session, so their tabs drop or refresh it at once.
 //
 //   const hub = createLiveHub({ log });
-//   hub.open(res, actor)            → false when that person already has `maxPerActor` streams (caller answers 429)
+//   hub.open(res, actor, { roles }) → false when that person already has `maxPerActor` streams (caller answers 429).
+//                                     roles: duties the stream's person holds now (ROLES: 'training-admin'), fixed per stream
 //   hub.publish(type, data, rows)   → delivers to connections that can read ANY of `rows` ({ owner, visibility,
 //                                     shared_groups }); compute rows BEFORE deleting (the row is gone afterwards)
+//   hub.publishRole(type, data, role) → delivers only to connections opened with that role (training.changed goes to
+//                                     training admins only; session audiences are untouched)
 //   hub.closeFor(sub)               → ends that person's streams (they signed out)
 //   hub.closeAll()                  → ends every stream (graceful shutdown: streams must not hold the drain open)
 //
@@ -20,6 +23,7 @@ import { canReadSession, normalizeActor } from './sqlite-db.mjs';
 
 const EVENT_NAME = /^[a-z][a-z.]{0,40}$/;
 export const LOCAL_ACTOR = Object.freeze({ sub: 'local', name: '', holdingGroups: Object.freeze([]), admin: false });   // single-user modes
+export const ROLES = Object.freeze(['training-admin']);
 
 // Whom a stream is for. Multi-user modes (oidc, proxy): only a signed-in person; none = the route answers 401 (never the
 // single-user owner, even if the sign-in gate in front of it ever changed). Single-user modes: the local owner.
@@ -42,12 +46,12 @@ export function createLiveHub({ maxPerActor = 6, heartbeatMs = 25_000, maxAgeMs 
     try { c.res.write(text); } catch (e) { log?.debug?.('live stream write failed', { err: e }); drop(c); }
   }
 
-  function open(res, actorIn) {
+  function open(res, actorIn, { roles = [] } = {}) {
     const actor = normalizeActor(actorIn);
     if ((perActor.get(actor.sub) ?? 0) >= maxPerActor) return false;
     res.writeHead(200, { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     res.flushHeaders?.();
-    const c = { res, actor, timer: null, life: null };
+    const c = { res, actor, roles: new Set((Array.isArray(roles) ? roles : []).filter((r) => ROLES.includes(r))), timer: null, life: null };
     conns.add(c);
     perActor.set(actor.sub, (perActor.get(actor.sub) ?? 0) + 1);
     c.timer = setInterval(() => write(c, ': heartbeat\n\n'), heartbeatMs);
@@ -69,6 +73,15 @@ export function createLiveHub({ maxPerActor = 6, heartbeatMs = 25_000, maxAgeMs 
     return n;
   }
 
+  function publishRole(type, data, role) {
+    if (!EVENT_NAME.test(type)) throw new TypeError('bad event name');
+    if (!ROLES.includes(role)) return 0;
+    const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    let n = 0;
+    for (const c of [...conns]) if (c.roles.has(role)) { write(c, msg); n++; }
+    return n;
+  }
+
   function end(c) { drop(c); try { c.res.end(); } catch { /* already gone */ } }
   function closeFor(sub) {
     let n = 0;
@@ -77,5 +90,5 @@ export function createLiveHub({ maxPerActor = 6, heartbeatMs = 25_000, maxAgeMs 
   }
   function closeAll() { for (const c of [...conns]) end(c); }
 
-  return { open, publish, closeFor, closeAll, size: () => conns.size, countFor: (sub) => perActor.get(sub) ?? 0 };
+  return { open, publish, publishRole, closeFor, closeAll, size: () => conns.size, countFor: (sub) => perActor.get(sub) ?? 0 };
 }

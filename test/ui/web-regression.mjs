@@ -17,6 +17,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullChromium } from '../lib/browser.mjs';
 import { diffPng, closeDiff } from '../lib/imgdiff.mjs';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { openDb } from '../../web/sqlite-db.mjs';
+import { createTrainingPipeline } from '../../web/trajectory.mjs';
+import { validateLook } from '../../web/vision.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BASE = path.join(ROOT, 'test', 'baselines', 'web');
@@ -25,7 +30,8 @@ const UPDATE = process.argv.includes('--update');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'parity-session-v2.json');   // people, engagements and a summary
 // Every screen and dialog that is snapped. A new screen or dialog needs an entry here and a snap() below.
 const SCREENS = ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', 'side-dock', 'engagement', 'summary',
-  'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu'];
+  'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu',
+  'training-view', 'training-preview', 'training-export', 'training-purge'];
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
@@ -46,6 +52,61 @@ let up = false;
 for (let i = 0; i < 80 && !up; i++) { try { up = (await fetch(`http://127.0.0.1:${port}/readyz`)).ok; } catch {} if (!up) await new Promise((r) => setTimeout(r, 250)); }
 if (!up) { console.log(`FAIL  web server did not start:\n${srvLog}`); await stopServer(); process.exit(1); }
 const URL_ = `http://localhost:${port}/`;
+
+// the Training data server (started after the main drive): fixed trajectories, training admin on this machine
+const training = await (async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-uireg-training-'));
+  const key = crypto.createHash('sha256').update('activity-log web-regression training fixture').digest();
+  const encodeJpeg = createRequire(import.meta.url)('../../vendor/jpeg-js/encoder.js');
+  const jpeg = (seed) => {
+    const w = 192, h = 108, px = Buffer.alloc(w * h * 4);
+    for (let i = 0; i < w * h; i++) { const x = i % w, y = Math.floor(i / w); px[i * 4] = (40 + x + seed * 30) & 255; px[i * 4 + 1] = (60 + y * 2) & 255; px[i * 4 + 2] = (90 + seed * 50) & 255; px[i * 4 + 3] = 255; }
+    return Buffer.from(encodeJpeg({ data: px, width: w, height: h }, 85).data);
+  };
+  const db = openDb(path.join(dir, 'activity-log.db'), {});
+  const P = createTrainingPipeline({ db, s3: null, training: { enabled: true, captureFrames: true }, pseudonymKey: key, region: 'local', appVersion: '0.1.0' });
+  const rows = [
+    ['analyst-a', 'done', 'Reconcile the November supplier invoices'], ['analyst-b', 'partial', 'Update the Q4 forecast workbook'],
+    ['analyst-a', 'done', 'File the travel expense claim'], ['analyst-c', 'abandoned', null],
+    ['analyst-b', 'done', 'Triage the shared mailbox'], ['analyst-a', 'unknown', 'Export the monthly access review'],
+  ];
+  const ctxOf = { app: 'Excel', window: 'Invoices.xlsx', url: null };
+  let obs = 0;
+  for (const [i, [sub, outcome, instruction]] of rows.entries()) {
+    const session = `2026-11-0${i + 2}_09-30-00`, t0 = Date.UTC(2026, 10, i + 2, 9, 30);
+    const at = (ms) => new Date(t0 + ms).toISOString();
+    await P.begin({ session, startedAt: at(0), sub, holdingGroups: [] });
+    const ids = [];
+    for (let k = 0; k < 3; k++) { const id = ++obs; ids.push(id); await P.frame({ session, id, time: at((k + 1) * 4000), buf: jpeg(k), ocr: [{ text: `row ${k}`, bbox: [0, 0, 100, 20] }] }); }
+    const ob = (k) => ({ obs: ids[k], time: at((k + 1) * 4000) });
+    await P.look(session, { time: at(4500), before: null, after: ob(0), look: validateLook({ ...ctxOf, actions: [] }), context: ctxOf });
+    await P.look(session, { time: at(8500), before: ob(0), after: ob(1), context: ctxOf,
+      look: validateLook({ ...ctxOf, actions: [{ type: 'click', target: 'Approve', role: 'button', point: [700, 300], bbox: [650, 280, 750, 320], thought: 'approve the matched invoice', confidence: 0.9 }], confidence: 0.8 }) });
+    await P.look(session, { time: at(12500), before: ob(1), after: ob(2), context: ctxOf,
+      look: validateLook({ ...ctxOf, actions: [{ type: 'type', target: 'Comment', text: 'matched to PO', thought: 'note why' }], confidence: 0.7 }) });
+    await P.finalize(session, { endedAt: at(60_000 * (i + 2)), ai: { json: async () => ({ instruction, episodes: [], outcome }) } });
+  }
+  await P.settled();
+  db.close();
+  let child = null, url = null;
+  return {
+    get url() { return url; },
+    async start() {
+      const p2 = await freePort();
+      child = spawn(process.execPath, ['web/server.mjs'], { cwd: ROOT, env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_NO_WARNINGS: '1', AL_DATA: dir, AL_PORT: String(p2),
+        LOG_LEVEL: 'warn', AI_VISION: '0', TRAINING_ADMIN_LOCAL: '1', TRAINING_PSEUDONYM_KEY: key.toString('base64') } });
+      child.stdout.on('data', (d) => { srvLog += d; }); child.stderr.on('data', (d) => { srvLog += d; });
+      let ready = false;
+      for (let i = 0; i < 80 && !ready; i++) { try { ready = (await fetch(`http://127.0.0.1:${p2}/readyz`)).ok; } catch {} if (!ready) await new Promise((r) => setTimeout(r, 250)); }
+      if (!ready) throw new Error(`the training data server did not start:\n${srvLog}`);
+      url = `http://localhost:${p2}/`;
+    },
+    async stop() {
+      if (child && child.exitCode == null) await new Promise((r) => { child.once('exit', r); child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 5000); });
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+})();
 
 // ---------------------------------------------------------------------------------------------- drive
 const ctx = await chromium.launchPersistentContext('', { executablePath: fullChromium(), headless: true, viewport: { width: 1360, height: 900 }, colorScheme: 'dark',
@@ -145,9 +206,37 @@ try {
   await page.keyboard.press('Escape');
   const features = await page.evaluate(() => fetch('/api/status').then((r) => r.json()).then((s) => s.features));
   fs.writeFileSync(path.join(OUT, 'features.json'), JSON.stringify(features, null, 1) + '\n');
+
+  // ---- Training data (training admins only): a second server, TRAINING_ADMIN_LOCAL=1 (development), on a data volume
+  // seeded with fixed trajectories. The pseudonym key is derived from a fixed label (not a secret: these fixtures only)
+  // so operators and trajectory ids are the same every run. Training images get random ids, so the two byte counts
+  // (stored size, export estimate) move by a few bytes per run: they are masked before the snapshot.
+  await training.start();
+  await page.goto(`${training.url}?view=training`);
+  await page.waitForSelector('#trainingView:not([hidden]) #trRows tr[data-tid]', { timeout: 20000 });
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important }'
+    + ' .appbar, #toast { visibility: hidden !important }' });
+  const mask = () => page.evaluate(() => { for (const q of ['#trKSize', '#trEstimate']) { const e = document.querySelector(q); if (e) e.textContent = q === '#trKSize' ? '(size)' : '(estimate)'; } });
+  await mask();
+  await snap('training-view', '#trainingView');
+  await page.locator('#trRows tr[data-tid]').first().getByRole('button', { name: /^Preview/ }).click();
+  await page.waitForSelector('#trScrim:not([hidden]) .tr-step');
+  await page.waitForFunction(() => [...document.querySelectorAll('.tr-img img')].every((i) => i.complete && i.naturalWidth > 0));
+  await snap('training-preview', '#trScrim .picker');
+  await page.keyboard.press('Escape');
+  await page.click('#trExport');
+  await page.waitForFunction(() => /trajectories, about/.test(document.querySelector('#trEstimate')?.textContent ?? ''));
+  await mask();
+  await snap('training-export', '#trScrim .picker');
+  await page.keyboard.press('Escape');
+  await page.click('#trPrivacy');
+  await page.waitForSelector('#trScrim:not([hidden]) .tr-privacy');
+  await snap('training-purge', '#trScrim .picker');
+  await page.keyboard.press('Escape');
 } catch (e) { driveError = e; }
 await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 5000))]);
 await stopServer();
+await training.stop();
 fs.rmSync(data, { recursive: true, force: true });
 
 ok(!driveError, `drove every screen of the web UI${driveError ? `: ${driveError.message.split('\n')[0]}` : ''}`);

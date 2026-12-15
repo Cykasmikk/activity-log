@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser } from '../../web/config.mjs';
+import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser, isTrainingAdmin } from '../../web/config.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REGIONS = ['east', 'central', 'west'];
@@ -128,6 +128,16 @@ for (const r of REGIONS) {
     let noKey = null; try { loadConfig({ ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key',
       S3_SECRET_ACCESS_KEY: 'test-only-secret-key', VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing') }); } catch (e) { noKey = e; }
     ok(/TRAINING_PSEUDONYM_KEY/.test(noKey?.message ?? ''), `${r}: without TRAINING_PSEUDONYM_KEY the production config refuses to start while training is on`);
+    // training data admin: this region's own Ping group (overlay), identity export for nobody, no local admin, 2 GiB cap
+    ok(cm.TRAINING_ADMIN_GROUPS === `SG-AL-TrainingAdmins-${r}` && cfg.training.adminGroups.join() === `SG-AL-TrainingAdmins-${r}` && cm.TRAINING_IDENTITY_GROUPS === '' && cfg.training.identityGroups.length === 0
+      && cm.TRAINING_ADMIN_LOCAL === '0' && cfg.training.adminLocal === false && cfg.training.exportMaxBytes === 2 * 1024 ** 3
+      && isTrainingAdmin([`SG-AL-TrainingAdmins-${r}`], cfg) && !isTrainingAdmin(['al-admins'], cfg) && !holdingGroupsOf([`SG-AL-TrainingAdmins-${r}`], cfg).length,
+      `${r}: training data admin: ${cm.TRAINING_ADMIN_GROUPS} (overlay), identity export for nobody, no local admin, 2 GiB export cap; al-admins alone is not a training admin`);
+    const prodEnv = { ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key',
+      S3_SECRET_ACCESS_KEY: 'test-only-secret-key', VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing'), TRAINING_PSEUDONYM_KEY: TEST_PSEUDONYM_KEY() };
+    let noAdmins = null; try { loadConfig({ ...prodEnv, TRAINING_ADMIN_GROUPS: '' }); } catch (e) { noAdmins = e; }
+    let local = null; try { loadConfig({ ...prodEnv, TRAINING_ADMIN_LOCAL: '1' }); } catch (e) { local = e; }
+    ok(/TRAINING_ADMIN_GROUPS/.test(noAdmins?.message ?? '') && /TRAINING_ADMIN_LOCAL/.test(local?.message ?? ''), `${r}: the production config refuses to start without TRAINING_ADMIN_GROUPS, or with TRAINING_ADMIN_LOCAL=1`);
     // data segregation: holding groups by prefix, admins separate, directory-wide groups never hold data
     ok(cfg.access.groupPrefix === 'al-holding-' && cfg.access.groups.length === 0 && cfg.access.adminGroups.join() === 'al-admins'
       && holdingGroupsOf(['All-Staff', 'activity-log-users', 'al-holding-alpha', 'al-admins'], cfg).join() === 'al-holding-alpha'
@@ -241,7 +251,7 @@ if (hasKustomize) {
   ok(images.length >= 6 && images.every((i) => i.startsWith('${HARBOR_REGISTRY}/')) && /SECURE_ANALYZERS_PREFIX: \$\{HARBOR_REGISTRY\}\//.test(code) && /TRIVY_DB_REPOSITORY: \$\{HARBOR_REGISTRY\}\//.test(code),
     `CI: all ${images.length} tool images, GitLab analyzers and Trivy DBs come from Harbor`);
   ok(/ARTIFACTORY_NPM_URL/.test(code) && /_authToken=\\\$\{ARTIFACTORY_NPM_TOKEN\}/.test(code) && /npm ci/.test(code), 'CI: npm through Artifactory, token referenced (never written to .npmrc)');
-  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests', 's3-and-segregation', 'session-lifecycle', 'virtual-buckets', 'training'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only ui\b/.test(code), 'CI: build, all unit suites and the web UI regression suite run');
+  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests', 's3-and-segregation', 'session-lifecycle', 'virtual-buckets', 'training', 'training-admin'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only ui\b/.test(code), 'CI: build, all unit suites and the web UI regression suite run');
   ok(/template: Jobs\/SAST\.gitlab-ci\.yml/.test(code) && /template: Jobs\/Secret-Detection\.gitlab-ci\.yml/.test(code) && /trivy fs/.test(code) && /trivy image --input image\.tar --exit-code 1/.test(code), 'CI: SAST, secret detection, Trivy filesystem + image CVE gate');
   ok(/\/kaniko\/executor/.test(code) && /--no-push/.test(code) && /crane push image\.tar/.test(code) && /\$\{CI_COMMIT_SHORT_SHA\}/.test(code) && /immutable/.test(code), 'CI: Kaniko build, scan before push, immutable short-SHA tag');
   ok(REGIONS.every((r) => code.includes(`deploy:${r}:`) && code.includes(`REGION: ${r}`)) && /kustomize edit set image/.test(code) && /@\$\{IMAGE_DIGEST\}/.test(code) && /\[skip ci\]/.test(code), 'CI: GitOps bump per region pins tag@digest');

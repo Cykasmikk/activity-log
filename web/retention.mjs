@@ -56,6 +56,7 @@ export function createRetentionSweeper({ db, retention, log = SILENT, notify = n
     const framesCutoffIso = new Date(nowMs - r.trainingFramesDays * DAY_MS).toISOString();
     try {
       const res = await trainingHook({ cutoffIso, framesCutoffIso, now: nowMs });
+      if (res === null) return null;                          // the hook had nothing to sweep (no training data held)
       const byVb = res && typeof res.byVb === 'object' && res.byVb ? res.byVb : {};
       log.info('audit', { event: 'audit', action: 'retention.sweep', scope: 'training', actor: RETENTION_ACTOR.sub, days: r.trainingDays, frames_days: r.trainingFramesDays,
         cutoff: cutoffIso, frames_cutoff: framesCutoffIso, by_vb: byVb });

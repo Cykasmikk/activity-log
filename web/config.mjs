@@ -67,6 +67,15 @@
 //   TRAINING_CAPTURE_FRAMES  1 (default) / 0: keep every frame the page sends for training, whatever "Keep screenshots" says
 //   TRAINING_PSEUDONYM_KEY   secret: base64 of 32+ random bytes; operator = "op-" + HMAC-SHA256(key, sub) first 16 hex.
 //                            Required in production regions while training is on; locally a random per-install key.
+// Training data admin (web/training-admin.mjs, /api/admin/training/...): a separate duty from OIDC_ADMIN_GROUPS.
+//   TRAINING_ADMIN_GROUPS    comma-separated Ping groups whose members may see, export and purge training data (oidc /
+//                            proxy only). Being in OIDC_ADMIN_GROUPS does not grant it unless the group is listed here
+//                            too. Required (non-empty) in production regions while training is on.
+//   TRAINING_IDENTITY_GROUPS comma-separated Ping groups whose training admins may also export identities (operator sub,
+//                            display name, raw session id: identity=true, audited). Default empty = nobody.
+//   TRAINING_ADMIN_LOCAL     1 = the single-user modes (none / basic) get training admin on this machine (development
+//                            only; refused in production regions). Default 0: no training admin without group claims.
+//   TRAINING_EXPORT_MAX_BYTES  most one export may stream, uncompressed (default 2147483648 = 2 GiB)
 //
 // Retention (validated here, enforced by web/retention.mjs every ~6 h and at start-up):
 //   RETENTION_SESSIONS_DAYS         sessions are hard-deleted this many days after they ended (default 0 = kept until deleted)
@@ -89,7 +98,9 @@ export const DEFAULTS = Object.freeze({
   port: 3050, host: '127.0.0.1', keepDays: 30, shutdownGraceMs: 10_000, region: 'local', logLevel: 'info',
   scopes: 'openid profile email', userHeader: 'x-forwarded-user', groupsHeader: 'x-forwarded-groups',
   retentionSessionsDays: 0, retentionTrainingDays: 730, retentionTrainingFramesDays: 180,
+  trainingExportMaxBytes: 2 * 1024 ** 3,
 });
+export const MIN_EXPORT_BYTES = 1024 ** 2, MAX_EXPORT_BYTES = 64 * 1024 ** 3;
 export const MAX_TRAINING_DAYS_PROD = 1825;
 const MIN_SESSION_SECRET = 32;
 const MIN_PROD_PASSWORD = 12;
@@ -185,7 +196,8 @@ export function holdingGroupsOf(userGroups, cfg) {
   let out;
   if (prefix || allow.size) out = groups.filter((g) => (prefix && g.startsWith(prefix) && g.length > prefix.length) || allow.has(g));
   else {
-    const skip = new Set([...groupList(cfg?.auth?.requiredGroups ?? a.requiredGroups), ...groupList(a.adminGroups)]);
+    const skip = new Set([...groupList(cfg?.auth?.requiredGroups ?? a.requiredGroups), ...groupList(a.adminGroups),
+      ...groupList(cfg?.training?.adminGroups), ...groupList(cfg?.training?.identityGroups)]);   // duty groups never hold data
     out = groups.filter((g) => !skip.has(g));
   }
   return out.sort();
@@ -195,6 +207,17 @@ export function holdingGroupsOf(userGroups, cfg) {
 export function isAdminUser(userGroups, cfg) {
   const admin = new Set(groupList(accessOf(cfg).adminGroups));
   return admin.size > 0 && groupList(userGroups).some((g) => admin.has(g));
+}
+
+// Training data admin (a separate duty: OIDC_ADMIN_GROUPS alone never grants it). `cfg` is the loaded config.
+export function isTrainingAdmin(userGroups, cfg) {
+  const allow = new Set(groupList(cfg?.training?.adminGroups));
+  return allow.size > 0 && groupList(userGroups).some((g) => allow.has(g));
+}
+// May this training admin export identities (identity=true)? Needs TRAINING_IDENTITY_GROUPS membership as well.
+export function isTrainingIdentity(userGroups, cfg) {
+  const allow = new Set(groupList(cfg?.training?.identityGroups));
+  return allow.size > 0 && isTrainingAdmin(userGroups, cfg) && groupList(userGroups).some((g) => allow.has(g));
 }
 
 // ---------------------------------------------------------------- the loader
@@ -417,11 +440,26 @@ export function loadConfig(env = process.env) {
     if (!key || key.length < 32) problems.push('TRAINING_PSEUDONYM_KEY must be standard base64 of at least 32 random bytes (openssl rand -base64 32)');
     else if (key.every((b) => b === key[0])) { problems.push('TRAINING_PSEUDONYM_KEY looks like a placeholder (one byte repeated): use random bytes'); key.fill(0); }
     else training.pseudonymKey = key;
-    if (!training.enabled) warnings.push('TRAINING_PSEUDONYM_KEY is only used while TRAINING_ENABLED=1');
+    if (!training.enabled) warnings.push('TRAINING_ENABLED=0: TRAINING_PSEUDONYM_KEY is only used to find training data still held (privacy purges by sub or session)');
   } else if (production && training.enabled) {
     problems.push(`REGION=${region} is a production region: set TRAINING_PSEUDONYM_KEY (secret store) or turn training off with TRAINING_ENABLED=0`);
   }
   if (!training.enabled && has('TRAINING_CAPTURE_FRAMES')) warnings.push('TRAINING_CAPTURE_FRAMES is ignored while TRAINING_ENABLED=0');
+  // training data admin: its own groups (never implied by OIDC_ADMIN_GROUPS), local only on request and never in production
+  training.adminGroups = groupsFrom('TRAINING_ADMIN_GROUPS');
+  training.identityGroups = groupsFrom('TRAINING_IDENTITY_GROUPS');
+  training.adminLocal = bool('TRAINING_ADMIN_LOCAL', false);
+  training.exportMaxBytes = int('TRAINING_EXPORT_MAX_BYTES', DEFAULTS.trainingExportMaxBytes, MIN_EXPORT_BYTES, MAX_EXPORT_BYTES);
+  const multiUser = mode === 'oidc' || mode === 'proxy';
+  if (production && training.enabled && !training.adminGroups.length) {
+    problems.push(`REGION=${region} is a production region: set TRAINING_ADMIN_GROUPS (the Ping groups allowed to see training data) or turn training off with TRAINING_ENABLED=0`);
+  }
+  if (training.adminLocal && production) problems.push(`TRAINING_ADMIN_LOCAL=1 is for development only and is refused in REGION=${region}: use TRAINING_ADMIN_GROUPS`);
+  else if (training.adminLocal && multiUser) warnings.push(`TRAINING_ADMIN_LOCAL is ignored when OIDC_MODE=${mode}: training admins come from TRAINING_ADMIN_GROUPS`);
+  if ((training.adminGroups.length || training.identityGroups.length) && !multiUser) {
+    warnings.push(`TRAINING_ADMIN_GROUPS / TRAINING_IDENTITY_GROUPS need group claims: they are ignored when OIDC_MODE=${mode}`);
+  }
+  if (training.identityGroups.length && !training.adminGroups.length) warnings.push('TRAINING_IDENTITY_GROUPS has no effect without TRAINING_ADMIN_GROUPS (identity export is for training admins only)');
 
   // ---- retention
   const retention = {

@@ -70,6 +70,7 @@ if (only !== 'ui') {
   await suite('unit: session lifecycle (single-session data, delete cascade, live push)', 'test/unit/session-lifecycle.mjs', []);
   await suite('unit: virtual buckets (client-side encryption, Ceph/Oracle profiles, legacy migration, retention)', 'test/unit/virtual-buckets.mjs', []);
   await suite('unit: training telemetry (redaction, validated vision, trajectories, training vb, pseudonyms, frame ownership)', 'test/unit/training.mjs', []);
+  await suite('unit: training data admin (access matrix, summary/list/cursor, raw + chat export streamed and capped, identity, purges, audit, live)', 'test/unit/training-admin.mjs', []);
 }
 
 // ---------------------------------------------------------------- 3. UI suites (web container in a real browser)
@@ -83,6 +84,7 @@ if (!only) {
   await suite('ui: enterprise UX click-through, keyboard, OIDC, egress', 'test/ui/enterprise-ux.mjs', []);
   await suite('ui: day-to-day journeys (reload, delete, rename, round trip, AI, jump)', 'test/ui/day-to-day.mjs', []);
   await suite('ui: multi-user segregation & Ping security-group sharing', 'test/ui/segregation.mjs', []);
+  await suite('ui: training data admin (no DOM for others, filters, paging, preview, export download, purges, live, keyboard, contrast)', 'test/ui/training-admin.mjs', []);
 }
 
 // ---------------------------------------------------------------- 4. web UI regression (every screen vs its baseline)

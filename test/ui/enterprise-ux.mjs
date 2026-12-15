@@ -798,7 +798,7 @@ try {
   const idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, audience: 'activity-log-api', user: { sub: 'ana', name: 'Ana Analyst', groups: ['activity-log-users'] } });
   cleanups.push(() => idp.close());
   const fakeHost = new URL(fake.url).hostname;
-  const B = await startWeb('prod', (port) => ({ REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET,
+  const B = await startWeb('prod', (port) => ({ REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET,
     OIDC_REDIRECT_URI: `http://localhost:${port}/auth/callback`, OIDC_AUDIENCE: 'activity-log-api', OIDC_REQUIRED_GROUPS: 'activity-log-users',
     AL_SESSION_SECRET: crypto.randomBytes(36).toString('base64'), AI_ALLOWED_HOSTS: fakeHost }));
   // the sign-in screen: GET / → /auth/signin, styled, both themes, no script, no errors

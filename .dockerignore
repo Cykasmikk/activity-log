@@ -23,3 +23,4 @@
 !web/auth.mjs
 !web/signin.mjs
 !web/live.mjs
+!web/training-admin.mjs
