@@ -1,0 +1,1347 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "main",
+   "id": "main",
+   "cls": "main view-actions",
+   "box": "0,0,1128,921",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|28px 36px 0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "pagehead",
+   "box": "36,28,1056,118",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 0px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "p",
+   "id": "rangeTitle",
+   "cls": "pagesub",
+   "text": "Friday 20 November · 10:10 am – 10:40 am",
+   "box": "36,28,1056,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "dl",
+   "cls": "kpis",
+   "box": "36,57,1056,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "36,57,344,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Active time",
+   "box": "52,69,312,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "statActive",
+   "text": "5 min",
+   "box": "52,91,312,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "392,57,344,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "text": "Applications",
+   "box": "408,69,312,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "statApps",
+   "text": "4",
+   "box": "408,91,312,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "kpi",
+   "box": "748,57,344,73",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 16px 13px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "dt",
+   "id": "statCapturesLabel",
+   "text": "Actions",
+   "box": "764,69,312,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "dd",
+   "id": "statCaptures",
+   "text": "16",
+   "box": "764,91,312,26",
+   "style": "26px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "section",
+   "id": "actionsView",
+   "cls": "actions-view",
+   "attrs": "aria-label=User actions",
+   "box": "36,164,1056,701",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "id": "sessionBanner",
+   "cls": "session-banner",
+   "box": "36,164,1056,48",
+   "style": "13px|400|rgb(251, 246, 237)|rgb(17, 77, 70)|rgb(251, 246, 237)|10px 14px|10px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "50,180,16,16",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-inbox",
+   "box": "53,183,11,10",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "id": "sessionBannerText",
+   "text": "Viewing session “Parity fixture” · Friday 20 November · imported",
+   "box": "76,178,910,20",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "id": "sessionBack",
+   "cls": "btn btn-sm",
+   "text": "Back to live",
+   "box": "996,174,82,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "actions-bar",
+   "box": "36,224,1056,50",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "id": "actionCount",
+   "cls": "label",
+   "text": "16 actions",
+   "box": "52,241,57,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "actions-note",
+   "text": "What you did — opened, navigated, clicked, typed, said. Screen contents are left out.",
+   "box": "121,240,421,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "actions-tools",
+   "box": "830,235,250,28",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "jsonBtn",
+   "cls": "btn btn-sm",
+   "text": "JSON",
+   "box": "830,235,70,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "840,241,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-code",
+   "box": "842,244,11,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "copyJsonBtn",
+   "cls": "btn btn-sm",
+   "text": "Copy",
+   "box": "906,235,70,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "916,241,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-copy",
+   "box": "918,243,10,11",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "dlJsonBtn",
+   "cls": "btn btn-sm",
+   "text": "Download",
+   "box": "982,235,98,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "992,241,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-download",
+   "box": "995,243,10,10",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "ol",
+   "id": "actionList",
+   "cls": "action-list",
+   "box": "36,274,1056,591",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 16px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "day",
+   "text": "Friday 20 November",
+   "box": "52,286,1024,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev said",
+   "box": "52,308,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:30:30 am",
+   "attrs": "title=20/11/2026, 10:30:30 am",
+   "box": "52,313,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,313,22,22",
+   "style": "14px|400|rgb(157, 215, 215)|rgb(0, 45, 45)|rgb(157, 215, 215)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,318,12,12",
+   "style": "14px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-mic",
+   "box": "144,319,7,9",
+   "style": "14px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'remind me to feed the fish'",
+   "box": "168,313,898,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Said",
+   "box": "168,315,28,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev nav",
+   "box": "52,341,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:30:00 am",
+   "attrs": "title=20/11/2026, 10:30:00 am",
+   "box": "52,346,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,346,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,351,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "143,353,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "Chrome",
+   "box": "168,346,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Switched to",
+   "box": "168,348,73,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,346,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,348,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev nav",
+   "box": "52,374,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:25:00 am",
+   "attrs": "title=20/11/2026, 10:25:00 am",
+   "box": "52,379,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,379,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,384,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "143,386,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "virtual machine 'Win11-Dev' (Hyper-V)",
+   "box": "168,379,833,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Switched to",
+   "box": "168,381,73,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Hyper-V",
+   "box": "1011,379,65,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "H",
+   "box": "1011,381,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev said",
+   "box": "52,407,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:19:20 am",
+   "attrs": "title=20/11/2026, 10:19:20 am",
+   "box": "52,412,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,412,22,22",
+   "style": "14px|400|rgb(157, 215, 215)|rgb(0, 45, 45)|rgb(157, 215, 215)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,417,12,12",
+   "style": "14px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "143,418,9,9",
+   "style": "14px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'Here are a few: Bubbles, Finn, Goldie…'",
+   "box": "168,412,838,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Claude replied:",
+   "box": "168,414,93,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Claude",
+   "box": "1016,412,60,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1016,414,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev typed",
+   "box": "52,440,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:19:00 am",
+   "attrs": "title=20/11/2026, 10:19:00 am",
+   "box": "52,445,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,445,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,450,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "142,453,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'name ideas for a goldfish?' in 'Pet names' and pressed Enter",
+   "box": "168,445,838,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Typed",
+   "box": "168,447,38,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Claude",
+   "box": "1016,445,60,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1016,447,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev saw",
+   "box": "52,473,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:18:10 am",
+   "attrs": "title=20/11/2026, 10:18:10 am",
+   "box": "52,478,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,478,22,22",
+   "style": "14px|400|rgb(163, 240, 222)|rgb(0, 45, 45)|rgb(163, 240, 222)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,483,12,12",
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "142,485,10,7",
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'Pet names'",
+   "box": "168,478,838,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Viewed",
+   "box": "168,480,46,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Claude",
+   "box": "1016,478,60,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1016,480,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev nav",
+   "box": "52,506,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:18:00 am",
+   "attrs": "title=20/11/2026, 10:18:00 am",
+   "box": "52,511,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,511,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,516,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "143,518,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "Claude",
+   "box": "168,511,838,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Switched to",
+   "box": "168,513,73,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Claude",
+   "box": "1016,511,60,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1016,513,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev nav",
+   "box": "52,539,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:15:00 am",
+   "attrs": "title=20/11/2026, 10:15:00 am",
+   "box": "52,544,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,544,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,549,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-monitor",
+   "box": "143,551,9,9",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "to an app that isn’t recorded",
+   "box": "168,544,898,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Switched",
+   "box": "168,546,58,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row clip ev",
+   "box": "52,572,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:13:00 am",
+   "attrs": "title=20/11/2026, 10:13:00 am",
+   "box": "52,577,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,577,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,582,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-clipboard",
+   "box": "144,584,7,9",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'Goldfish, 2 for $10'",
+   "box": "168,577,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Copied",
+   "box": "168,579,43,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,577,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,579,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act act-row ev",
+   "box": "52,605,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:12:30 am",
+   "attrs": "title=20/11/2026, 10:12:30 am",
+   "box": "52,610,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,610,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgb(0, 45, 45)|rgb(216, 235, 233)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,615,12,12",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-scroll",
+   "box": "144,616,6,10",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'Pet Shop'",
+   "box": "168,610,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Scrolled",
+   "box": "168,612,50,17",
+   "style": "14px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,610,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,612,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev typed",
+   "box": "52,638,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:12:00 am",
+   "attrs": "title=20/11/2026, 10:12:00 am",
+   "box": "52,643,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,643,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,648,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "142,651,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "something hidden in 'Password' (likely a password)",
+   "box": "168,643,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Typed",
+   "box": "168,645,38,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,643,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,645,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev typed",
+   "box": "52,671,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:11:30 am",
+   "attrs": "title=20/11/2026, 10:11:30 am",
+   "box": "52,676,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,676,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,681,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "142,684,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'cats' in 'Search' and pressed Enter",
+   "box": "168,676,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Typed",
+   "box": "168,678,38,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,676,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,678,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act act-row ev",
+   "box": "52,704,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:11:00 am",
+   "attrs": "title=20/11/2026, 10:11:00 am",
+   "box": "52,709,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,709,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgb(0, 45, 45)|rgb(216, 235, 233)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,714,12,12",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-cursor",
+   "box": "144,715,8,9",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'Add to cart' (2×)",
+   "box": "168,709,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Clicked",
+   "box": "168,711,45,17",
+   "style": "14px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,709,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,711,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev saw",
+   "box": "52,737,1024,33",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:10:20 am",
+   "attrs": "title=20/11/2026, 10:10:20 am",
+   "box": "52,742,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,742,22,22",
+   "style": "14px|400|rgb(163, 240, 222)|rgb(0, 45, 45)|rgb(163, 240, 222)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,747,12,12",
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "142,749,10,7",
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "'Pet Shop'",
+   "box": "168,742,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Viewed",
+   "box": "168,744,46,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,742,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,744,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev nav",
+   "box": "52,770,1024,51",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:10:08 am",
+   "attrs": "title=20/11/2026, 10:10:08 am",
+   "box": "52,775,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,775,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,780,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-arrow-up",
+   "box": "144,782,6,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "example.com",
+   "box": "168,775,834,40",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Navigated to",
+   "box": "168,777,79,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "x",
+   "text": "https://www.example.com/pets",
+   "box": "168,797,834,18",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 0px 2px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,775,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,777,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "cls": "act-row ev nav",
+   "box": "52,821,1024,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:10:05 am",
+   "attrs": "title=20/11/2026, 10:10:05 am",
+   "box": "52,826,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "136,826,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "141,831,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "143,833,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "text": "Chrome",
+   "box": "168,826,834,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Switched to",
+   "box": "168,828,73,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "act-app",
+   "text": "Chrome",
+   "box": "1012,826,64,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "mono",
+   "text": "C",
+   "box": "1012,828,18,18",
+   "style": "10px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  }
+ ],
+ "needs": []
+}

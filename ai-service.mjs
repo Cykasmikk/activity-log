@@ -25,7 +25,7 @@
 //   askSource(ai) → ask-agent source
 // }
 import { createAiClient, publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from './ai-client.mjs';
-import { createAskAgent } from './ask-agent.mjs';
+import { createAskAgent, sessionSource } from './ask-agent.mjs';
 import { createEngager, stateOf, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, engagementLine } from './engage.mjs';
 import { featuresFor } from './features.mjs';
 
@@ -86,10 +86,14 @@ export function createAiService(host) {
   };
   const loadPlatforms = async () => { plat ??= (await host.kv.get('platforms')) ?? {}; };
 
-  const engager = async (own = true) => {
+  // s: the session being built. Its screen text and pictures come only from inside its own window, and an imported
+  // session (nothing was recorded into it here) or someone else's uses only what the session itself saved.
+  const engager = async (own = true, s = null) => {
     await loadPlatforms();
-    const frames = own ? host.frames : host.frames && ((o) => host.frames({ ...o, savedOnly: true }));
-    return createEngager({ ai: await ai(), platforms, screens: own ? host.screens : undefined, frames, crop: host.crop, log });
+    const mine = own && !s?.imported;
+    const within = s?.started_at ? { start: s.started_at, end: s.ended_at ?? new Date().toISOString() } : null;
+    const frames = host.frames && (mine && !within ? host.frames : (o) => host.frames({ ...o, ...(mine ? {} : { savedOnly: true }), ...(within ? { within } : {}) }));
+    return createEngager({ ai: await ai(), platforms, screens: mine ? host.screens : undefined, frames, crop: host.crop, log });
   };
   const isOwn = async (id) => (host.sessions.isOwn ? (await host.sessions.isOwn(id)) === true : true);
   const canWrite = async (id) => (host.sessions.canWrite ? (await host.sessions.canWrite(id)) === true : true);
@@ -162,7 +166,7 @@ export function createAiService(host) {
     queue(id, async () => {
       try {
         await withState(id, async (st, s) => {
-          const e = await engager(await isOwn(id));
+          const e = await engager(await isOwn(id), s);
           const acts = await host.actionsOf(s);
           if (rescan) st.engage.cursor = null;
           if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true, rescan, range: spanOf(s), sessionId: s.id });
@@ -267,7 +271,17 @@ export function createAiService(host) {
       const b = await request.json().catch(() => ({}));
       const q = String(b.question ?? '').trim().slice(0, 500);
       if (!q) return json(400, { error: 'empty question' });
-      const agent = createAskAgent({ ai: a, source: host.askSource(a) });
+      // a session open in the viewer: the answer may use that session and nothing else
+      let source = null, scope = '';
+      if (b.session != null) {
+        const sid = String(b.session);
+        const s = /^[\w-]{1,80}$/.test(sid) ? await host.sessions.get(sid) : null;
+        if (!s) return json(404, { error: 'no such session' });
+        source = sessionSource(s, { actions: await host.actionsOf(s) });
+        scope = `The user is asking about one saved session, “${String(s.name || s.id).slice(0, 120)}” (${s.started_at} to ${s.ended_at ?? 'now'}). `
+          + 'Every tool answers from that session only (minutes_ago is ignored); never describe activity outside it.';
+      }
+      const agent = createAskAgent({ ai: a, source: source ?? host.askSource(a), scope });
       const enc = new TextEncoder();
       const body = new ReadableStream({ async start(c) {
         await agent.ask(q, (o) => c.enqueue(enc.encode(JSON.stringify(o) + '\n')));

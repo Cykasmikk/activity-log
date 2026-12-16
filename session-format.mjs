@@ -1,5 +1,5 @@
-// Activity Log session format: pure helpers shared by the Windows app (sessions.mjs), the
-// browser extension and imports. No Node or browser APIs here.
+// Activity Log session format: pure helpers for saving, exporting and importing sessions (event-api.mjs).
+// No Node or browser APIs here, so files from earlier flavours (tag archive/multi-flavour) still open.
 export const FORMAT = 'activity-log-session';
 const ID_RE = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d{1,3})?$/;
 const ACTIONS = new Set(['opened_app', 'switched_app', 'switched_away', 'sent_message', 'ai_reply', 'navigated', 'viewed', 'clicked', 'scrolled', 'typed', 'copied', 'pasted', 'said']);

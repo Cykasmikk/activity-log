@@ -6,6 +6,14 @@
 // and the UI labels them "seen on screen": they are read off pictures, not recorded keystrokes.
 //
 // Works inside a shared VM window too: the model reads the guest's apps and windows.
+//
+// Training telemetry (web/trajectory.mjs): the model also says, per action, where it happened (point and box on a
+// 0-1000 grid of the picture), the target's role, keys, scroll, a one-line "why" and its confidence. Every part of its
+// answer is validated here (validateLook: types, the action vocabulary, ranges, lengths) and redacted (redact.mjs);
+// what doesn't validate is dropped, never trusted. The user's events are made from the validated look exactly as
+// before and never carry the training-only fields; the whole validated look goes to onLook (the trainer).
+import { redactCap } from '../redact.mjs';
+
 const SETTLE_MS = 3000;          // screen unchanged this long = a step finished
 const MAX_WAIT_MS = 20_000;      // constantly changing (video, scrolling): look anyway
 const SECRET = /pass(word|code|phrase)?|pwd|\bpin\b|one[- ]?time|otp|2fa|mfa|verification|security code|cvv|cvc|secret|api[ _-]?key|token/i;
@@ -28,11 +36,19 @@ Reply with JSON only:
  "window": "its window or tab title as shown, or the document/page name (for a browser: the tab title, not the browser's name)",
  "vm": "the virtual machine's or remote desktop's name if the picture shows one, else null",
  "url": "the page address if a browser address bar is visible (inside the VM if it is one), else null",
- "actions": [ {"type": "typed|clicked|switched_app|opened|navigated|scrolled|closed",
+ "actions": [ {"type": "click|double_click|right_click|type|key|hotkey|scroll|drag|switch_app|navigate|wait",
                "target": "the field, button, link or item (as labelled on screen)",
-               "text": "for typed: exactly the text that was entered (only what is new in AFTER)",
-               "entered": true if they evidently submitted it (search ran, message sent) } ],
+               "role": "what the target is: button, link, textbox, menuitem, tab, checkbox, list item, icon, ...",
+               "point": [x, y] where the action happened, on a 0-1000 grid of the picture (0,0 top left; 1000,1000 bottom right),
+               "bbox": [x1, y1, x2, y2] the target's box on the same 0-1000 grid,
+               "text": "for type: exactly the text that was entered (only what is new in AFTER)",
+               "entered": true if they evidently submitted it (search ran, message sent),
+               "keys": ["Enter"] or ["Ctrl", "C"] for key and hotkey,
+               "scroll": {"dx": 0, "dy": 300} if a scroll is visible (pixels, down/right positive),
+               "thought": "one short reason the user did this",
+               "confidence": 0.0-1.0 } ],
  "confidence": 0.0-1.0}
+Leave out any field you can't see (no guessed coordinates).
 Rules: list only what the user evidently did between BEFORE and AFTER, in order; [] if nothing (e.g. a page just loaded or a video played).
 Typed text is new text in an input, document, chat box or terminal; text that appeared because a page loaded is NOT typed.
 When a message is sent (entered: true), or a new chat bubble appears in AFTER, give the COMPLETE message exactly as sent, word for
@@ -66,7 +82,94 @@ export function isTransition(prev, next) {
   return SENT.test(prev.text ?? '') && (prev.text ?? '') !== (next.text ?? '');
 }
 
-export function createScreenReader({ ai, record, relabel = null, log = console, settleMs = SETTLE_MS, maxWaitMs = MAX_WAIT_MS, maxQueue = MAX_QUEUE }) {
+// ---------------------------------------------------------------- validating the model's answer
+export const ACTION_TYPES = Object.freeze(['click', 'double_click', 'right_click', 'type', 'key', 'hotkey', 'scroll', 'drag', 'switch_app', 'navigate', 'wait']);
+const LEGACY_TYPES = { typed: 'type', clicked: 'click', switched_app: 'switch_app', navigated: 'navigate', scrolled: 'scroll', opened: 'navigate' };
+const MAX_ACTIONS = 12, GRID = 1000, GRID_SLACK = 5, MAX_SCROLL = 10_000;
+const NULLISH = /^(null|none|n\/a|unknown)$/i;
+const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const str = (v) => (typeof v === 'string' && v.trim() && !NULLISH.test(v.trim()) ? v.trim() : null);
+// redacted first, then capped (redact.mjs redactCap): a secret at the cut never survives as a short fragment
+const safe = (v, n) => { const t = str(v); return t === null ? null : (redactCap(t, n).trim() || null); };
+const unit = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
+// a coordinate on the 0-1000 grid: a little overshoot is clamped, anything further off (or not a number) is refused
+const coord = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= -GRID_SLACK && v <= GRID + GRID_SLACK ? Math.round(Math.min(GRID, Math.max(0, v))) : null);
+function point(v) {
+  if (!Array.isArray(v) || v.length !== 2) return undefined;
+  const p = v.map(coord);
+  return p.every((x) => x !== null) ? p : undefined;
+}
+function box(v) {
+  if (!Array.isArray(v) || v.length !== 4) return undefined;
+  const b = v.map(coord);
+  return b.every((x) => x !== null) && b[0] <= b[2] && b[1] <= b[3] ? b : undefined;
+}
+// keys: allow-listed names (canonical spelling), modifiers, F1-F24, or one printable character; "Ctrl+Shift+T" when
+// every part is one of those. Only on key / hotkey actions, never when the target is a secret field.
+const KEY_NAMES = new Map(['Enter', 'Return', 'Tab', 'Escape', 'Esc', 'Backspace', 'Delete', 'Del', 'Insert', 'Home', 'End', 'PageUp', 'PageDown',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Up', 'Down', 'Left', 'Right', 'Space', 'CapsLock', 'NumLock', 'ScrollLock', 'PrintScreen',
+  'Pause', 'ContextMenu', 'Menu', 'Ctrl', 'Control', 'Shift', 'Alt', 'AltGr', 'Option', 'Meta', 'Cmd', 'Command', 'Win', 'Windows', 'Super', 'Fn',
+  ...Array.from({ length: 24 }, (_, i) => `F${i + 1}`)].map((k) => [k.toLowerCase(), k]));
+const KEY_TYPES = new Set(['key', 'hotkey']);
+function keyName(k) {
+  if (typeof k !== 'string') return null;
+  const t = k.trim();
+  if (t.length === 1) return /^[!-~]$/.test(t) ? t : null;        // one printable ASCII character
+  if (t.length > 40) return null;
+  const parts = t.split('+');
+  if (parts.length > 1) { const p = parts.map(keyName); return p.every(Boolean) ? p.join('+') : null; }   // "Ctrl++": an empty part, refused
+  return KEY_NAMES.get(t.toLowerCase()) ?? null;
+}
+function scroll(v) {
+  if (!plain(v) || typeof v.dx !== 'number' || typeof v.dy !== 'number' || !Number.isFinite(v.dx) || !Number.isFinite(v.dy)) return undefined;
+  const c = (x) => Math.round(Math.min(MAX_SCROLL, Math.max(-MAX_SCROLL, x)));
+  return { dx: c(v.dx), dy: c(v.dy) };
+}
+const ROLE = /^[A-Za-z][A-Za-z _-]{0,31}$/;
+// One action of the model's answer, validated; null when it isn't one we know. Only fields that validate are kept.
+function action(a) {
+  if (!plain(a)) return null;
+  const raw = String(a.type ?? '').trim().toLowerCase();
+  const type = ACTION_TYPES.includes(raw) ? raw : LEGACY_TYPES[raw];
+  if (!type) return null;
+  const out = { type };
+  if (raw === 'opened') out.opened = true;               // a new window/tab/file (the user event it makes differs)
+  const target = safe(a.target, 120);
+  if (target) out.target = target;
+  const secretField = SECRET.test(target ?? '');          // a password / PIN / code field: nothing typed into it is kept
+  if (typeof a.role === 'string' && ROLE.test(a.role.trim())) out.role = a.role.trim().toLowerCase();
+  const p = point(a.point), b = box(a.bbox);
+  if (p) out.point = p;
+  if (b) out.bbox = b;
+  if (type === 'type') {
+    const hidden = secretField || /^\[?hidden\]?$/i.test(String(a.text ?? '').trim());
+    const text = hidden ? '[redacted]' : safe(a.text, 2000);
+    if (text) out.text = text;
+    if (hidden) out.role = 'password';
+  }
+  if (a.entered === true) out.entered = true;
+  if (KEY_TYPES.has(type) && !secretField && Array.isArray(a.keys)) {
+    const keys = a.keys.slice(0, 32).map(keyName).filter(Boolean).slice(0, 8);
+    if (keys.length) out.keys = keys;
+  }
+  const sc = scroll(a.scroll);
+  if (sc) out.scroll = sc;
+  const thought = secretField ? null : safe(a.thought, 200);
+  if (thought) out.thought = thought;
+  const c = unit(a.confidence);
+  if (c !== null) out.confidence = c;
+  return out;
+}
+// The model's whole answer, validated: { app, window, url, vm, confidence, actions }. Garbage gives an empty look.
+export function validateLook(d) {
+  const o = plain(d) ? d : {};
+  return {
+    app: safe(o.app, 60), window: safe(o.window, 160), url: safe(o.url, 300), vm: safe(o.vm, 80), confidence: unit(o.confidence),
+    actions: (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).map(action).filter(Boolean),
+  };
+}
+
+export function createScreenReader({ ai, record, relabel = null, onLook = null, log = console, settleMs = SETTLE_MS, maxWaitMs = MAX_WAIT_MS, maxQueue = MAX_QUEUE }) {
   let pending = null, firstPendingAt = 0, timer = null;
   let settled = null;                 // last picture the model has looked at
   let current = { app: null, window: null, url: null, vm: null };
@@ -87,29 +190,30 @@ export function createScreenReader({ ai, record, relabel = null, log = console, 
     return d;
   }
 
-  const str = (v, n = 200) => (typeof v === 'string' && v.trim() && !/^(null|none|n\/a|unknown)$/i.test(v.trim()) ? v.trim().slice(0, n) : null);
-  // Turn the model's description into activity events (same shapes the other recorders produce).
+  // Turn the validated look into activity events (same shapes the other recorders produce, as they always were:
+  // the training-only fields - point, box, role, keys, scroll, thought, confidence - never reach them).
   function toEvents(d, time, shareTitle) {
     const evs = [];
-    const app = str(d.app, 60), win = str(d.window, 160), url = str(d.url, 300);
+    const app = d.app, win = d.window, url = d.url;
     // still in the same VM when the model named nothing this look; an app named without a VM means the user left it
-    const vm = str(d.vm, 80) ?? (app ? null : current.vm);
+    const vm = d.vm ?? (app ? null : current.vm);
     const base = (x) => ({ time, seen: true, app: app ?? current.app ?? 'Shared screen', window: win ?? current.window ?? shareTitle, ...(vm ? { in_vm: vm } : {}), ...x });
     if (app && app !== current.app) evs.push(base({ action: 'app_switch' }));
     if ((win && win !== current.window) || (url && url !== current.url)) evs.push(base({ action: 'window_focus', ...(url ? { url } : {}) }));
-    for (const a of Array.isArray(d.actions) ? d.actions.slice(0, 12) : []) {
-      const type = String(a?.type ?? '').toLowerCase(), target = str(a?.target, 120);
-      if (type === 'typed') {
-        const hidden = SECRET.test(target ?? '') || /^\[?hidden\]?$/i.test(a.text ?? '');
-        const text = hidden ? '[redacted]' : str(a?.text, 2000);
-        if (text) evs.push(base({ action: 'text', element: target ?? undefined, role: hidden ? 'password' : undefined, text, entered: a.entered === true }));
-      } else if (type === 'clicked') {
+    const acts = d.actions;
+    for (let i = 0; i < acts.length; i++) {
+      const a = acts[i], target = a.target ?? null;
+      if (a.type === 'type') {
+        // "type" then "key Enter" (the richer vocabulary) is one typed event that was entered, as "typed, entered" was
+        const enter = a.entered === true || (acts[i + 1]?.type === 'key' && acts[i + 1].keys?.length === 1 && /^(enter|return)$/i.test(acts[i + 1].keys[0]));
+        if (a.text) evs.push(base({ action: 'text', element: target ?? undefined, role: a.role === 'password' ? 'password' : undefined, text: a.text, entered: enter }));
+      } else if (a.type === 'click' || a.type === 'double_click' || a.type === 'right_click') {
         if (target) evs.push(base({ action: 'click', element: target }));
-      } else if (type === 'opened') {             // a new window/tab/file shows as a switch; log it only if it didn't
+      } else if (a.type === 'navigate' && a.opened) {   // a new window/tab/file shows as a switch; log it only if it didn't
         if (target && !evs.some((e) => e.action === 'window_focus' || e.action === 'app_switch')) evs.push(base({ action: 'window_focus', window: target }));
-      } else if (type === 'scrolled') evs.push(base({ action: 'scroll' }));
-      else if (type === 'navigated' && (url || target)) { if (!evs.some((e) => e.action === 'window_focus')) evs.push(base({ action: 'window_focus', ...(url ? { url } : {}), window: win ?? target })); }
-      // switched_app is covered by the app comparison above
+      } else if (a.type === 'scroll') evs.push(base({ action: 'scroll' }));
+      else if (a.type === 'navigate' && (url || target)) { if (!evs.some((e) => e.action === 'window_focus')) evs.push(base({ action: 'window_focus', ...(url ? { url } : {}), window: win ?? target })); }
+      // switch_app is covered by the app comparison above; key, hotkey, drag and wait make no user event
     }
     // A new app, or a new window/tab whose address isn't visible, isn't on the old page: keeping its address would
     // label the new tab (and relabel its pictures) with the previous site's.
@@ -145,15 +249,21 @@ export function createScreenReader({ ai, record, relabel = null, log = console, 
     while (queue.length) {
       const g = gen, after = queue.shift(), before = settled;
       try {
-        const d = await look(before, after);
+        const d = validateLook(await look(before, after));
         if (g !== gen) continue;                       // the session was reset meanwhile: not ours any more
         settled = after;
         stats.looks++;
-        if (typeof d.confidence === 'number' && d.confidence < 0.3) continue;
+        if (d.confidence !== null && d.confidence < 0.3) continue;
         const evs = toEvents(d, after.time, after.title);
         for (const e of evs) { if (g !== gen) break; await record(e); }
         if (g === gen && relabel && current.app) await relabel(before?.time ?? null, after.time, { app: current.app, window: current.window, url: current.url, vm: current.vm }).catch(() => {});
         stats.actions += evs.filter((e) => e.action === 'text' || e.action === 'click').length;
+        if (g === gen && onLook) {
+          try {
+            await onLook({ time: after.time, before: before?.meta ?? null, after: after.meta ?? null, look: d,
+              context: { app: current.app, window: current.window, url: current.url, vm: current.vm } });
+          } catch (e) { log.warn('screen reader: the training look could not be kept', { err: e?.name }); }
+        }
       } catch (e) {
         if (g !== gen) continue;
         settled = after;                               // don't retry the same pair forever
@@ -165,10 +275,11 @@ export function createScreenReader({ ai, record, relabel = null, log = console, 
   }
 
   return {
-    // every picture the page sends (already only when the screen changed)
+    // every picture the page sends (already only when the screen changed, plus one settled picture after a change)
     // text: what OCR read off it, to notice when the next picture is a different page
-    frame(buf, time, title, text = '') {
-      const f = { buf, time, title, text: String(text ?? ''), words: wordsOf(text) };
+    // meta: what the trainer knows about this picture ({ session, obs, w, h } + time), handed back in onLook
+    frame(buf, time, title, text = '', meta = null) {
+      const f = { buf, time, title, text: String(text ?? ''), words: wordsOf(text), meta: meta ? { ...meta, time } : null };
       if (pending && isTransition(pending, f)) {
         stats.committed++;
         enqueue(pending); pending = null;

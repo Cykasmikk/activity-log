@@ -12,6 +12,12 @@ data:
   OIDC_REDIRECT_URI: https://activity-central.corp.internal/auth/callback
   AI_BASE_URL: https://litellm.central.corp.internal/v1                 # regional LiteLLM (vLLM behind it)
   AI_ALLOWED_HOSTS: litellm.central.corp.internal                       # the only AI endpoint this region may call
+  S3_PROVIDER: oracle                                                 # oracle | ceph (Ceph RGW): this region's S3-compatible store
   S3_ENDPOINT: https://objectstorage.central.corp.internal              # Oracle Object Storage S3 Compatibility API (private endpoint)
   S3_BUCKET: activity-log-central                                        # this region's bucket: data stays in region
   S3_REGION: us-chicago-1                                             # OCI region identifier the requests are signed for
+  VB_ACTIVE_KID: central-k1                                               # kid new objects are encrypted with (the key itself: ExternalSecret vbkeys)
+  RETENTION_SESSIONS_DAYS: "0"                                          # 0 = sessions kept until someone deletes them
+  RETENTION_TRAINING_DAYS: "730"                                        # training telemetry (required here, at most 1825)
+  RETENTION_TRAINING_FRAMES_DAYS: "180"                                 # pictures in training telemetry (<= RETENTION_TRAINING_DAYS)
+  TRAINING_ADMIN_GROUPS: SG-AL-TrainingAdmins-central                   # Ping group allowed to see / export / purge training data (placeholder)

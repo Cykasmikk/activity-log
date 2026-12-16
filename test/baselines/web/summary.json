@@ -1,0 +1,177 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "id": "summaryView",
+   "cls": "actions-view sum-view",
+   "attrs": "aria-label=AI summary",
+   "box": "0,0,1056,389",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "actions-bar",
+   "box": "0,0,1056,50",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "sumTitle",
+   "cls": "label",
+   "text": "AI summary",
+   "box": "16,17,65,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "actions-note",
+   "text": "A short account of the session, written by the AI after recording stops. Check it against the Actions.",
+   "box": "93,16,489,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "actions-tools",
+   "box": "974,11,70,28",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "id": "sumCopy",
+   "cls": "btn btn-sm",
+   "text": "Copy",
+   "box": "974,11,70,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "984,18,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-copy",
+   "box": "986,19,10,11",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "id": "sumBody",
+   "cls": "sum-body",
+   "box": "0,50,1056,339",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|22px 24px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "p",
+   "cls": "sum-text",
+   "text": "Messaged Bob Smith on Facebook, connected with him on LinkedIn, posted once on LinkedIn and emailed Alice to close the case.",
+   "box": "24,72,820,51",
+   "style": "15.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "ol",
+   "cls": "sum-bullets",
+   "box": "24,141,820,116",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "box": "24,141,820,39",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:12 am",
+   "box": "24,150,72,20",
+   "style": "12px|500|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|2px 0px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Messaged Bob Smith on Facebook about the files",
+   "box": "106,150,738,20",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "box": "24,180,820,39",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:22 am",
+   "box": "24,189,72,20",
+   "style": "12px|500|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|2px 0px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Posted on LinkedIn about an incident response talk",
+   "box": "106,189,738,20",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "box": "24,218,820,39",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|9px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:31 am",
+   "box": "24,227,72,20",
+   "style": "12px|500|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|2px 0px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Emailed Alice to close the case",
+   "box": "106,227,738,20",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "p",
+   "cls": "sum-eng",
+   "text": "Bob Smith: messaged on Facebook, viewed profile on LinkedIn, connected on LinkedIn; Alice Nguyen: viewed profile on LinkedIn; Alice: messaged on Outlook; posted once on LinkedIn",
+   "box": "24,275,1008,58",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|10px 12px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "b",
+   "text": "Engagement:",
+   "box": "36,286,77,16",
+   "style": "12.5px|700|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "p",
+   "cls": "sum-meta",
+   "text": "Written by qwen3.8:27b, Friday 20 November 10:41 am. AI-written: check it against the Actions.",
+   "box": "24,350,1008,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  }
+ ],
+ "needs": []
+}

@@ -1,25 +1,24 @@
 // The /api the shared viewer UI talks to, answered from a store of recorded events.
-// Used by:  the browser extension  (IndexedDB, inside its background worker: extension/background.js)
-//           the web container      (SQLite, inside web/server.mjs)
-// so both answer every call the same way. The Windows app answers the same routes from
-// screenpipe (sp-viewer.mjs). build/build.mjs fails if a route the UI calls is missing anywhere.
+// Used by the web container (SQLite, inside web/server.mjs). It stays free of Node-only APIs so another
+// flavour (e.g. a browser extension on IndexedDB, as at tag archive/multi-flavour) can host it again.
+// build/build.mjs fails if a route the UI calls is missing.
 //
 // A host supplies:
 //   db        put/get/del/all/count(store, …), range(start, end, {limit, filter, newestFirst}),
 //             deleteBefore(time). Stores: events (by time), frames (screenshots), sessions.
 //             Optional (the web container's per-user store, web/sqlite-db.mjs forActor): sessionIdTaken(id),
 //             access(id) → { owner, owner_name, visibility, shared_groups, access }, updateSharing(id, groups).
-//             Without them (single user, extension) sessions are answered exactly as before and sharing is 501.
+//             Without them (single user) sessions are answered exactly as before and sharing is 501.
 //             Store errors carrying a status (400/403/404/409) are answered with it.
 //   state     async get() / set(partial) of { recording, only, saved, typing, screenshots, current }
-//   flavour   'extension' | 'web' (features.mjs)
+//   flavour   'web' (a key of FLAVOURS in features.mjs)
 //   kv        { get(name), set(name, value) }: per-install settings (AI model, platform list)
 //   recorder  { name, started(st), stopped(), restarted(st), windows(), storage() } — the parts
 //             that depend on how this flavour records. Optional: capture(request, state, api) answers
 //             /api/capture (pictures sent by a page sharing its screen), sharing(), reader() for status.
 //   crop      optional (buf, box) → jpeg: cuts profile pictures out of screenshots
 //   aiDefaults, featureOpts   optional, passed to ai-service.mjs
-// AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs, shared with the Windows app.
+// AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs.
 import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable } from './session-format.mjs';
 import { createAiService, withProcessing } from './ai-service.mjs';
@@ -37,7 +36,7 @@ const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(
 const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
 
 // Activity Log's own screens (its window, chrome, or served from this machine): never a picture of someone else's chat.
-// (isOwnFrame / OWN_PLATFORM live in engage.mjs: the Windows app's frames() uses the same rule)
+// (isOwnFrame / OWN_PLATFORM live in engage.mjs)
 export { isOwnFrame };
 // Window titles that say nothing about what the user is looking at, so the screen reader's reading replaces them
 // (same rule as the web container's relabelScreens): the share's own labels, a bare browser or new tab, and the
@@ -48,7 +47,11 @@ const VM_HOST_TITLE = /\b(virtual machine connection|virtualbox|vmware|hyper-?v|
 export const replaceableWindow = (w) => { const t = String(w ?? '').trim(); return !t || t === 'Shared screen' || GENERIC_WINDOW.test(t) || BROWSER_ONLY.test(t) || VM_HOST_TITLE.test(t); };
 const genericWindow = replaceableWindow;
 
-export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console }) {
+// notify(type, id, info): optional, told when a session changed ('changed': started, imported, renamed, shared,
+// finished; info.before = who could read it before a sharing change) or was deleted ('deleted'; info = the store's
+// answer, with who could read it). The web container pushes these to open tabs (web/live.mjs).
+export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console, notify = null }) {
+  const emit = (type, id, info) => { try { notify?.(type, id, info); } catch (e) { log.warn(`session ${type} notice failed: ${e.message}`); } };
   const getState = () => state.get();
   const setState = (x) => state.set(x);
 
@@ -76,6 +79,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const s = { format: FORMAT, version: 2, id: await freeId(now), name: cleanName(name), started_at: now.toISOString(), ended_at: null,
       scope: apps.length ? { only_apps: apps } : 'all apps', typing, screenshots, actions: [], recorder: recorder.name };
     await db.put('sessions', s);
+    emit('changed', s.id);
     return s;
   }
   // Rebuild the current session from the events recorded so far (also the autosave).
@@ -108,9 +112,13 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       s.scope = { only_apps: [...new Set([...(s.scope?.only_apps ?? []), ...apps])] };
       s.changes = [...(s.changes ?? []), { time: end, only_apps: apps }];
     }
-    if (final) { s.ended_at = end; await setState({ current: null }); }
+    if (final) s.ended_at = end;
     s.saved_at = end;
-    await db.put('sessions', s);
+    // update-only: a session deleted since it was read is not brought back. On Stop it is still the current
+    // recording while this final save runs (nothing deletes a session that is recording); only then is it not.
+    try { await db.put('sessions', s, { update: true }); } catch (e) { if (e?.status === 404) return null; throw e; }   // gone: as above
+    finally { if (final) await setState({ current: null }); }
+    if (final) emit('changed', s.id);
     return s;
   });
   // A finished session again from the activity store: actions the screen reader wrote after Stop (it reads
@@ -134,7 +142,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     if (finalize) s.finalized = true;
     s.saved_at = new Date().toISOString();
-    await db.put('sessions', s);
+    try { await db.put('sessions', s, { update: true }); } catch (e) { if (e?.status === 404) return null; throw e; }   // deleted meanwhile (owner, admin, retention): stays deleted
+    if (finalize) emit('changed', id);
     return s;
   });
   // After Stop, in the background and one session at a time: let the recorder finish what it still has
@@ -144,7 +153,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // 'saving' (the session is refreshed from the activity store), for GET /api/status `processing`.
   let finishing = Promise.resolve();
   const finishingNow = new Map();
-  const finishLater = (id) => {
+  // endedAt: the session's exact end (Stop's final save), for the recorder's own finishing (training trajectory)
+  const finishLater = (id, endedAt = null) => {
     if (!id) return finishing;
     finishingNow.set(id, 'reading');                               // at once: Stop's answer already shows it
     finishing = finishing.then(async () => {
@@ -156,6 +166,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         try { await refinish(id, { finalize: true }); } catch (e) { log.warn(`finishing session ${id}: refresh failed: ${e.message}`); }
       } finally { finishingNow.delete(id); }
       svc.stopped(id);                                            // engagements + summary, in the background
+      try { await recorder.finished?.(id, { ended_at: endedAt }); } catch (e) { log.warn(`finishing session ${id}: recorder finish failed: ${e?.name ?? 'error'}`); }
     });
     return finishing;
   };
@@ -169,13 +180,24 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     return { ...m, count: actions?.length ?? 0, screenshot_count: captures?.length ?? 0, file: `${fileBase(s)}.json`,
       apps: [...new Set((actions ?? []).map((a) => a.app).filter(Boolean))].slice(0, 8), last_action: actions?.length ? actions[actions.length - 1].time : null };
   };
+  // Delete a session for good: with a store that cascades (web container: deleteSession), its activity and screenshots
+  // too. Answers the counts, or null when there is no such (readable) session.
   async function removeSession(id) {
+    if (db.deleteSession) {
+      const r = await locked(() => db.deleteSession(id));
+      if (!r) return null;
+      forgetSession(id, r.window);
+      emit('deleted', id, r);
+      return r.counts;
+    }
     const s = await db.get('sessions', id);
-    if (!s) return false;
-    for (const c of s.captures ?? []) await db.del('frames', c.frame);
+    if (!s) return null;
+    let frames = 0;
+    for (const c of s.captures ?? []) { await db.del('frames', c.frame); frames++; }
     await db.del('sessions', id);
     svc.forget?.(id);
-    return true;
+    emit('deleted', id, { audience: null });
+    return { events: 0, frames };
   }
 
   // ---------------------------------------------------------------- start / stop
@@ -183,10 +205,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const st = await getState();
     if (action === 'stop') {
       const id = st.current;
-      if (st.recording) await snapshot({ final: true });           // saved at once: Stop answers promptly
+      const fin = st.recording ? await snapshot({ final: true }) : null;   // saved at once: Stop answers promptly
       await setState({ recording: false, current: null });
       await recorder.stopped();
-      finishLater(id);                                             // drain, refresh, then engagements + summary
+      finishLater(id, fin?.ended_at ?? null);                      // drain, refresh, then engagements + summary
       return;
     }
     if (action === 'restart') {
@@ -195,7 +217,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       await setState({ only: apps, saved: apps });
       return recorder.restarted(await getState());
     }
-    if (st.recording) { const prev = st.current; await snapshot({ final: true }); finishLater(prev); }   // start while recording = new session
+    if (st.recording) { const prev = st.current, fin = await snapshot({ final: true }); finishLater(prev, fin?.ended_at ?? null); }   // start while recording = new session
     const only = apps ?? (mode === 'focus' ? st.saved : []);
     const s = await beginSession({ name, typing, screenshots, apps: only });
     recent.length = 0;
@@ -212,7 +234,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     for (const f of await db.all('frames')) if (!keep.has(f.id) && f.time < cutoff) await db.del('frames', f.id);
   }
 
-  // ---------------------------------------------------------------- AI (shared with the Windows app)
+  // ---------------------------------------------------------------- AI (ai-service.mjs)
   // Recent pictures (not kept unless "Keep screenshots" is on), for profile pictures.
   const recent = [];
   // Pictures for the AI to look at (profile pictures, sent messages read off chat bubbles):
@@ -230,22 +252,23 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     const s = sessionId && validId(sessionId) ? await db.get('sessions', sessionId) : null;
     return s?.captures ?? [];
   }
-  async function load(c) {
-    const fr = c.frame != null ? await db.get('frames', c.frame) : null;
+  async function load(c, sessionId = null) {
+    const fr = c.frame != null ? await db.get('frames', c.frame, sessionId ? { session: sessionId } : undefined) : null;
     return fr?.blob ? { buf: new Uint8Array(await fr.blob.arrayBuffer()), time: c.time, app: c.app, window: c.window, url: c.url, text: c.text, frame: c.frame } : null;
   }
-  async function newestOf({ platform, thread, sessionId, ownOk, savedOnly = false }) {
+  async function newestOf({ platform, thread, sessionId, ownOk, savedOnly = false, within = null }) {
     if (!platform && !thread) return null;
     const hit = (x) => (ownOk || !isOwnFrame(x)) && ((platform && keyOf(x) === platform) || (thread && x.window?.includes(thread)));
-    if (!savedOnly) for (let i = recent.length - 1; i >= 0; i--) if (hit(recent[i])) return recent[i];
+    if (!savedOnly) for (let i = recentFrames.length - 1; i >= 0; i--) if (hit(recentFrames[i]) && (!within || (recentFrames[i].time >= within.start && recentFrames[i].time <= within.end))) return recentFrames[i];
     const caps = await saved(sessionId);
-    for (let i = caps.length - 1; i >= 0; i--) if (hit(caps[i])) { const f = await load(caps[i]); if (f) return f; }
+    for (let i = caps.length - 1; i >= 0; i--) if (hit(caps[i])) { const f = await load(caps[i], sessionId); if (f) return f; }
     return null;
   }
   // savedOnly: only the session's saved screenshots, never this recorder's recent pictures (rebuilding someone else's session)
-  async function frames({ platform = null, thread = null, time = null, sessionId = null, max = 2, savedOnly = false } = {}) {
+  // within: { start, end } — only in-memory pictures taken inside that window (a session's own; never the next one's)
+  async function frames({ platform = null, thread = null, time = null, sessionId = null, max = 2, savedOnly = false, within = null } = {}) {
     const ownOk = OWN_PLATFORM.test(String(platform ?? ''));
-    const recent = savedOnly ? [] : recentFrames;
+    const recent = savedOnly ? [] : within ? recentFrames.filter((f) => f.time >= within.start && f.time <= within.end) : recentFrames;
     if (time && sessionId && !Number.isNaN(Date.parse(time))) {
       const t = Date.parse(time), near = (x) => Math.abs(Date.parse(x.time) - t) <= 30_000;
       const score = (x) => { const d = Date.parse(x.time) - t; return Math.abs(d) + (d < 0 ? 1000 : 0); };   // just after: the bubble is there
@@ -256,7 +279,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         const out = [], seen = new Set();
         for (const x of list) {
           if (out.length >= max) break;
-          const f = x.f ?? await load(x.c);
+          const f = x.f ?? await load(x.c, sessionId);
           if (!f || seen.has(f.time)) continue;
           seen.add(f.time); out.push(f);
         }
@@ -265,10 +288,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       if (!platform && !thread) return take(cands);
       const same = await take(cands.filter((x) => (platform && keyOf(x.m) === platform) || (thread && x.m.window?.includes(thread))));
       if (same.length) return same;
-      const newest = await newestOf({ platform, thread, sessionId, ownOk, savedOnly });
+      const newest = await newestOf({ platform, thread, sessionId, ownOk, savedOnly, within });
       return newest ? [newest] : take(cands);
     }
-    const newest = await newestOf({ platform, thread, sessionId, ownOk, savedOnly });
+    const newest = await newestOf({ platform, thread, sessionId, ownOk, savedOnly, within });
     return newest ? [newest] : [];
   }
   // The screen reader names the app only after it looked: recent pictures taken before then get the app it
@@ -291,19 +314,28 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     return n;
   }
+  // a session's actions: saved, or for the one recording, fresh from its own activity so far
+  async function svcActionsOf(s, st = null) {
+    if (s.id !== (st ?? await getState()).current) return s.actions ?? [];
+    return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
+  }
   const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
+  // a deleted session's pictures still in memory go too
+  const forgetRecent = (start, end) => { for (let i = recent.length - 1; i >= 0; i--) if (recent[i].time >= start && recent[i].time <= end) recent.splice(i, 1); };
+  // a deleted session: its build state, and the pictures still in memory from its window (window: { start, end } or null)
+  function forgetSession(id, window) {
+    svc.forget?.(id);
+    if (window?.start && window?.end) forgetRecent(window.start, window.end);
+  }
   const svc = createAiService({
     flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
     sessions: {
       get: (id) => db.get('sessions', id),
-      update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s); } }),
+      update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s, { update: true }); } }),
       currentId: async () => (await getState()).current,
       ...(db.access ? { canWrite, isOwn, access: accessOf } : {}),
     },
-    async actionsOf(s) {
-      if (s.id !== (await getState()).current) return s.actions ?? [];
-      return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
-    },
+    actionsOf: (s) => svcActionsOf(s),
     screens: async (start, end, { limit = 60 } = {}) => (await db.range(start, end, { limit: Math.min(Math.max(1, Number(limit) || 60), 400), filter: (e) => e.kind === 'screen' && !!e.text })).list,
     frames,
     askSource: () => dbSource(db, { engagementsNow: (start) => svc.engagementsSince(start) }),
@@ -325,6 +357,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     };
   }
   async function feed(sp) {
+    if (sp.has('session')) return json(400, { error: 'The activity feed is not a session’s data: open the session (/api/sessions/<id>) instead.' });
     const end = iso(sp.get('end'), new Date().toISOString());
     const since = sp.get('since');
     const start = since ? new Date(Date.parse(iso(since, end)) + 1).toISOString() : iso(sp.get('start'), new Date(Date.now() - 15 * 60_000).toISOString());
@@ -356,6 +389,17 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     if (p === '/api/status') return json(200, await status());
     if (p === '/api/feed') return feed(sp);
+    if (p === '/api/actions' && sp.has('session')) {
+      // one session's actions and nothing else (the one recording: fresh from its own activity so far)
+      const id = sp.get('session'), st = await getState();
+      const s = validId(id) ? await db.get('sessions', id) : null;
+      if (!s) return json(404, { error: 'no such session' });
+      const actions = await svcActionsOf(s, st);
+      const body = JSON.stringify({ generated_at: new Date().toISOString(), start: s.started_at, end: s.ended_at ?? new Date().toISOString(), scope: s.scope ?? 'all apps',
+        session: { id: s.id, name: s.name ?? '' }, count: actions.length, actions }, null, 2);
+      return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', ...HDR,
+        ...(sp.get('download') === '1' ? attach(`${fileBase(unannotated(s))}-actions.json`) : {}) } });
+    }
     if (p === '/api/actions') {
       const end = iso(sp.get('end'), new Date().toISOString());
       const minutes = Math.min(Number(sp.get('minutes')) || 60, 31 * 24 * 60);
@@ -399,10 +443,16 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       const id = await freeId(new Date(s.started_at));
       const saved = { ...s, id, imported: true, imported_at: new Date().toISOString(), ended_at: s.ended_at ?? s.actions.at(-1)?.time ?? s.started_at };
       await db.put('sessions', saved);
+      emit('changed', id);
       return json(200, meta(saved));
     }
     const sf = p.match(/^\/api\/sessions\/([\w-]+)\/frame\/(\d+)\.jpg$/);
-    if (sf && validId(sf[1])) return frameResponse(await db.get('frames', Number(sf[2])));
+    if (sf && validId(sf[1])) {
+      // only a screenshot this session itself shows (never another session's, even the same person's)
+      const s = await db.get('sessions', sf[1]);
+      if (!s || !(s.captures ?? []).some((c) => String(c?.frame) === sf[2])) return frameResponse(null);
+      return frameResponse(await db.get('frames', Number(sf[2]), { session: sf[1] }));      // that session's (its owner's) picture
+    }
     // Share a session with security groups (multi-user web container only): { shared_groups: [...] }, [] = private
     const sh = p.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);
     if (sh && method === 'POST') {
@@ -410,7 +460,9 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       if (!db.updateSharing) return json(501, { error: 'sharing requires the enterprise web deployment' });
       const b = await request.json().catch(() => null);
       if (!b || !Array.isArray(b.shared_groups)) return json(400, { error: 'shared_groups must be a list of security groups' });
+      const before = await accessOf(sh[1]);
       const r = await db.updateSharing(sh[1], b.shared_groups);
+      if (r) emit('changed', sh[1], { before });
       return r ? json(200, { ok: true, ...r }) : json(404, { error: 'no such session' });
     }
     const ss = p.match(/^\/api\/sessions\/([\w-]+)\/screenshots$/);
@@ -420,8 +472,11 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       const id = sg[1], st = await getState();
       if (method === 'DELETE') {
         if (id === st.current) return json(409, { error: 'this session is still recording' });
+        // after Stop the recorder may still be reading its last pictures into it: deleting now would leave them behind
+        if (finishingNow.has(id)) return json(409, { error: 'this session is still being finished' });
         if (db.access && (await accessOf(id)) && !(await canWrite(id))) return readOnly();
-        return (await removeSession(id)) ? json(200, { ok: true }) : json(404, { error: 'no such session' });
+        const counts = await removeSession(id);
+        return counts ? json(200, { ok: true, deleted: counts }) : json(404, { error: 'no such session' });
       }
       if (method === 'POST') {
         const b = await request.json().catch(() => ({}));
@@ -430,10 +485,11 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         const name = await locked(async () => {
           const s = await db.get('sessions', id);
           if (!s) return null;
-          s.name = cleanName(b.name); await db.put('sessions', s);
+          s.name = cleanName(b.name); await db.put('sessions', s, { update: true });
           return s.name;
         });
         if (name == null) return json(404, { error: 'no such session' });
+        emit('changed', id);
         return json(200, { ok: true, name });
       }
       if (id === st.current && sp.get('fresh') === '1') await snapshot().catch(() => {});
@@ -455,5 +511,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
 
   return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames,
     // the web container's per-user runtimes: Settings › AI model changed by another user; nothing left to finish
-    reloadAi: () => svc.reloadAi(), idle: () => finishingNow.size === 0 && !svc.activeBuilds().length };
+    reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length,
+    // is this session still being finished after Stop (the host's store refuses to delete it meanwhile, 409)
+    isFinishing: (id) => finishingNow.has(id) };
 }

@@ -1,0 +1,10 @@
+# The SQLite data volume (central): an ENCRYPTED ceph-csi RBD StorageClass on the shared Ceph cluster.
+# "ceph-rbd-encrypted" is a placeholder for the platform team's class name; that StorageClass MUST have
+#   parameters: encrypted: "true" and encryptionKMSID: <its KMS (Vault) connection>
+# so the RBD image is LUKS-encrypted at rest with keys held by the KMS (SQLite columns are not encrypted by the app).
+# volumeClaimTemplates are immutable: where the StatefulSet already exists, adopting this class means recreating it
+# through the GitOps tool (Argo CD Replace=true / Flux force, one sync) and copying /data to the new volume. Plan that
+# with the platform team before the first sync; nothing here is ever applied by hand.
+- op: add
+  path: /spec/volumeClaimTemplates/0/spec/storageClassName
+  value: ceph-rbd-encrypted

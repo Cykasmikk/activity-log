@@ -1,0 +1,151 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "li",
+   "cls": "sess",
+   "box": "0,0,1032,66",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|12px 14px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "sess-main",
+   "box": "14,12,696,42",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "sess-title",
+   "box": "14,12,696,21",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "nm",
+   "text": "Parity fixture",
+   "box": "14,12,79,21",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "badge-imp",
+   "text": "Imported",
+   "box": "101,14,56,18",
+   "style": "10.5px|600|rgb(216, 235, 233)|rgb(19, 64, 64)|rgb(216, 235, 233)|1px 7px|9px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "sess-sub",
+   "text": "Friday 20 November 10:10 am · 30 min · 16 actions · Chrome, Claude · typing ·",
+   "attrs": "title=2026-11-20_10-10-00_parity-fixture.json",
+   "box": "14,36,696,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "code",
+   "text": "2026-11-20_10-10-00",
+   "box": "405,39,121,13",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "sess-tools",
+   "box": "722,16,296,34",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Open",
+   "attrs": "aria-label=Open Parity fixture",
+   "box": "725,19,71,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "735,26,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-eye",
+   "box": "736,29,12,9",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "text": "Rename",
+   "attrs": "aria-label=Rename Parity fixture",
+   "box": "798,19,64,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "a",
+   "cls": "btn btn-sm",
+   "text": "JSON",
+   "attrs": "title=Download to share (load it with Import) aria-label=Download Parity fixture as JSON href=/api/sessions/2026-11-20_10-10-00.json",
+   "box": "864,19,70,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "874,26,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-download",
+   "box": "877,28,10,10",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "a",
+   "cls": "btn btn-sm",
+   "text": "TXT",
+   "attrs": "title=Plain-text log aria-label=Download Parity fixture as TXT href=/api/sessions/2026-11-20_10-10-00.txt",
+   "box": "936,19,42,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "btn btn-sm",
+   "attrs": "title=Delete this session for good aria-label=Delete Parity fixture",
+   "box": "980,19,35,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "990,26,15,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "993,29,8,8",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  }
+ ],
+ "needs": []
+}

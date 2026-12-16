@@ -1,0 +1,149 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "div",
+   "id": "startMenu",
+   "cls": "menu",
+   "box": "0,0,300,381",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|4px|6px"
+  },
+  {
+   "d": 1,
+   "tag": "label",
+   "cls": "menu-name",
+   "box": "4,4,292,88",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 10px 10px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "text": "Session name",
+   "box": "14,12,272,34",
+   "style": "11px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "(optional)",
+   "box": "14,30,272,17",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "input",
+   "id": "sessionName",
+   "box": "14,51,272,30",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 9px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "menu-head",
+   "text": "Recording scope",
+   "box": "4,96,292,30",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 10px 6px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "button",
+   "cls": "default",
+   "box": "4,126,292,70",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 10px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "m-icon",
+   "box": "14,134,32,32",
+   "style": "14px|400|rgb(1, 32, 32)|rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "22,142,16,16",
+   "style": "14px|400|rgb(1, 32, 32)|rgba(0, 0, 0, 0)|rgb(1, 32, 32)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-monitor",
+   "box": "24,145,12,11",
+   "style": "14px|400|rgb(1, 32, 32)|rgba(0, 0, 0, 0)|rgb(1, 32, 32)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "box": "56,134,230,54",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "b",
+   "text": "Share and record…",
+   "box": "56,134,230,20",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Pick a screen, window or tab in your browser’s share dialog",
+   "box": "56,155,230,34",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "label",
+   "cls": "menu-opt",
+   "box": "4,200,292,105",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|10px 10px 8px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "input",
+   "id": "shotsOpt",
+   "box": "22,211,16,16",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgb(1, 25, 25)|rgb(255, 255, 255)|0px|2px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "box": "56,211,230,86",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "b",
+   "text": "Keep screenshots",
+   "box": "56,211,230,20",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "help-q",
+   "text": "?",
+   "attrs": "title=How much space does this use? aria-label=How much space does this use?",
+   "box": "163,212,16,16",
+   "style": "10px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(133, 170, 170)|0px|2px"
+  },
+  {
+   "d": 3,
+   "tag": "small",
+   "text": "Keeps a picture of what you share each time it changes, so you can review it later. Screenshots show private messages too and use disk space (very roughly 5–25 MB per hour).",
+   "box": "56,233,230,64",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "p",
+   "id": "trainNotice",
+   "cls": "menu-note",
+   "text": "This recording also feeds a training dataset managed by your administrators. It is kept even if you delete the session.",
+   "box": "4,309,292,68",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|9px 10px 8px|0px"
+  }
+ ],
+ "needs": []
+}

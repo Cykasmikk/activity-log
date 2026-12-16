@@ -6,6 +6,193 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+Activity Log is now **one flavour, the web container**, with encrypted object storage, retention, hard deletes
+pushed live to every open tab, and a training-data pipeline with its own admin screen and export API. Still zero
+runtime npm dependencies, zero public egress, Node 22 built-ins only.
+
+### Removed
+
+- **The Windows app, its installable app (PWA) and the browser extension.** Owner decision: only the web container
+  ships. Their last code is at git tag `archive/multi-flavour`; the seams that let a flavour come back (`features.mjs`
+  `CAPABILITIES` / `TEXT`, one `/api` in `event-api.mjs`, browser-safe shared modules, `session-format.mjs`) stay and
+  are still checked by `build/build.mjs` (see [PARITY.md](PARITY.md)).
+  - Gone with them: `sp-viewer.mjs`, `sp-support.mjs`, `sessions.mjs`, `appwatch.mjs`, `focus-apps.txt`,
+    `extension/`, `windows/` (installer, `Install.cmd` and its `*.ps1` scripts), the screenpipe and window-picker
+    scripts (`start-screenpipe.ps1`, `stop-screenpipe.ps1`, `list-windows.ps1`, `pick-folder.ps1`,
+    `watch-claude.ps1`), the demo data (`viewer/demo-data.mjs`) and the extension and Windows icons.
+  - The cross-flavour parity suite (`test/parity.mjs`, `test/flavours/*`) and the Windows/demo-only UI tests are
+    replaced by `test/ui/web-regression.mjs` (every screen and dialog vs committed baselines in
+    `test/baselines/web/`: DOM, computed styles, positions and pixels) and `test/ui/web-journeys.mjs` (the
+    web-relevant checks of the removed suites). `npm run test:parity` / `--only parity` remain as aliases of
+    `--only ui`.
+
+### Added
+
+- **Single-session view.** Opening a session scopes the whole viewer to it: Timeline, stats, Applications, Actions,
+  Engagement, Summary, screenshots and Ask AI answer from that session's own saved record only (Ask AI uses
+  `sessionSource()` and says so in its prompt; engagement builds use only pictures inside the session's window).
+- **Hard delete with a cascade.** `DELETE /api/sessions/<id>` removes the session, its owner's activity and
+  screenshots in its window (never anyone else's), its in-memory pictures and build state, and its encrypted copy in
+  object storage. Every delete writes an audit line
+  `{ event: "audit", action: "session.delete", actor, session, vb, counts: { events, frames } }` (no content).
+- **Live push (`GET /api/stream`, Server-Sent Events, `web/live.mjs`).** `session.deleted` and `session.changed`
+  (renamed, shared or unshared, finished, new) reach exactly the open tabs whose person could read the session, so
+  every tab drops or refreshes it at once. Messages carry only the event name and the session id. At most 6 streams
+  per person (then 429 and polling), a heartbeat every 25 s, and a 10-minute stream life so a tab whose sign-in or
+  groups changed is re-checked. Tabs of one browser also tell each other (`BroadcastChannel`). Without the stream,
+  a 404 for an open session clears it (the backstop), and the Sessions list notices rows that went.
+- **Encrypted virtual buckets in one S3-compatible bucket per region** (`web/vb-crypto.mjs`, `web/s3-store.mjs`).
+  - Providers: `S3_PROVIDER=oracle` (Oracle Object Storage S3 Compatibility API, default) or `ceph` (Ceph RGW); both
+    path style, SigV4 with a real `x-amz-content-sha256`, every `x-amz-meta-*` header signed, never object tagging.
+  - Virtual buckets: `personal`, `g-<16 hex>` (one per data-holding group, a hash: no group name in keys) and
+    `training`. A session's vb is chosen when it is created (`VB_GROUP_PRIORITY`, else the alphabetically first
+    holding group, else `personal`) and never moves. Access control is unchanged and stays in `store.forActor`.
+  - Every object is sealed in an **ALVB v1 envelope**: AES-256-GCM, a random 12-byte nonce, and additional
+    authenticated data binding it to its vb and full object key (a copied or moved object fails to open). Data keys
+    are `HKDF-SHA256(master key, salt "activity-log/vb/v1", info "<vb>|<kid>")`.
+  - Master keys in the secret `VB_MASTER_KEYS` (`kid:base64(32 bytes)`, comma-separated, at most 16);
+    `VB_ACTIVE_KID` picks the write key and every listed kid stays readable, so keys rotate without re-encrypting.
+    With S3 on, both are required (locally too): there is no plaintext upload path.
+  - Keys: `<S3_PREFIX>/<REGION>/vb/<vb>/<owner prefix>/sessions/<id>/session.alvb` and `.../frames/<frame>.alvb`;
+    object metadata is only `x-amz-meta-al-kid` and `x-amz-meta-al-vb`. An object that does not open is logged
+    (vb, key, kid, reason; no content) and skipped, never served.
+  - `/readyz` adds `checks.keys` (the active key is loaded) when S3 is on.
+- **Retention** (`web/retention.mjs`; at start-up and every 6 hours):
+  `RETENTION_SESSIONS_DAYS` (default `0` = kept until deleted) hard-deletes sessions through the same cascade and
+  live push as a person deleting them (a session still recording is skipped; an imported one counts from its import);
+  `RETENTION_TRAINING_DAYS` (default `730`; production regions must set it, at most `1825`) and
+  `RETENTION_TRAINING_FRAMES_DAYS` (default `180`, at most the training days) bound training data. Audit lines:
+  `session.retention_delete` per session and `retention.sweep` per sweep, with counts per virtual bucket.
+- **Training trajectories** (`web/trajectory.mjs`, schema `al-trajectory/1`, gzip JSON Lines). Every recording also
+  becomes one trajectory for administrators' fine-tuning datasets.
+  - **Vision-inferred**: the only recorder is the browser screen share, so each step is read by the vision model from
+    a before/after pair of pictures (`web/vision.mjs` `validateLook`: 11 action types, points and boxes on a 0-1000
+    grid, strict validation) and marked `source: "vision-inferred"`. At Stop, one text-only model call infers the
+    task (`instruction`), `episodes` and `outcome`.
+  - **Pseudonymous**: operators appear as `op-` + HMAC-SHA256(`TRAINING_PSEUDONYM_KEY`, sub) (16 hex), holding
+    groups as vb ids, trajectories as `ts-` + 24 hex; the real sub and session id stay only on the SQLite row.
+  - **Redacted at capture** (`redact.mjs`, shared): private keys, JWTs, Bearer tokens, cloud keys and OCIDs, API
+    tokens, passwords in URLs, secret-looking URL parameters, Luhn-checked card numbers and other high-entropy strings
+    become `[redacted:<kind>]` in typed text, OCR, titles, URLs, targets, thoughts and instructions, for user events
+    and training alike; caps are applied after redaction (`redactCap`). Password-field text is `[redacted]`. Names and
+    e-mail addresses are kept (owner decision).
+  - **Bounded**: at most 6000 looks and 12000 pictures per recording, 20000 steps and 64 MiB per trajectory (OCR
+    goes first, then the oldest steps; `truncated: true`).
+  - Stored in SQLite and, with S3, in the encrypted `training` vb. Deleting a session does not delete its trajectory
+    (owner decision); retention does.
+  - Settings: `TRAINING_ENABLED` (default `1`), `TRAINING_CAPTURE_FRAMES` (default `1`: pictures are kept for training
+    whatever *Keep screenshots* says), `TRAINING_PSEUDONYM_KEY` (secret; required in production while training is on;
+    locally a random per-install key).
+  - Operators are told: `/api/status` carries `training: { enabled: true, notice }` and the start menu shows the
+    notice before recording.
+- **Download JSON after Stop.** A banner offers the saved session file (`GET /api/sessions/<id>.json`, owner and
+  readers only) at once; it never contains training-only fields.
+- **Training data admin: API and screen** (`web/training-admin.mjs`, the *Training data* view).
+  - Who: members of `TRAINING_ADMIN_GROUPS` (oidc / proxy); `OIDC_ADMIN_GROUPS` alone never grants it. Identity
+    export needs `TRAINING_IDENTITY_GROUPS` too (default empty = nobody). `TRAINING_ADMIN_LOCAL=1` gives it to the
+    single-user modes on a development machine only. Everyone else gets the same `404` as any unknown `/api` route,
+    and no DOM for the view (it is built only when `status.account.trainingAdmin` is `true`).
+  - Routes under `/api/admin/training`: `GET summary`, `GET trajectories` (filters `since`, `until`, `operator`,
+    `outcome`; stable `cursor`; `limit` ≤ 200), `GET trajectories/<ts-id>` (paged steps), `GET
+    trajectories/<ts-id>/frames/<n>.jpg`, `GET export`, `DELETE trajectories/<ts-id>` and `POST purge`
+    (`operator_sub` | `operator` | `session_id`, a required `reason`, `continue_after` for a long object scan).
+  - Export: streamed gzip JSON Lines with backpressure (one trajectory in memory at a time), `format=raw` (the stored
+    `al-trajectory/1` records) or `format=chat` (one OpenAI-compatible chat fine-tuning example per step, the action
+    as a tool call, 11 tool schemas), `frames=none|refs|inline`, `dry_run=1` for an estimate. Every export ends with
+    an `export_end` trailer whose `next_cursor` resumes it; `TRAINING_EXPORT_MAX_BYTES` (default 2 GiB) caps one
+    export at a trajectory boundary (`413` if the first trajectory alone is over). At most 2 exports at a time per
+    person (`429`, `Retry-After: 30`).
+  - Purge one or a privacy purge (by sign-in id, pseudonym or session): SQLite rows, training images and objects at
+    once, including object-only copies; failed object deletes are queued and retried. Training admins' tabs hear
+    `training.changed` (nobody else does).
+  - Screen: summary tiles, filters, a paged table, a preview dialog with before/after screenshots and the action
+    point, an Export dialog (identity option only for identity exporters), purge with confirmation and a privacy
+    purge dialog that needs a reason and a typed `PURGE`. Keyboard, focus and WCAG AA checked in all 10 themes.
+  - Every summary, list, preview, frame read, export, purge and refusal writes an audit line
+    (`training.*`; filters and counts, never content; identity exports and purges at warn level).
+- Tests: `test/unit/session-lifecycle.mjs`, `test/unit/virtual-buckets.mjs`, `test/unit/training.mjs`,
+  `test/unit/training-admin.mjs`, `test/ui/web-regression.mjs`, `test/ui/web-journeys.mjs`,
+  `test/ui/training-admin.mjs` and the test helper `test/lib/mock-s3.mjs` (an S3 mock that verifies SigV4 itself).
+
+### Changed
+
+- **Version 0.2.0** (`package.json`; trajectories carry it as `app_version`).
+- **Object storage layout.** The v0.1.0 plaintext layout (`.../users/<owner>/sessions/<id>/session.json` and
+  `frames/<f>.jpg`) is replaced by the encrypted virtual-bucket layout above (see *Upgrading*).
+- **The screen share** asks for 2 frames a second with the cursor, sends pictures up to 1920 px wide, and after each
+  change one "settled" picture, so every step has a before and an after; the server refuses pictures over 4 MB.
+- **The vision model's answer** is validated strictly (`validateLook`) and also drives the user's own events exactly
+  as before; training-only fields (points, boxes, keys, thoughts) never reach them.
+- **OIDC browser sessions keep the groups that decide access.** The sealed session cookie now keeps the duty groups
+  (required, `OIDC_ADMIN_GROUPS`, `TRAINING_ADMIN_GROUPS`, `TRAINING_IDENTITY_GROUPS`) and the data-holding groups,
+  not only the required ones, so admins and holders signed in with a browser keep their rights. If the cookie would
+  pass 3800 characters, holding groups are dropped from the end (logged with counts only); if the duty groups alone
+  don't fit, the sign-in fails once with a logged reason.
+- `holdingGroupsOf()` never treats training admin or identity groups as data-holding groups.
+- The base ConfigMap, the overlays and the ExternalSecret carry the new settings (below); the overlays set
+  `storageClassName: ceph-rbd-encrypted` on the SQLite volume.
+
+### Security
+
+- Object storage holds only ciphertext (ALVB v1, AES-256-GCM bound to vb and key); master keys only in the secret
+  store, never logged (`safeConfig` shows kids only; the logger redacts `master_key`, `data_key`, `pseudonym_key`).
+- The legacy migration never takes access from a legacy object (anyone with bucket write access could plant one):
+  sessions SQLite does not know arrive private and must be re-shared.
+- `tesseract` (the only child process) runs with a minimal environment (`PATH`, `LANG`, `LC_ALL`,
+  `TESSDATA_PREFIX`, `HOME=/tmp`), never the server's secrets.
+- Training admin routes: unknown or repeated query parameters are refused (a misspelt filter never widens an export);
+  state-changing calls need `X-SP-Viewer: 1`; browser requests must come from the app itself
+  (`Sec-Fetch-Site: same-origin` or `none`), so a link or image on another site can't start an export or a purge;
+  bearer tokens may read and export but not purge. Identity exports are audited at start and end.
+- A purge wins every race: a finish or upload still in flight writes nothing back, and an upload or retry that lands
+  after a purge deletes what it put.
+- Bounded memory: at most 2 trajectories are parsed at once; one preview's screenshots share one read; a refused
+  export reads nothing.
+- SQLite at rest: the overlays ask for an encrypted ceph-csi RBD StorageClass (LUKS, keys in the KMS).
+
+### Fixed (final review before release)
+
+- **Training redaction** also catches HTTP `Basic` credentials, `name=value` / `name: value` secrets
+  (`password=`, `DB_PASSWORD=`, `client_secret:`, `AWS_SECRET_ACCESS_KEY=`, ...) and command-line credentials
+  (`curl -u user:pass`, `--password=x`); ordinary prose ("password reset email sent") is left alone; linear time.
+- **Start-up never lists training objects**: object storage is walked one level at a time and `vb/training/` is
+  skipped, so a large training set can't stall start-up. Hydration and the legacy migration run after the port opens;
+  `/healthz` is 200 at once and `/readyz` stays 503 (`checks.hydrated: false`) until they finish.
+- **A deleted session can't come back**: object-storage deletes are recorded durably (`session_deletes`, same
+  transaction as the delete), retried at start-up and on each retention sweep, and skipped by hydration.
+- **Delete right after Stop**: refused with 409 while the session is still being finished; late screen-reader events
+  inside a deleted session's window are dropped.
+- **Training pictures** are kept only while the screen reader runs, and pictures no stored step uses are pruned.
+- **Training data on phones**: KPI tiles wrap and trajectories show as cards with reachable Preview / Purge.
+
+### Upgrading from 0.1.0
+
+1. **New secrets** in the secret store, per region (never in git):
+   - `activity-log/<region>/vbkeys`, property `master_keys`: `<kid>:<base64 of 32 random bytes>`
+     (`openssl rand -base64 32`), e.g. kid `east-k1`; the overlays set `VB_ACTIVE_KID` to `<region>-k1`.
+   - `activity-log/<region>/training`, property `pseudonym_key`: base64 of 32+ random bytes. Production regions
+     refuse to start without it while `TRAINING_ENABLED=1`.
+2. **Group names to fill** (placeholders in the overlays and base ConfigMap): `TRAINING_ADMIN_GROUPS`
+   (`SG-AL-TrainingAdmins-<region>`; production refuses to start without it while training is on),
+   `TRAINING_IDENTITY_GROUPS` (empty = nobody may export identities), and optionally `VB_GROUP_PRIORITY`.
+3. **Regional settings**: `S3_PROVIDER` (`oracle` or `ceph`), `VB_ACTIVE_KID`, `RETENTION_TRAINING_DAYS` (required in
+   production, at most 1825), `RETENTION_TRAINING_FRAMES_DAYS`, `RETENTION_SESSIONS_DAYS`.
+4. **Encrypted StorageClass**: replace the placeholder `ceph-rbd-encrypted` with the platform's encrypted ceph-csi RBD
+   class (`encrypted: "true"`, `encryptionKMSID`). `volumeClaimTemplates` are immutable: adopting it on an existing
+   StatefulSet needs one GitOps replace (Argo CD `Replace=true` / Flux force) and a copy of `/data`; plan it with the
+   platform team.
+5. **Object storage migration runs once by itself** at the first start with S3 on: the plaintext v0.1.0 objects are
+   encrypted into the vb layout, read back and compared, then the plaintext ones are deleted. A done marker is kept in
+   SQLite and, sealed, in the bucket, so later starts (and fresh volumes) skip it. Sessions SQLite does not know arrive
+   **private** and must be re-shared (the log names them). `S3_MIGRATE_LEGACY=1` forces another run; set it back to
+   `0` afterwards. Keep every kid listed in `VB_MASTER_KEYS` while objects written with it exist.
+6. Training data starts accumulating at once (`TRAINING_ENABLED=1` by default): set `TRAINING_ENABLED=0` in a region
+   that must not collect it.
+
+## [0.1.0] - 2026-12-11
+
 Production hardening of the web container for on-prem enterprise deployment (PingIdentity,
 OpenShift / VKS, Istio, three regions), plus accessibility and visual polish of the shared UI.
 All four flavours (Windows app, installable app, browser extension, web container) still share
@@ -525,3 +712,7 @@ No runtime npm dependencies were added.
   Artifactory, and AI from regional LiteLLM.
 - The signed-in badge receives only the display name and sign-out/sign-in paths, never the
   subject id or groups. API clients using Bearer tokens get no `account` field.
+
+[Unreleased]: https://github.com/Cykasmikk/activity-log/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Cykasmikk/activity-log/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Cykasmikk/activity-log/releases/tag/v0.1.0

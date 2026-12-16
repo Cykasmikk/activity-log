@@ -38,21 +38,54 @@
 //                         OIDC_ADMIN_GROUPS is a holding group.
 //   OIDC_ADMIN_GROUPS     comma-separated Ping groups whose members may read and manage every session (audit).
 //
-// Durable storage on Oracle Object Storage through its S3 Compatibility API (all opt-in: with none of these set,
-// S3 is off and SQLite alone is used, exactly as before). S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and
-// S3_SECRET_ACCESS_KEY are needed together:
-//   S3_ENDPOINT           https:// origin, e.g. https://objectstorage.<region>.corp.internal (the region's private S3 Compatibility endpoint)
-//                         (http:// only for localhost). Never a link-local / cloud metadata address.
+// Durable storage on an S3-compatible object store (Ceph RGW or Oracle Object Storage), one physical bucket per
+// region holding encrypted "virtual buckets" (web/vb-crypto.mjs). All opt-in: with none of these set, S3 is off and
+// SQLite alone is used, exactly as before. S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are
+// needed together, and with them VB_MASTER_KEYS + VB_ACTIVE_KID (nothing is ever uploaded unencrypted):
+//   S3_PROVIDER           oracle (default) | ceph: which provider profile web/s3-store.mjs uses (S3_PROVIDERS)
+//   S3_ENDPOINT           https:// origin, e.g. https://objectstorage.<region>.corp.internal (the region's private
+//                         S3 endpoint: Oracle's S3 Compatibility API or a Ceph RGW). http:// only for localhost.
+//                         Never a link-local / cloud metadata address.
 //   S3_BUCKET             bucket name (3-63 of a-z 0-9 . -)
-//   S3_REGION             the region requests are signed for (default us-ashburn-1 with REGION=local, else REGION;
-//                         set it to the OCI region identifier in production)
+//   S3_REGION             the region requests are signed for (oracle: default us-ashburn-1 with REGION=local, else
+//                         REGION, set it to the OCI region identifier in production; ceph: default "default", the
+//                         RGW zonegroup)
 //   S3_PREFIX             key prefix inside the bucket (default activity-log)
-//   S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY   an OCI Customer Secret Key (never logged or echoed)
-//   S3_FORCE_PATH_STYLE   1 = https://endpoint/<bucket>/<key> (default, what OCI expects); 0 = virtual-hosted
+//   S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY   the S3 credentials (OCI Customer Secret Key / RGW user key; never logged)
+//   S3_FORCE_PATH_STYLE   1 = https://endpoint/<bucket>/<key> (default for both providers); 0 = virtual-hosted
+//   S3_MIGRATE_LEGACY     1 = run the one-time migration of the v0.1.0 plaintext layout again at this start even though
+//                         it is marked done (default 0). Legacy sessions are migrated private (their sharing is never
+//                         taken from object storage). Unset it again afterwards: while it is 1 it runs at every start.
+//   VB_MASTER_KEYS        secret: "kid1:base64(32 bytes),kid2:base64(32 bytes)" (kid: 1-32 of a-z 0-9 -). Each virtual
+//                         bucket's AES-256-GCM data key is HKDF-derived from these. Never logged; the summary shows kids.
+//   VB_ACTIVE_KID         the kid new objects are encrypted with (not secret); every listed kid stays readable (rotation)
+//   VB_GROUP_PRIORITY     comma-separated holding groups: an owner in several picks the first listed one as the vb of
+//                         new sessions (default: the lexicographically first holding group)
+//
+// Training telemetry (web/trajectory.mjs): every recording also becomes a trajectory for admins' fine-tune datasets
+//   TRAINING_ENABLED         1 (default) / 0: the whole training pipeline (trajectories, training frames, the notice)
+//   TRAINING_CAPTURE_FRAMES  1 (default) / 0: keep every frame the page sends for training, whatever "Keep screenshots" says
+//   TRAINING_PSEUDONYM_KEY   secret: base64 of 32+ random bytes; operator = "op-" + HMAC-SHA256(key, sub) first 16 hex.
+//                            Required in production regions while training is on; locally a random per-install key.
+// Training data admin (web/training-admin.mjs, /api/admin/training/...): a separate duty from OIDC_ADMIN_GROUPS.
+//   TRAINING_ADMIN_GROUPS    comma-separated Ping groups whose members may see, export and purge training data (oidc /
+//                            proxy only). Being in OIDC_ADMIN_GROUPS does not grant it unless the group is listed here
+//                            too. Required (non-empty) in production regions while training is on.
+//   TRAINING_IDENTITY_GROUPS comma-separated Ping groups whose training admins may also export identities (operator sub,
+//                            display name, raw session id: identity=true, audited). Default empty = nobody.
+//   TRAINING_ADMIN_LOCAL     1 = the single-user modes (none / basic) get training admin on this machine (development
+//                            only; refused in production regions). Default 0: no training admin without group claims.
+//   TRAINING_EXPORT_MAX_BYTES  most one export may stream, uncompressed (default 2147483648 = 2 GiB)
+//
+// Retention (validated here, enforced by web/retention.mjs every ~6 h and at start-up):
+//   RETENTION_SESSIONS_DAYS         sessions are hard-deleted this many days after they ended (default 0 = kept until deleted)
+//   RETENTION_TRAINING_DAYS         training telemetry kept this long (default 730; required, at most 1825, in production)
+//   RETENTION_TRAINING_FRAMES_DAYS  pictures in training telemetry (default 180, at most RETENTION_TRAINING_DAYS)
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redact } from './logger.mjs';
+import { parseMasterKeys, createKeyring, KID_PATTERN } from './vb-crypto.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,10 +93,15 @@ export const REGIONS = Object.freeze(['east', 'central', 'west', 'local']);
 export const AUTH_MODES = Object.freeze(['none', 'basic', 'oidc', 'proxy']);
 export const LOG_LEVELS = Object.freeze(['debug', 'info', 'warn', 'error']);
 export const LOCAL_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
+export const S3_PROVIDER_NAMES = Object.freeze(['oracle', 'ceph']);
 export const DEFAULTS = Object.freeze({
   port: 3050, host: '127.0.0.1', keepDays: 30, shutdownGraceMs: 10_000, region: 'local', logLevel: 'info',
   scopes: 'openid profile email', userHeader: 'x-forwarded-user', groupsHeader: 'x-forwarded-groups',
+  retentionSessionsDays: 0, retentionTrainingDays: 730, retentionTrainingFramesDays: 180,
+  trainingExportMaxBytes: 2 * 1024 ** 3,
 });
+export const MIN_EXPORT_BYTES = 1024 ** 2, MAX_EXPORT_BYTES = 64 * 1024 ** 3;
+export const MAX_TRAINING_DAYS_PROD = 1825;
 const MIN_SESSION_SECRET = 32;
 const MIN_PROD_PASSWORD = 12;
 
@@ -158,7 +196,8 @@ export function holdingGroupsOf(userGroups, cfg) {
   let out;
   if (prefix || allow.size) out = groups.filter((g) => (prefix && g.startsWith(prefix) && g.length > prefix.length) || allow.has(g));
   else {
-    const skip = new Set([...groupList(cfg?.auth?.requiredGroups ?? a.requiredGroups), ...groupList(a.adminGroups)]);
+    const skip = new Set([...groupList(cfg?.auth?.requiredGroups ?? a.requiredGroups), ...groupList(a.adminGroups),
+      ...groupList(cfg?.training?.adminGroups), ...groupList(cfg?.training?.identityGroups)]);   // duty groups never hold data
     out = groups.filter((g) => !skip.has(g));
   }
   return out.sort();
@@ -168,6 +207,17 @@ export function holdingGroupsOf(userGroups, cfg) {
 export function isAdminUser(userGroups, cfg) {
   const admin = new Set(groupList(accessOf(cfg).adminGroups));
   return admin.size > 0 && groupList(userGroups).some((g) => admin.has(g));
+}
+
+// Training data admin (a separate duty: OIDC_ADMIN_GROUPS alone never grants it). `cfg` is the loaded config.
+export function isTrainingAdmin(userGroups, cfg) {
+  const allow = new Set(groupList(cfg?.training?.adminGroups));
+  return allow.size > 0 && groupList(userGroups).some((g) => allow.has(g));
+}
+// May this training admin export identities (identity=true)? Needs TRAINING_IDENTITY_GROUPS membership as well.
+export function isTrainingIdentity(userGroups, cfg) {
+  const allow = new Set(groupList(cfg?.training?.identityGroups));
+  return allow.size > 0 && isTrainingAdmin(userGroups, cfg) && groupList(userGroups).some((g) => allow.has(g));
 }
 
 // ---------------------------------------------------------------- the loader
@@ -321,12 +371,13 @@ export function loadConfig(env = process.env) {
     warnings.push(`SECURITY_GROUP_PREFIX / SECURITY_GROUPS / OIDC_ADMIN_GROUPS need group claims: they are ignored when OIDC_MODE=${mode}`);
   }
 
-  // ---- durable storage: Oracle Object Storage (S3 Compatibility API)
+  // ---- durable storage: S3-compatible (Ceph RGW or Oracle Object Storage)
   const S3_REQUIRED = ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'];
   const secretRaw = (k) => (env[k] == null ? '' : String(env[k]));
   const s3Set = S3_REQUIRED.some((k) => (k === 'S3_SECRET_ACCESS_KEY' ? secretRaw(k) !== '' : has(k)));
   let s3 = null;
   if (s3Set) {
+    const provider = oneOf('S3_PROVIDER', S3_PROVIDER_NAMES, 'oracle');
     const missing = S3_REQUIRED.filter((k) => (k === 'S3_SECRET_ACCESS_KEY' ? secretRaw(k) === '' : !has(k)));
     if (missing.length) problems.push(`S3 storage needs ${S3_REQUIRED.join(', ')} together: missing ${missing.join(', ')}`);
     let endpoint = '';
@@ -342,9 +393,9 @@ export function loadConfig(env = process.env) {
     }
     const bucket = raw('S3_BUCKET');
     if (bucket && !(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) && !bucket.includes('..') && !net.isIPv4(bucket))) problems.push('S3_BUCKET must be 3-63 characters of a-z, 0-9, "." and "-", starting and ending with a letter or digit');
-    const s3Region = raw('S3_REGION') || (production ? region : 'us-ashburn-1');
+    const s3Region = raw('S3_REGION') || (provider === 'ceph' ? 'default' : production ? region : 'us-ashburn-1');
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(s3Region)) problems.push('S3_REGION must be a region identifier such as us-ashburn-1 (letters, digits, "-" and "_")');
-    else if (production && !has('S3_REGION')) warnings.push(`S3_REGION is not set, so requests are signed for "${s3Region}": set it to the Oracle Cloud region identifier (e.g. us-ashburn-1)`);
+    else if (production && provider === 'oracle' && !has('S3_REGION')) warnings.push(`S3_REGION is not set, so requests are signed for "${s3Region}": set it to the Oracle Cloud region identifier (e.g. us-ashburn-1)`);
     const prefix = (has('S3_PREFIX') ? raw('S3_PREFIX') : 'activity-log').replace(/^\/+|\/+$/g, '');
     const segs = prefix.split('/');
     if (!prefix || prefix.length > 200 || !/^[A-Za-z0-9._\/-]+$/.test(prefix) || segs.some((x) => !x || x === '.' || x === '..')) problems.push('S3_PREFIX must be 1-200 characters of letters, digits, ".", "_", "-" and "/", with no empty, "." or ".." parts');
@@ -353,15 +404,82 @@ export function loadConfig(env = process.env) {
     if (secretAccessKey && (secretAccessKey.length > 512 || CONTROL.test(secretAccessKey))) problems.push('S3_SECRET_ACCESS_KEY must be at most 512 characters with no control characters');
     const forcePathStyle = bool('S3_FORCE_PATH_STYLE', true);
     if (!forcePathStyle && bucket.includes('.') && endpoint.startsWith('https:')) warnings.push('S3_BUCKET has dots: virtual-hosted requests (S3_FORCE_PATH_STYLE=0) fail TLS name checks; keep path style');
-    s3 = { endpoint, bucket, region: s3Region, keyRegion: region, prefix, accessKeyId, secretAccessKey, forcePathStyle };
+    const migrateLegacy = bool('S3_MIGRATE_LEGACY', false);
+    if (migrateLegacy) warnings.push('S3_MIGRATE_LEGACY=1: the legacy plaintext migration runs at every start; set it back to 0 once it has run');
+    s3 = { provider, endpoint, bucket, region: s3Region, keyRegion: region, prefix, accessKeyId, secretAccessKey, forcePathStyle, migrateLegacy };
   } else {
-    for (const k of ['S3_REGION', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE']) if (has(k)) warnings.push(`${k} is ignored without S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY`);
+    for (const k of ['S3_PROVIDER', 'S3_REGION', 'S3_PREFIX', 'S3_FORCE_PATH_STYLE', 'S3_MIGRATE_LEGACY']) if (has(k)) warnings.push(`${k} is ignored without S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY`);
+  }
+
+  // ---- virtual buckets: client-side encryption keys (secret) and group priority
+  // Problems name the variable, an entry position or a kid; never key material.
+  const masterRaw = secretRaw('VB_MASTER_KEYS').trim();
+  const activeKid = raw('VB_ACTIVE_KID');
+  let keyring = null;
+  if (activeKid && !KID_PATTERN.test(activeKid)) problems.push('VB_ACTIVE_KID must be 1-32 characters of a-z, 0-9 and "-"');
+  if (masterRaw) {
+    const { keys, problems: keyProblems } = parseMasterKeys(masterRaw);
+    problems.push(...keyProblems);
+    if (!keyProblems.length) {
+      if (!activeKid) problems.push('VB_MASTER_KEYS is set without VB_ACTIVE_KID: name the kid new objects are encrypted with');
+      else if (KID_PATTERN.test(activeKid) && !keys.has(activeKid)) problems.push(`VB_ACTIVE_KID "${activeKid}" is not one of the kids in VB_MASTER_KEYS (${[...keys.keys()].join(', ')})`);
+      else if (KID_PATTERN.test(activeKid)) keyring = createKeyring(keys, activeKid);
+    }
+    for (const k of keys.values()) k.fill(0);                    // the keyring holds its own copies
+    if (!s3Set) warnings.push('VB_MASTER_KEYS is only used with S3 storage (S3_ENDPOINT, ...)');
+  } else if (activeKid) problems.push('VB_ACTIVE_KID is set without VB_MASTER_KEYS');
+  if (s3Set && !masterRaw) problems.push('S3 storage needs VB_MASTER_KEYS and VB_ACTIVE_KID: every object is encrypted before upload (there are no plaintext uploads)');
+  const vb = { activeKid: keyring ? activeKid : '', kids: keyring ? [...keyring.kids] : [], groupPriority: groupsFrom('VB_GROUP_PRIORITY'), keyring };
+
+  // ---- training telemetry
+  const training = { enabled: bool('TRAINING_ENABLED', true), captureFrames: bool('TRAINING_CAPTURE_FRAMES', true), pseudonymKey: null };
+  const pseudoRaw = secretRaw('TRAINING_PSEUDONYM_KEY').trim();
+  if (pseudoRaw) {
+    const ok64 = /^[A-Za-z0-9+/]+={0,2}$/.test(pseudoRaw) && pseudoRaw.length % 4 === 0;
+    const key = ok64 ? Buffer.from(pseudoRaw, 'base64') : null;
+    if (!key || key.length < 32) problems.push('TRAINING_PSEUDONYM_KEY must be standard base64 of at least 32 random bytes (openssl rand -base64 32)');
+    else if (key.every((b) => b === key[0])) { problems.push('TRAINING_PSEUDONYM_KEY looks like a placeholder (one byte repeated): use random bytes'); key.fill(0); }
+    else training.pseudonymKey = key;
+    if (!training.enabled) warnings.push('TRAINING_ENABLED=0: TRAINING_PSEUDONYM_KEY is only used to find training data still held (privacy purges by sub or session)');
+  } else if (production && training.enabled) {
+    problems.push(`REGION=${region} is a production region: set TRAINING_PSEUDONYM_KEY (secret store) or turn training off with TRAINING_ENABLED=0`);
+  }
+  if (!training.enabled && has('TRAINING_CAPTURE_FRAMES')) warnings.push('TRAINING_CAPTURE_FRAMES is ignored while TRAINING_ENABLED=0');
+  // training data admin: its own groups (never implied by OIDC_ADMIN_GROUPS), local only on request and never in production
+  training.adminGroups = groupsFrom('TRAINING_ADMIN_GROUPS');
+  training.identityGroups = groupsFrom('TRAINING_IDENTITY_GROUPS');
+  training.adminLocal = bool('TRAINING_ADMIN_LOCAL', false);
+  training.exportMaxBytes = int('TRAINING_EXPORT_MAX_BYTES', DEFAULTS.trainingExportMaxBytes, MIN_EXPORT_BYTES, MAX_EXPORT_BYTES);
+  const multiUser = mode === 'oidc' || mode === 'proxy';
+  if (production && training.enabled && !training.adminGroups.length) {
+    problems.push(`REGION=${region} is a production region: set TRAINING_ADMIN_GROUPS (the Ping groups allowed to see training data) or turn training off with TRAINING_ENABLED=0`);
+  }
+  if (training.adminLocal && production) problems.push(`TRAINING_ADMIN_LOCAL=1 is for development only and is refused in REGION=${region}: use TRAINING_ADMIN_GROUPS`);
+  else if (training.adminLocal && multiUser) warnings.push(`TRAINING_ADMIN_LOCAL is ignored when OIDC_MODE=${mode}: training admins come from TRAINING_ADMIN_GROUPS`);
+  if ((training.adminGroups.length || training.identityGroups.length) && !multiUser) {
+    warnings.push(`TRAINING_ADMIN_GROUPS / TRAINING_IDENTITY_GROUPS need group claims: they are ignored when OIDC_MODE=${mode}`);
+  }
+  if (training.identityGroups.length && !training.adminGroups.length) warnings.push('TRAINING_IDENTITY_GROUPS has no effect without TRAINING_ADMIN_GROUPS (identity export is for training admins only)');
+
+  // ---- retention
+  const retention = {
+    sessionsDays: int('RETENTION_SESSIONS_DAYS', DEFAULTS.retentionSessionsDays, 0, 36_500),
+    trainingDays: int('RETENTION_TRAINING_DAYS', DEFAULTS.retentionTrainingDays, 1, 36_500),
+    trainingFramesDays: 0,
+  };
+  if (has('RETENTION_TRAINING_FRAMES_DAYS')) {
+    retention.trainingFramesDays = int('RETENTION_TRAINING_FRAMES_DAYS', DEFAULTS.retentionTrainingFramesDays, 1, 36_500);
+    if (retention.trainingFramesDays > retention.trainingDays) problems.push(`RETENTION_TRAINING_FRAMES_DAYS (${retention.trainingFramesDays}) may not be more than RETENTION_TRAINING_DAYS (${retention.trainingDays})`);
+  } else retention.trainingFramesDays = Math.min(DEFAULTS.retentionTrainingFramesDays, retention.trainingDays);
+  if (production) {
+    if (!has('RETENTION_TRAINING_DAYS')) problems.push(`REGION=${region} is a production region: set RETENTION_TRAINING_DAYS (1-${MAX_TRAINING_DAYS_PROD}) explicitly`);
+    else if (retention.trainingDays > MAX_TRAINING_DAYS_PROD) problems.push(`RETENTION_TRAINING_DAYS must be at most ${MAX_TRAINING_DAYS_PROD} in a production region`);
   }
 
   if (problems.length) throw new ConfigError(problems);
   return deepFreeze({
     dataDir: path.resolve(dataDir), port, host, hosts, remote, password, keepDays, shutdownGraceMs, region, production, logLevel,
-    auth, access, ai: { defaults, vision, egress }, s3, warnings,
+    auth, access, ai: { defaults, vision, egress }, s3, vb, training, retention, warnings,
   });
 }
 
@@ -369,6 +487,6 @@ export function loadConfig(env = process.env) {
 export const safeConfig = (cfg) => redact(cfg);
 
 function deepFreeze(o) {
-  for (const v of Object.values(o)) if (v && typeof v === 'object' && !Object.isFrozen(v)) deepFreeze(v);
+  for (const v of Object.values(o)) if (v && typeof v === 'object' && !ArrayBuffer.isView(v) && !Object.isFrozen(v)) deepFreeze(v);   // key bytes can't be frozen
   return Object.freeze(o);
 }

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { headlessShell } from '../lib/browser.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
 import { startMockIdp } from '../lib/mock-idp.mjs';
+const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'test', '.out', 'ui-audit');
@@ -202,21 +203,14 @@ try {
   file = await (await dl).path();
   ok(fs.readFileSync(file, 'utf8').length > 100 && (await dl).suggestedFilename().endsWith('.txt'), 'Sessions › TXT: downloads the plain-text log');
 
-  // select / open selected / open all
-  await row2().locator('input[type=checkbox]').check();
-  ok(await p.isEnabled('#openSelBtn'), 'Sessions: ticking a session enables “Open selected”');
-  await p.click('#openSelBtn');
+  // open one session (one at a time: there is no way to open several together)
+  ok(await p.locator('#openSelBtn, #openAllBtn, .sess input[type=checkbox]').count() === 0, 'Sessions: no “Open selected” / “Open all” / selection boxes (one session at a time)');
+  await row2().getByRole('button', { name: /^Open / }).click();
   await p.waitForSelector('#actionsView:not([hidden]) .act-row', { timeout: 10000 });
-  ok(/Case 48213 review/.test(await p.textContent('#sessionBannerText')), 'Open selected: Actions shows that session with a banner');
+  ok(/Case 48213 review/.test(await p.textContent('#sessionBannerText')), 'Open: Actions shows that session with a banner');
   await p.click('#sessionBack');
-  await p.waitForFunction(() => S.mode === 'live' && !S.openSessions);
+  await p.waitForFunction(() => S.mode === 'live' && !S.openSession);
   ok(true, 'Back to live: leaves the opened session');
-  await p.click('#viewSeg [data-view="sessions"]');
-  await p.click('#openAllBtn');
-  await p.waitForFunction(() => S.openSessions?.length === 2, null, { timeout: 10000 });
-  ok(true, 'Open all: opens every session together');
-  await p.click('#sessionBack');
-  await p.waitForFunction(() => S.mode === 'live');
 
   // ---- Actions: filter, JSON, copy, download
   await p.click('#viewSeg [data-view="sessions"]');
@@ -312,7 +306,7 @@ try {
   await p.waitForFunction(() => /Messaged Bob Smith on Facebook about a case/.test($('#sumBody').textContent), null, { timeout: 20000 });
   ok(true, 'AI summary › Regenerate: the model writes a new summary');
   await p.click('#sessionBack').catch(() => {});
-  await p.evaluate(() => closeSessions());
+  await p.evaluate(() => closeSession());
 
   // ---- Ask AI drawer
   await p.click('#askBtn');
@@ -747,10 +741,10 @@ try {
     }
     ok(sA && sB && only.length, `flush: two saved sessions with different people to switch between (${only.join(', ')})`);
     const shown = (sel) => fp.evaluate((sel) => $(sel).textContent, sel);
-    await fp.evaluate((a) => { setView('engagement'); openSessions([a]); }, sA);
+    await fp.evaluate((a) => { setView('engagement'); openSession(a); }, sA);
     await fp.waitForFunction((a) => EG.data?.session === a && $('#engBody').getAttribute('aria-busy') === 'false', sA, { timeout: 10000 });
     ok(only.some((n) => names[sA].includes(n)) && (await shown('#engBody')).includes(only[0]), `flush: session A's people show in Engagement (${only[0]})`);
-    const at = await fp.evaluate((b) => { openSessions([b]); return { data: EG.data, id: EG.id, pick: EG.pick, actions: S.actions, busy: $('#engBody').getAttribute('aria-busy'), text: $('#engBody').textContent }; }, sB);
+    const at = await fp.evaluate((b) => { openSession(b); return { data: EG.data, id: EG.id, pick: EG.pick, actions: S.actions, busy: $('#engBody').getAttribute('aria-busy'), text: $('#engBody').textContent }; }, sB);
     ok(at.data === null && at.id === null && at.pick === null && at.actions === null && at.busy === 'true' && !only.some((n) => at.text.includes(n)),
       `flush: opening session B drops A's Engagement and Actions at once, a skeleton in their place (${JSON.stringify({ ...at, text: at.text.slice(0, 60) })})`);
     await fp.waitForFunction((b) => EG.data?.session === b && $('#engBody').getAttribute('aria-busy') === 'false', sB, { timeout: 10000 });
@@ -758,16 +752,16 @@ try {
     ok(!only.some((n) => txt.includes(n)), `flush: session B's Engagement never shows A's people (${only.join(', ')})`);
     await fp.evaluate(() => setView('summary'));
     await fp.waitForFunction((b) => EG.data?.session === b, sB, { timeout: 10000 });
-    const sum = await fp.evaluate((a) => { openSessions([a]); return { data: EG.data, busy: $('#sumBody').getAttribute('aria-busy') }; }, sA);
+    const sum = await fp.evaluate((a) => { openSession(a); return { data: EG.data, busy: $('#sumBody').getAttribute('aria-busy') }; }, sA);
     await fp.waitForFunction((a) => EG.data?.session === a && $('#sumBody').getAttribute('aria-busy') === 'false', sA, { timeout: 10000 });
     ok(sum.data === null && sum.busy === 'true', `flush: Summary switching sessions shows a skeleton, never the previous session's summary (${JSON.stringify(sum)})`);
 
     // an older session open on Engagement, then Start recording: back to live, only the new recording, nothing of the old one
-    await fp.evaluate((a) => { setView('engagement'); openSessions([a]); }, sA);
+    await fp.evaluate((a) => { setView('engagement'); openSession(a); }, sA);
     await fp.waitForFunction((a) => EG.data?.session === a, sA, { timeout: 10000 });
     await fp.click('#startBtn'); await fp.click('#startMenu [data-mode="all"]');
-    await fp.waitForFunction(() => S.status?.recording && S.mode === 'live' && !S.openSessions && EG.data?.session === S.status.session?.id, null, { timeout: 20000 });
-    const live = await fp.evaluate(() => ({ mode: S.mode, open: S.openSessions, live: $('#liveBtn').getAttribute('aria-pressed'), from: S.rangeStart?.toISOString(), started: S.status.session.started_at,
+    await fp.waitForFunction(() => S.status?.recording && S.mode === 'live' && !S.openSession && EG.data?.session === S.status.session?.id, null, { timeout: 20000 });
+    const live = await fp.evaluate(() => ({ mode: S.mode, open: S.openSession, live: $('#liveBtn').getAttribute('aria-pressed'), from: S.rangeStart?.toISOString(), started: S.status.session.started_at,
       session: EG.data.session, current: S.status.session.id, recording: EG.data.recording, text: $('#engBody').textContent,
       older: [...S.events.values()].filter((e) => Date.parse(e.time) < Date.parse(S.status.session.started_at)).length }));
     ok(live.mode === 'live' && live.open === null && live.live === 'true' && live.session === live.current && live.recording === true && !only.some((n) => live.text.includes(n)),
@@ -804,7 +798,7 @@ try {
   const idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, audience: 'activity-log-api', user: { sub: 'ana', name: 'Ana Analyst', groups: ['activity-log-users'] } });
   cleanups.push(() => idp.close());
   const fakeHost = new URL(fake.url).hostname;
-  const B = await startWeb('prod', (port) => ({ REGION: 'east', OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET,
+  const B = await startWeb('prod', (port) => ({ REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET,
     OIDC_REDIRECT_URI: `http://localhost:${port}/auth/callback`, OIDC_AUDIENCE: 'activity-log-api', OIDC_REQUIRED_GROUPS: 'activity-log-users',
     AL_SESSION_SECRET: crypto.randomBytes(36).toString('base64'), AI_ALLOWED_HOSTS: fakeHost }));
   // the sign-in screen: GET / → /auth/signin, styled, both themes, no script, no errors

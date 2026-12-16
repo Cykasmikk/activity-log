@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Activity Log · sp-viewer</title>
+<title>Activity Log</title>
 <link rel="stylesheet" href="/patina-fonts.css">
 <link rel="stylesheet" href="/patina-tokens.css">
 <link rel="stylesheet" href="/style.css">
@@ -97,7 +97,7 @@
             <label class="facet k-nav"><input type="checkbox" value="nav" checked><svg class="ic"><use href="#i-window"/></svg><span>Windows opened</span></label>
             <label class="facet k-act"><input type="checkbox" value="act" checked><svg class="ic"><use href="#i-cursor"/></svg><span>Clicks &amp; scrolls</span></label>
         </div>
-          <p class="hint" data-needs="record_desktop" id="typingHint" hidden>Keyboard capture is off (screenpipe's default). Typed text still appears under <i>Screen content</i> once it's on screen.</p>
+          <p class="hint" data-needs="record_desktop" id="typingHint" hidden>Keyboard capture is off. Typed text still appears under <i>Screen content</i> once it's on screen.</p>
         </section>
       </div>
     </div>
@@ -169,6 +169,7 @@
             <input type="checkbox" id="shotsOpt">
             <span><b>Keep screenshots <button type="button" class="help-q" data-help="storage" aria-label="How much space does this use?" title="How much space does this use?">?</button></b><small>Saves screenshots with the session so you can review them after recording stops. They show whatever was on screen, including private messages, and use disk space (very roughly 5–25 MB per hour).</small></span>
           </label>
+          <p class="menu-note" id="trainNotice" role="note" hidden></p>
         </div>
       </div>
     </div>
@@ -184,6 +185,7 @@
         <div class="kpi"><dt id="statCapturesLabel">Screen captures</dt><dd id="statCaptures">–</dd></div>
       </dl>
     </div>
+    <div class="proc-banner saved-banner" id="savedBanner" hidden><span class="proc-text" id="savedText"></span><a class="btn btn-sm" id="procJson" download hidden><svg class="ic"><use href="#i-download"/></svg>Download JSON</a><button class="icon-btn" id="savedClose" type="button" aria-label="Dismiss" title="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="proc-banner" id="procBanner" role="status" aria-live="polite" hidden><span class="proc-dot" aria-hidden="true"></span><span class="proc-text" id="procText"></span></div>
     <div class="banner" id="banner" role="status" hidden></div>
     <button class="new-pill" id="newPill" hidden><svg class="ic"><use href="#i-arrow-up"/></svg><span id="newCount">0</span> new events</button>
@@ -192,9 +194,7 @@
         <span class="label" id="sessionCount"></span>
         <span class="actions-note">Every Start → Stop is saved as a session file you can review later or share.</span>
         <div class="actions-tools">
-          <button class="btn btn-sm" id="openSelBtn" disabled><svg class="ic"><use href="#i-eye"/></svg>Open selected</button>
-          <button class="btn btn-sm" id="openAllBtn"><svg class="ic"><use href="#i-inbox"/></svg>Open all</button>
-          <label class="btn btn-sm" id="importBtn" tabindex="0"><svg class="ic"><use href="#i-upload"/></svg>Import<input type="file" id="importFile" accept=".json,application/json" multiple hidden></label>
+                    <label class="btn btn-sm" id="importBtn" tabindex="0"><svg class="ic"><use href="#i-upload"/></svg>Import<input type="file" id="importFile" accept=".json,application/json" multiple hidden></label>
         </div>
       </div>
       <p class="sessions-folder" id="sessionsFolder"></p>
@@ -312,7 +312,6 @@
         <li>Each screenshot is about 70 KB. A repeat of the same window showing the same text within a minute isn’t saved again, so a still screen costs almost nothing.</li>
         <li>Long AI replies are stored in full, which is what makes a busy hour’s log bigger.</li>
         <li>Screenshots show whatever was on screen, including private messages. They stay on this PC and are <b>not</b> included in the .json you share.</li>
-        <li data-needs="record_desktop">The recorder keeps its own copy of everything (videos and its database) in <code>%USERPROFILE%\.screenpipe</code>. That is separate from session files and isn’t counted here.</li>
       </ul>
       <p class="help-yours" id="helpYours"></p>
     </div>

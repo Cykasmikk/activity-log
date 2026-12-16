@@ -2,7 +2,7 @@
 # no Docker Hub, registry.gitlab.com, npmjs.org, PyPI or public AI egress.
 #
 #   lint      syntax, zero runtime npm dependencies, kustomize render of east/central/west (Istio v1 only)
-#   test      build + parity guards, unit suites, deploy-manifest checks, cross-flavour parity (Playwright)
+#   test      build + guards, unit suites, deploy-manifest checks, web UI regression vs baselines (Playwright)
 #   security  GitLab SAST + secret detection (analyzers mirrored in Harbor), Trivy filesystem scan
 #   build     Kaniko image build → Trivy CVE gate on the tarball → immutable push to Harbor (tag = short SHA)
 #   deploy    GitOps: pin the image tag@digest in deploy/k8s/overlays/<region>; Argo CD / Flux roll it out
@@ -91,7 +91,7 @@ lint:syntax:
   image: ${NODE_IMAGE}
   script:
     - find . -name '*.mjs' -not -path './node_modules/*' -not -path './dist/*' -not -path './test/.out/*' -print0 | xargs -0 -n1 node --check
-    - find extension viewer -name '*.js' -print0 | xargs -0 -n1 node --check
+    - find viewer -name '*.js' -print0 | xargs -0 -n1 node --check
 
 lint:zero-runtime-deps:
   stage: lint
@@ -133,17 +133,22 @@ test:unit:
     - node test/unit/web-enterprise.mjs
     - node test/unit/auth-and-ai.mjs
     - node test/unit/deploy-manifests.mjs
+    - node test/unit/s3-and-segregation.mjs
+    - node test/unit/session-lifecycle.mjs
+    - node test/unit/virtual-buckets.mjs
+    - node test/unit/training.mjs
+    - node test/unit/training-admin.mjs
   artifacts:
     paths: [dist/]
     expire_in: 1 week
 
-test:parity:
+test:ui:
   stage: test
   image: ${PLAYWRIGHT_IMAGE}
   extends: .npm-artifactory
   needs: []
   script:
-    - node test/run.mjs --only parity
+    - node test/run.mjs --only ui
   artifacts:
     when: on_failure
     paths: [test/.out/]

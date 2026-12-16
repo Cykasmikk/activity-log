@@ -1,12 +1,14 @@
 {
   "name": "activity-log",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Activity Log: Windows app, installable app (PWA), browser extension and enterprise web container.",
+  "description": "Activity Log: enterprise web container (records a shared screen; sessions, timeline, actions, AI summary and engagement).",
   "scripts": {
     "build": "node build/build.mjs",
     "test": "node test/run.mjs",
-    "test:parity": "node test/run.mjs --only parity"
+    "test:ui": "node test/run.mjs --only ui",
+    "test:ui:update": "node test/ui/web-regression.mjs --update",
+    "test:parity": "node test/run.mjs --only ui"
   },
   "devDependencies": {
     "playwright-core": "1.55.1"

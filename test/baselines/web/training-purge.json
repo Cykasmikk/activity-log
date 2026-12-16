@@ -1,0 +1,206 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "div",
+   "cls": "picker tr-dialog tr-privacy",
+   "box": "0,0,720,631",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|16px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-head",
+   "box": "0,0,720,110",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|20px 24px 16px|16px 16px 0px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "box": "24,20,496,74",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "h2",
+   "id": "trDlgTitle",
+   "text": "Privacy purge",
+   "box": "24,20,496,32",
+   "style": "26px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "id": "trDlgSub",
+   "text": "Deletes every trajectory, screenshot and stored copy of one operator or one session, at once. It can’t be undone and it is audited.",
+   "box": "24,56,496,38",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "icon-btn",
+   "attrs": "aria-label=Close",
+   "box": "668,20,28,28",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "674,26,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "678,30,9,9",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-body",
+   "box": "0,110,720,464",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|18px 24px 24px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "field",
+   "box": "24,128,672,63",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "text": "Purge by",
+   "box": "24,128,672,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "select",
+   "id": "trPBy",
+   "cls": "select",
+   "box": "24,152,672,38",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|0px 36px 0px 12px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "field",
+   "box": "24,206,672,86",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "text": "Operator or session",
+   "box": "24,206,672,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "input",
+   "id": "trPVal",
+   "box": "24,231,672,38",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "id": "trPValHint",
+   "cls": "field-hint",
+   "text": "Exactly as it appears: op- and 16 characters, the sign-in id, or the session id.",
+   "box": "24,275,672,17",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "field",
+   "box": "24,308,672,123",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "text": "Reason",
+   "box": "24,308,672,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "textarea",
+   "id": "trPReason",
+   "box": "24,333,672,75",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "id": "trPReasonHint",
+   "cls": "field-hint",
+   "text": "Required: why (a ticket or request reference). 0 / 500",
+   "box": "24,414,672,17",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "field",
+   "box": "24,447,672,86",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "text": "Type PURGE to confirm",
+   "box": "24,447,672,19",
+   "style": "12.5px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "input",
+   "id": "trPConfirm",
+   "box": "24,472,672,38",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "id": "trPConfirmHint",
+   "cls": "field-hint",
+   "text": "In capitals.",
+   "box": "24,516,672,17",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-foot tr-foot",
+   "box": "0,573,720,58",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 24px|0px 0px 16px 16px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "btn",
+   "text": "Cancel",
+   "box": "480,585,68,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 14px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "id": "trPGo",
+   "cls": "btn btn-danger",
+   "text": "Purge permanently",
+   "box": "557,585,139,34",
+   "style": "13px|600|rgb(248, 245, 238)|rgb(180, 83, 65)|rgb(248, 245, 238)|0px 14px|4px 4px 8px"
+  }
+ ],
+ "needs": []
+}

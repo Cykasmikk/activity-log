@@ -19,9 +19,17 @@
 //                    user did ("seen on screen"); 0 = off.
 //       REGION, OIDC_*, AL_SESSION_SECRET, AI_ALLOW_EXTERNAL, AI_ALLOWED_HOSTS, AL_SHUTDOWN_GRACE_MS, LOG_LEVEL:
 //                    production settings, see config.mjs (sign-in modes: auth.mjs).
+//       S3_*, VB_*, RETENTION_*: durable storage on S3-compatible object storage (Ceph RGW or Oracle Object Storage),
+//                    encrypted client-side into virtual buckets (s3-store.mjs, vb-crypto.mjs), and retention
+//                    (retention.mjs), see config.mjs. With S3 on, start-up first migrates the v0.1.0 plaintext
+//                    layout (once), then restores sessions from object storage.
+//
+// Live push: GET /api/stream (Server-Sent Events, live.mjs) tells each signed-in person's open tabs when a session
+// they can read is deleted or changed, so every tab drops or refreshes it at once. Deleting a session writes an
+// audit line ({ event: 'audit', action: 'session.delete', actor, session, counts }, no content).
 //
 // Probes (no Host check, no sign-in): GET /healthz (alive) and GET /readyz (database answers, sign-in ready,
-// not shutting down). Logs are JSON lines (logger.mjs), one per request with request_id/trace_id; the
+// with S3 on: the bucket answers and the active encryption key is loaded; not shutting down; never any details). Logs are JSON lines (logger.mjs), one per request with request_id/trace_id; the
 // request id is echoed in X-Request-Id and trace headers are passed on to the AI model.
 // SIGTERM/SIGINT: /readyz turns 503, new connections stop, in-flight requests finish (AL_SHUTDOWN_GRACE_MS),
 // the recording session is saved and SQLite closed.
@@ -34,13 +42,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './sqlite-db.mjs';
+import { createLiveHub, liveActor, LOCAL_ACTOR } from './live.mjs';
 import { createS3Store } from './s3-store.mjs';
+import { createRetentionSweeper } from './retention.mjs';
+import { createTrainingPipeline, ocrLines, jpegSize, APP_VERSION } from './trajectory.mjs';
+import { createTrainingAdmin } from './training-admin.mjs';
+import { redactText, redactCap } from '../redact.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
 import { LIVE_EVERY_MS } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
 import { cropJpeg } from '../crop.mjs';
 import { createScreenReader } from './vision.mjs';
-import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser, ConfigError } from './config.mjs';
+import { loadConfig, aiHostAllowed, holdingGroupsOf, isAdminUser, isTrainingAdmin, isTrainingIdentity, ConfigError } from './config.mjs';
 import { createLogger, requestContext } from './logger.mjs';
 import { createAuthProvider } from './auth.mjs';
 
@@ -58,11 +71,13 @@ const VIEWER = path.join(HERE, '..', 'viewer');           // the shared UI (same
 // same rule relabelFrames uses). vm: the VM the reader saw the user working inside, stamped on the rows as in_vm.
 // The page's title for what it shares (X-AL-Title, URI-encoded): a malformed encoding is kept as sent rather than
 // failing the picture; control characters are dropped and it's cut at 200 characters without splitting one in two.
-export function shareTitle(raw) {
+// redact: applied BEFORE the 200-character cap (a secret at the cut is never left as a short fragment)
+export function shareTitle(raw, redact = null) {
   let t = String(raw ?? '');
   try { t = decodeURIComponent(t); } catch { /* not valid percent-encoding: the raw header */ }
   t = t.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-  return Array.from(t).slice(0, 200).join('').trim() || 'Shared window';
+  if (redact) t = redact(t);
+  return Array.from(t).slice(0, 200).join('').replace(HALF_MARK, '').trim() || 'Shared window';   // (no half "[redacted:" marker)
 }
 export async function relabelScreens(db, from, to, { app, window, url, vm = null } = {}) {
   if (!app || !to) return 0;
@@ -73,7 +88,20 @@ export async function relabelScreens(db, from, to, { app, window, url, vm = null
   return list.length;
 }
 
-export function cleanOcr(tsv) {
+// The environment a child process (tesseract) is started with: only what it needs to find itself, its language data and a
+// locale. Never the server's own environment: that holds VB_MASTER_KEYS, S3 credentials, the AI key and session secrets,
+// and a child (or anything it loads from TESSDATA_PREFIX) would inherit them.
+export const OCR_ENV_KEYS = Object.freeze(['PATH', 'LANG', 'LC_ALL', 'TESSDATA_PREFIX']);
+export function ocrEnv(env = process.env) {
+  const out = {};
+  for (const k of OCR_ENV_KEYS) if (typeof env[k] === 'string' && env[k] !== '') out[k] = env[k];
+  out.HOME = '/tmp';                       // read-only root filesystem: /tmp is the writable mount
+  return out;
+}
+
+const HALF_MARK = /\[(?:r(?:e(?:d(?:a(?:c(?:t(?:e(?:d(?::[a-z_]*)?)?)?)?)?)?)?)?)?$/;
+// redact (truthy): the whole text is redacted BEFORE the 4000-character cap (redact.mjs redactCap)
+export function cleanOcr(tsv, redact = null) {
   const lines = new Map();
   for (const row of tsv.split('\n').slice(1)) {
     const c = row.split('\t');
@@ -85,7 +113,8 @@ export function cleanOcr(tsv) {
     if (!lines.has(key)) lines.set(key, []);
     lines.get(key).push(word);
   }
-  return [...lines.values()].map((w) => w.join(' ')).filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).join('\n').slice(0, 4000);
+  const text = [...lines.values()].map((w) => w.join(' ')).filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 2).join('\n');
+  return redact ? redactCap(text, 4000) : text.slice(0, 4000);
 }
 
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -100,9 +129,14 @@ const PUBLIC_WITH_OIDC = new Set(['/manifest.webmanifest', '/icons/icon-192.png'
 const FONT_PATH = /^\/fonts\/([\w.-]+\.woff2)$/;
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'" };
-const MAX_BODY = { '/api/capture': 7 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
+const MAX_BODY = { '/api/capture': 5 * 1024 * 1024, '/api/sessions/import': 25 * 1024 * 1024 };
+const MAX_FRAME = 4 * 1024 * 1024;              // one picture (the page sends at most 1920 px wide, JPEG 0.8: well under this)
+// shown in the start menu while training telemetry is on (status.training: data the other flavours never send)
+export const TRAINING_NOTICE = 'This recording also feeds a training dataset managed by your administrators. It is kept even if you delete the session.';
 const TRACE_IN = ['traceparent', 'tracestate', 'baggage', 'b3', 'x-b3-traceid', 'x-b3-spanid', 'x-b3-parentspanid', 'x-b3-sampled', 'x-b3-flags', 'x-ot-span-context'];
 const QUIET = new Set(['/healthz', '/readyz', '/api/capture', '/api/status', '/api/feed']);   // polled: logged at debug
+const LIVE_PER_PERSON = 6;                 // open tabs per person on /api/stream (more get 429 and fall back to polling)
+const LIVE_HEARTBEAT_MS = 25_000;         // comment line on quiet streams, well inside the mesh's 60 s idle timeout
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Start the web container's server. Resolves once it is listening; { server, port, shutdown(signal) }.
@@ -111,6 +145,8 @@ export async function startServer(cfg, {
   fetch: fetchImpl = globalThis.fetch,
   drainDelayMs = Math.min(5_000, Math.floor(cfg.shutdownGraceMs / 3)),   // time for probes/load balancers to see 503 before closing
   authOptions = {},
+  liveMaxAgeMs = 10 * 60_000,             // a live stream's longest life before the browser reconnects (and signs in again)
+  trainingAdminOptions = {},              // tests: createTrainingAdmin limits (orphanScanLimit, loadsAtOnce, exportsPerActor)
 } = {}) {
   for (const w of cfg.warnings) log.warn(`config: ${w}`);
   const als = new AsyncLocalStorage();
@@ -119,15 +155,20 @@ export async function startServer(cfg, {
 
   fs.mkdirSync(cfg.dataDir, { recursive: true });
   const s3 = cfg.s3 ? createS3Store(cfg, { log: apiLog, fetch: fetchImpl }) : null;
-  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog });
-  if (s3) {
-    try {
-      const h = await db.hydrateFromS3();
-      log.info('object storage hydrated', { bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.restored, skipped: h.skipped });
-    } catch (e) {
-      log.warn('object storage hydration failed at startup; continuing with local SQLite', { err: e?.message });
-    }
-  }
+  const db = openDb(path.join(cfg.dataDir, 'activity-log.db'), { s3, log: apiLog, vbGroupPriority: cfg.vb?.groupPriority ?? [] });
+  // training telemetry (web/trajectory.mjs): one trajectory per recording, frames kept for training; admins' data
+  const trainingCfg = cfg.training ?? { enabled: false, captureFrames: false, pseudonymKey: null };
+  // the key also while training is off (privacy purges by sub / by session need it for data still held): the configured
+  // one always; the per-install one only once training was on here (never made just for this)
+  const training = createTrainingPipeline({ db, s3, training: trainingCfg, region: cfg.region, appVersion: APP_VERSION, log: apiLog,
+    pseudonymKey: trainingCfg.pseudonymKey ?? (trainingCfg.enabled || db.training.hasAny() ? db.training.localKey() : null),
+    isRecording: (who, id) => db.isRecordingSession(who, id) });     // the sweep leaves stale rows of live recordings alone
+  if (s3 && !s3.keysReady()) log.error('the active encryption key (VB_ACTIVE_KID) is not loaded: nothing is written to object storage and /readyz stays 503');
+  // Object storage start-up work (the one-time legacy migration, deletes still pending, hydration) runs AFTER listen
+  // (startObjectStorage below): /healthz answers at once, so a big bucket or a slow object store can't trip the
+  // startupProbe; /readyz answers 503 (checks.hydrated false) until it is done. /api requests that reach the pod
+  // meanwhile (the mesh routes none to a pod that isn't ready) wait for it: nobody sees a half-restored session list.
+  let started = !s3, startup = Promise.resolve();
   let s3Probe = { at: 0, ok: false };
   const s3Ready = async () => {
     if (!s3) return true;
@@ -141,6 +182,34 @@ export async function startServer(cfg, {
   auth.start();                                              // oidc: discovery + keys; /readyz waits for it
   const multiUser = auth.mode === 'oidc' || auth.mode === 'proxy';
 
+  // ---------------------------------------------------------------- live push (GET /api/stream)
+  const hub = createLiveHub({ maxPerActor: LIVE_PER_PERSON, heartbeatMs: LIVE_HEARTBEAT_MS, maxAgeMs: liveMaxAgeMs, headers: SECURITY, log });
+  // A session changed or went: tell the tabs of everyone who could read it (for a delete: as it was before it went;
+  // for a sharing change: before or after). Single-user modes: every tab is the local owner's.
+  // A delete also clears what the OWNER's runtime still holds for it (pictures in memory from its window, build state):
+  // when an admin deletes it, that is another runtime than the one that answered the request.
+  function sessionNotice(type, id, info) {
+    if (type === 'deleted') {
+      const ownerRt = info?.window?.owner ? (multiUser ? tenants.get(info.window.owner) : localRuntime) : null;
+      ownerRt?.events.forgetSession(id, info.window);
+      if (info?.audience) hub.publish('session.deleted', { id }, info.audience);
+      return;
+    }
+    hub.publish('session.changed', { id }, [db.audienceOf(id), info?.before]);
+  }
+
+  // ---------------------------------------------------------------- training data admin (/api/admin/training/...)
+  // A separate duty: TRAINING_ADMIN_GROUPS members in oidc / proxy (OIDC_ADMIN_GROUPS alone never grants it); the
+  // single-user modes only with TRAINING_ADMIN_LOCAL=1 outside production (config refuses it there). Identity export
+  // needs TRAINING_IDENTITY_GROUPS as well. Live: training.changed goes only to training admins' streams.
+  const trainingRights = (u) => {
+    if (!u) return { admin: false, identity: false, bearer: false };
+    if (multiUser) return { admin: isTrainingAdmin(u.groups, cfg), identity: isTrainingIdentity(u.groups, cfg), bearer: u.via === 'bearer' };
+    return { admin: !cfg.production && trainingCfg.adminLocal === true, identity: false, bearer: false };
+  };
+  const trainingAdmin = createTrainingAdmin({ ...trainingAdminOptions, db, training, log: apiLog, maxExportBytes: trainingCfg.exportMaxBytes ?? 2 * 1024 ** 3, headers: SECURITY,
+    notify: (data) => hub.publishRole('training.changed', data, 'training-admin') });
+
   // ---------------------------------------------------------------- AI egress policy + trace propagation
   const egress = cfg.ai.egress.enforce ? cfg.ai.egress : { allowExternal: true };     // link-local is refused either way
   const validateUrl = (u) => aiHostAllowed(u, egress);
@@ -151,19 +220,21 @@ export async function startServer(cfg, {
   }
 
   // ---------------------------------------------------------------- reading text off a picture
-  const OCR = spawnSync('tesseract', ['--version'], { encoding: 'utf8' }).status === 0;
+  const OCR_ENV = ocrEnv();
+  const OCR = spawnSync('tesseract', ['--version'], { encoding: 'utf8', env: OCR_ENV }).status === 0;
   if (!OCR) log.warn('tesseract not found: shared pictures are recorded without their text (the container image includes it)');
   let ocrBusy = 0;
+  // the picture's text as tesseract's TSV (words with their boxes), '' when there is none
   function ocr(buf) {
     if (!OCR || ocrBusy >= 2) return Promise.resolve('');      // falling behind: skip this picture's text
     ocrBusy++;
     return new Promise((resolve) => {
-      const p = spawn('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '3', 'tsv'], { stdio: ['pipe', 'pipe', 'ignore'] });
+      const p = spawn('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '3', 'tsv'], { stdio: ['pipe', 'pipe', 'ignore'], env: OCR_ENV });
       let out = '';
       const t = setTimeout(() => p.kill('SIGKILL'), 30_000);
       p.stdout.on('data', (d) => { out += d; });
       p.on('error', () => {});
-      p.on('close', () => { clearTimeout(t); ocrBusy--; resolve(cleanOcr(out)); });
+      p.on('close', () => { clearTimeout(t); ocrBusy--; resolve(out); });
       p.stdin.on('error', () => {});
       p.stdin.end(buf);
     });
@@ -192,6 +263,7 @@ export async function startServer(cfg, {
       kv: { get: (k) => curDb.kv.get(k), set: (k, v) => curDb.kv.set(k, v) },
       ping: () => curDb.ping(),
       sessionIdTaken: (...a) => curDb.sessionIdTaken(...a),
+      deleteSession: (...a) => curDb.deleteSession(...a),
       ...(sub ? {
         access: (...a) => curDb.access(...a),
         updateSharing: (...a) => curDb.updateSharing(...a),
@@ -201,10 +273,13 @@ export async function startServer(cfg, {
     let lastBeat = Date.now();                 // after a restart, give an open page a moment to report in
     let shown = null;                          // title of what's being shared, to notice switches
     let events = null;                         // the API (below); the screen reader uses its AI model
+    let actor = null;                          // the signed-in person (multi-user): their holding groups for the trajectory
     const vision = cfg.ai.vision ? createScreenReader({
       ai: () => events.ai(),
       record: (e) => proxyDb.put('events', { id: newEventId(), ...e }),
       log: apiLog,
+      // every validated look, with the pictures it compared, goes to the training trajectory of their session
+      onLook: (l) => training.look(l.after?.session ?? l.before?.session ?? null, l),
       // pictures taken since the model's previous look show the app it has just named
       // (app, and the window and address too where the row only has the share's generic title)
       // (the recent pictures kept in memory for the AI too, so they agree with the saved rows)
@@ -213,7 +288,7 @@ export async function startServer(cfg, {
     async function capture(request, st, { noteFrame }) {
       if (!st.recording) return json(409, { error: 'not recording' });
       lastBeat = Date.now();
-      const title = shareTitle(request.headers.get('x-al-title'));
+      const title = shareTitle(request.headers.get('x-al-title'), redactText);   // a token in a tab title isn't kept (redacted before the cap)
       const now = new Date().toISOString();
       const reader = vision && (await events.ai()) ? vision : null;
       if (title !== shown && !reader) {               // (with the screen reader, it names the app itself)
@@ -222,28 +297,47 @@ export async function startServer(cfg, {
       }
       const buf = Buffer.from(await request.arrayBuffer());
       if (!buf.length) return json(200, { ok: true });            // heartbeat
-      if (buf.length > 6 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 6 MB' });
-      const text = await ocr(buf);                    // first: the screen reader uses it to notice a change of page
-      reader?.frame(buf, now, title, text);
+      if (buf.length > MAX_FRAME || buf[0] !== 0xff || buf[1] !== 0xd8) return json(400, { error: 'expected a JPEG picture under 4 MB' });
+      const tsv = await ocr(buf);                     // first: the screen reader uses it to notice a change of page
+      const text = cleanOcr(tsv, redactText);
+      const frameId = Date.now() * 100 + Math.floor(Math.random() * 100);
+      // training telemetry: every picture is recorded once for training with its OCR lines (with their boxes) and
+      // size, and its image kept (TRAINING_CAPTURE_FRAMES, under its own id) whatever "Keep screenshots" says; the
+      // look that reads it refers to it by `obs` (the training store's id, scoped to the recording)
+      // Only while the screen reader is reading (an AI model connected, AI_VISION on): steps come only from its looks, so
+      // without it a picture kept for training is one no step could ever refer to.
+      let meta = null;
+      if (training.enabled && st.current && reader) {
+        const size = jpegSize(buf), lines = ocrLines(tsv, size ?? {});
+        const kept = await training.frame({ session: st.current, id: frameId, time: now, buf, ocr: lines }).catch((e) => { apiLog.warn('training frame not kept', { err: e?.message }); return null; });
+        meta = { session: st.current, obs: kept?.obs ?? null, w: size?.w ?? null, h: size?.h ?? null };
+      }
+      reader?.frame(buf, now, title, text, meta);
       // With the screen reader on, the app and address it last named belong to an earlier picture: this row and picture
       // stay the share's until the reader has looked at them (relabelScreens / relabelFrames). The raw row and the
       // picture kept for profile pictures and sent messages always agree.
       const ev = { id: newEventId(), time: now, app: APP, kind: 'screen', window: title, text };
       noteFrame({ buf, time: now, app: APP, window: title, text });
       if (st.screenshots) {
-        const frame = Date.now() * 100 + Math.floor(Math.random() * 100);
-        await proxyDb.put('frames', { id: frame, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
-        ev.frame = frame;
+        await proxyDb.put('frames', { id: frameId, blob: new Blob([buf], { type: 'image/jpeg' }), size: buf.length, time: now });
+        ev.frame = frameId;
       }
       await proxyDb.put('events', ev);
       return json(200, { ok: true, text: ev.text.length });
     }
     events = createEventApi({
-      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog,
+      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice,
       recorder: {
         name: 'web-container',
-        async started() { lastBeat = Date.now(); shown = null; vision?.reset(); },
+        async started(st) {
+          lastBeat = Date.now(); shown = null; vision?.reset();
+          const s = training.enabled && st?.current ? await proxyDb.get('sessions', st.current) : null;
+          if (s) await training.begin({ session: s.id, startedAt: s.started_at, sub: sub ?? 'local', name: actor?.name ?? null, holdingGroups: actor?.holdingGroups ?? [] }).catch((e) => apiLog.warn('training trajectory not started', { err: e?.message }));
+        },
         async stopped() { shown = null; },
+        // after Stop, once the screen reader has read the last pictures: the trajectory, with the stop-time inference.
+        // Detached and tracked (training.settled()): the session's finishing chain never waits for the inference or uploads.
+        async finished(id, { ended_at: endedAt = null } = {}) { if (training.enabled) training.finalizeLater(id, { endedAt, ai: () => events.ai() }); },
         // after Stop: let the screen reader finish the pictures it still has (bounded; a new recording cancels it)
         // (a new recording resets the reader, which ends the wait at once: what is left belongs to the new session)
         async drain() {
@@ -267,7 +361,7 @@ export async function startServer(cfg, {
       events,
       touchedAt: Date.now(),
       getLastBeat: () => lastBeat,
-      setActor(actor) { curDb = db.forActor(actor); rt.touchedAt = Date.now(); },
+      setActor(a) { curDb = db.forActor(a); actor = a; rt.touchedAt = Date.now(); },
     };
     return rt;
   }
@@ -280,6 +374,9 @@ export async function startServer(cfg, {
     }
   }
   const activeRuntimes = () => (multiUser ? [...tenants.values()] : [localRuntime]);
+  // the store refuses (409) to delete a session its owner's runtime is still finishing after Stop, whoever asks (the
+  // owner, an admin, the retention sweeper)
+  db.setFinishingCheck((owner, id) => !!(multiUser ? tenants.get(owner) : localRuntime)?.events.isFinishing(id));
   function runtimeFor(actor) {
     if (!multiUser) return localRuntime;
     let rt = tenants.get(actor.sub);
@@ -295,10 +392,20 @@ export async function startServer(cfg, {
       if (oldestKey) tenants.delete(oldestKey);
     }
     rt = createRuntime(db.forActor(actor), actor.sub);
+    rt.setActor(actor);
     tenants.set(actor.sub, rt);
     return rt;
   }
   const pruneAll = () => db.pruneAll(new Date(Date.now() - cfg.keepDays * 864e5).toISOString());
+  // RETENTION_*: sessions past RETENTION_SESSIONS_DAYS go through the same delete cascade + live push as a person
+  // deleting them; training telemetry (trajectories, training frames) is swept by the training pipeline's hook,
+  // whenever training data may be held: also after TRAINING_ENABLED was turned off (rows in SQLite, or objects in the
+  // training vb of object storage); off, no object storage and nothing in SQLite: nothing to sweep.
+  const retention = createRetentionSweeper({ db, retention: cfg.retention, log, notify: sessionNotice,
+    training: (x) => (training.enabled || s3 || db.training.hasAny() ? training.sweep(x) : null) });
+  // trajectories a restart left open (their recording is over) are finished now; recordings still on finish at their Stop
+  training.recover({ isRecording: (who, id) => db.isRecordingSession(who, id), endedAtOf: (id) => db.sessionEndedAt(id) })
+    .catch((e) => log.warn('training telemetry: recovery failed (retried at the next start)', { err: e?.message }));
 
   const timers = [
     // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
@@ -322,6 +429,9 @@ export async function startServer(cfg, {
   ];
   for (const t of timers) t.unref();
   pruneAll().catch((e) => log.warn('pruning old activity failed', { err: e }));
+  // retention: now, then every ~6 h (unref'd); with object storage, once its start-up work is done (startObjectStorage),
+  // so the first sweep sees the restored sessions
+  if (!s3) retention.start();
 
   // ---------------------------------------------------------------- http
   const HOSTS = new Set(cfg.hosts);
@@ -355,12 +465,20 @@ export async function startServer(cfg, {
       if (url.pathname === '/healthz' || url.pathname === '/readyz') {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"method not allowed"}');
         if (url.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, region: cfg.region }));
-        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready() } : {}), draining };
-        const ready = checks.db && checks.auth && (checks.s3 ?? true) && !draining;
+        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready(), keys: s3.keysReady(), hydrated: started } : {}), draining };
+        const ready = checks.db && checks.auth && (checks.s3 ?? true) && (checks.keys ?? true) && (checks.hydrated ?? true) && !draining;
         return send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, region: cfg.region, checks }));
       }
       const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
       if (!HOSTS.has(host)) return send(res, 403, '{"error":"forbidden"}');                 // DNS-rebinding guard
+      if (url.pathname === '/auth/logout') {
+        // signing out also ends that person's live streams at once (single-user modes: the shared owner's; the
+        // other tabs still signed in simply reconnect)
+        const who = await auth.authenticate(req).catch(() => null);
+        const r = await auth.handle(req, url);
+        if (who?.ok && r.status < 400) hub.closeFor(multiUser ? who.user.sub : LOCAL_ACTOR.sub);
+        return reply(res, r);
+      }
       if (auth.handles(url.pathname)) return reply(res, await auth.handle(req, url));
       if (!(req.method === 'GET' && (PUBLIC_WITH_OIDC.has(url.pathname) || FONT_PATH.test(url.pathname)) && (auth.mode === 'oidc' || auth.mode === 'basic'))) {
         const who = await auth.authenticate(req);
@@ -376,6 +494,32 @@ export async function startServer(cfg, {
         seen.user = who.user.sub;
         seen.who = who.user;
       }
+      if (!started && url.pathname.startsWith('/api/')) await startup;      // object storage start-up still running
+      if (url.pathname === '/api/stream') {
+        if (req.method !== 'GET') return send(res, 405, '{"error":"method not allowed"}');
+        if (draining) return send(res, 503, '{"error":"shutting down"}');
+        const liveFor = liveActor(multiUser, actorOf(seen.who));
+        if (!liveFor) return send(res, 401, '{"error":"not signed in"}');
+        const roles = trainingRights(seen.who).admin ? ['training-admin'] : [];
+        if (hub.open(res, liveFor, { roles })) return undefined;                       // stays open until the tab goes
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '30', ...SECURITY });
+        return res.end(JSON.stringify({ error: `too many live connections (at most ${LIVE_PER_PERSON} per person)` }));
+      }
+      if (trainingAdmin.handles(url.pathname)) {
+        const rights = trainingRights(seen.who);
+        const who = seen.who?.sub ?? LOCAL_ACTOR.sub;
+        if (rights.admin) {
+          // a bearer client (API token) may read and export; purges are for people signed in to the viewer
+          if (rights.bearer && req.method !== 'GET' && req.method !== 'HEAD') {
+            rlog.warn('audit', { event: 'audit', action: 'training.denied', actor: who, reason: 'bearer_write', method: req.method, identity: false, requestId: ctx.request_id });
+            return send(res, 403, '{"error":"forbidden"}');
+          }
+          return await trainingAdmin.handle(req, res, url, { actorSub: who, rights, rlog, requestId: ctx.request_id, draining });
+        }
+        // everyone else: audited, then exactly the answer any unknown /api route gets (403 without the viewer's
+        // header for a write, else 404): nothing tells them this area exists
+        rlog.warn('audit', { event: 'audit', action: 'training.denied', actor: who, reason: 'not_training_admin', method: req.method, identity: false, requestId: ctx.request_id });
+      }
       if (url.pathname.startsWith('/api/')) {
         // state-changing calls need the viewer's header: a cross-site page can't send it without a CORS preflight we never grant
         if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-sp-viewer'] !== '1') return send(res, 403, '{"error":"forbidden"}');
@@ -388,6 +532,8 @@ export async function startServer(cfg, {
         const headers = Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding|keep-alive|upgrade)$/i.test(k));
         const request = new Request(`http://local${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
         const rt = runtimeFor(actor);
+        const delId = req.method === 'DELETE' ? url.pathname.match(/^\/api\/sessions\/([\w-]+)$/)?.[1] : null;
+        const delVb = delId ? db.vbOf(delId) : undefined;            // for the audit line only (taken before it goes)
         const r = await rt.events.api(request);
         if (r.status === 500) {                                    // the shared API's own message stays in the log
           rlog.error('api error', { path: url.pathname, detail: (await r.text().catch(() => '')).slice(0, 2000) });
@@ -395,6 +541,15 @@ export async function startServer(cfg, {
         }
         if (multiUser && url.pathname === '/api/ai' && req.method === 'POST' && r.status === 200) {
           for (const other of tenants.values()) if (other !== rt) other.events.reloadAi();
+        }
+        const delMatch = req.method === 'DELETE' && r.status === 200 && url.pathname.match(/^\/api\/sessions\/([\w-]+)$/);
+        if (delMatch) {
+          const bodyText = await r.text();
+          let parsed = null; try { parsed = JSON.parse(bodyText); } catch { /* counts unknown */ }
+          const d = parsed?.deleted ?? {};
+          rlog.info('audit', { event: 'audit', action: 'session.delete', actor: seen.who?.sub ?? LOCAL_ACTOR.sub, session: delMatch[1], vb: delVb,
+            counts: { events: Number(d.events) || 0, frames: Number(d.frames) || 0 } });
+          return send(res, 200, bodyText);
         }
         const shareMatch = req.method === 'POST' && r.status === 200 && url.pathname.match(/^\/api\/sessions\/([\w-]+)\/sharing$/);
         if (shareMatch) {
@@ -405,10 +560,17 @@ export async function startServer(cfg, {
         }
         // The signed-in person, for the viewer's account badge: only where people sign in as themselves
         // (oidc, proxy). Other modes and the other flavours never send it, so their UI is unchanged.
-        const account = accountOf(seen.who);
-        if (account && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
+        // Training telemetry on: status.training carries the start menu's notice (data the other flavours never send).
+        // Training data admins: account.trainingAdmin (+ trainingIdentity) shows them the Training data view; no one
+        // else is ever sent the keys (so the view's DOM is never built for them).
+        let account = accountOf(seen.who);
+        const tr = url.pathname === '/api/status' ? trainingRights(seen.who) : null;
+        if (tr?.admin && !tr.bearer) account = { ...(account ?? {}), trainingAdmin: true, ...(tr.identity ? { trainingIdentity: true } : {}) };
+        if ((account || training.enabled) && url.pathname === '/api/status' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
-          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, account }));
+          if (st && typeof st === 'object') {
+            return send(res, 200, JSON.stringify({ ...st, ...(account ? { account } : {}), ...(training.enabled ? { training: { enabled: true, notice: TRAINING_NOTICE } } : {}) }));
+          }
         }
         if (multiUser && actor && url.pathname === '/api/sessions' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
@@ -416,7 +578,7 @@ export async function startServer(cfg, {
         }
         if (s3 && url.pathname === '/api/settings' && req.method === 'GET' && r.status === 200) {
           const st = await r.json().catch(() => null);
-          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, s3: { bucket: cfg.s3.bucket, region: cfg.s3.region } }));
+          if (st && typeof st === 'object') return send(res, 200, JSON.stringify({ ...st, s3: { bucket: cfg.s3.bucket, region: cfg.s3.region, provider: s3.provider, label: s3.label } }));
         }
         res.writeHead(r.status, { ...Object.fromEntries(r.headers), ...SECURITY });
         if (!r.body) return res.end();
@@ -466,14 +628,45 @@ export async function startServer(cfg, {
     s3_bucket: cfg.s3?.bucket ?? null, ocr: OCR, screen_reader: !!cfg.ai.vision, ai_model: cfg.ai.defaults?.model || null, ai_host: cfg.ai.defaults ? (() => { try { return new URL(cfg.ai.defaults.baseUrl).host; } catch { return null; } })() : null,
     ai_egress: cfg.ai.egress.enforce ? (cfg.ai.egress.allowExternal ? 'any host' : cfg.ai.egress.allowedHosts.length ? 'allow-list' : 'internal only') : 'not enforced' });
 
+  // ---------------------------------------------------------------- object storage start-up (after listen)
+  // the legacy migration (once: a done marker in SQLite and, sealed, in object storage; S3_MIGRATE_LEGACY=1 runs it
+  // again on purpose), deletes that weren't confirmed before the restart, then hydration; each step's failure is logged
+  // and the next one still runs. /readyz turns ready when all are done.
+  async function startObjectStorage() {
+    const t0 = Date.now();
+    try {
+      const mig = await db.migrateLegacyS3({ force: cfg.s3.migrateLegacy === true });
+      if (!mig.ran) log.debug('legacy object storage migration already done', { done_at: mig.done_at ?? undefined });
+      else if (!mig.done_at) log.warn('legacy object storage migration not finished: what failed is retried at the next start', { failed: mig.failed });
+    } catch (e) {
+      log.error('legacy object storage migration failed at startup; it is retried at the next start', { err: e?.message });
+    }
+    try { await db.retrySessionDeletes({ all: true }); } catch (e) { log.warn('object storage deletes could not be retried at startup (retried at the next sweep)', { err: e?.message }); }
+    try {
+      const h = await db.hydrateFromS3();
+      log.info('object storage hydrated', { provider: s3.provider, bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.loaded, skipped: h.skipped, deleted: h.deleted, took_ms: Date.now() - t0 });
+    } catch (e) {
+      log.warn('object storage hydration failed at startup; continuing with local SQLite', { err: e?.message, took_ms: Date.now() - t0 });
+    }
+  }
+  if (s3) {
+    startup = startObjectStorage().catch((e) => log.error('object storage start-up failed', { err: e?.message })).finally(() => {
+      started = true;
+      if (!draining) retention.start();
+    });
+  }
+
   // ---------------------------------------------------------------- graceful shutdown
   let stopping = null;
   function shutdown(signal = 'shutdown') {
     stopping ??= (async () => {
       draining = true;
+      hub.closeAll();                     // live streams would otherwise hold the drain open for the whole grace period
+      trainingAdmin.abortAll();           // so would exports (resumable from their last next_cursor)
       const deadline = Date.now() + cfg.shutdownGraceMs;
       log.info('shutting down: draining', { signal, inflight, grace_ms: cfg.shutdownGraceMs });
       for (const t of timers) clearInterval(t);
+      retention.stop();
       if (drainDelayMs > 0) await sleep(Math.min(drainDelayMs, cfg.shutdownGraceMs));
       const closed = new Promise((r) => server.close(() => r()));
       server.closeIdleConnections();
@@ -482,6 +675,10 @@ export async function startServer(cfg, {
       server.closeAllConnections();
       await Promise.race([closed, sleep(1000)]);
       auth.close();
+      if (!started) {                     // object storage start-up still running: give it what is left of the grace period
+        const done = await Promise.race([startup.then(() => true), sleep(Math.max(0, deadline - Date.now() - 1000)).then(() => false)]);
+        if (!done) log.warn('shutdown: object storage start-up did not finish in time (it runs again at the next start)');
+      }
       // flush every active user's screen reader and snapshot their open recording within the grace period
       const rts = activeRuntimes();
       for (const rt of rts) {
@@ -495,6 +692,16 @@ export async function startServer(cfg, {
         const finished = await Promise.race([rt.events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
         if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { user: rt.sub ?? undefined, waited_ms: rest });
       }
+      {
+        const rest = Math.max(0, deadline - Date.now());
+        const done = await Promise.race([training.settled().then(() => true, () => true), sleep(rest).then(() => false)]);
+        if (!done) log.warn('shutdown: training trajectories did not finish in time (finished at the next start)', { waited_ms: rest });
+      }
+      {
+        const rest = Math.max(0, deadline - Date.now());
+        const swept = await Promise.race([retention.idle().then(() => true, () => true), sleep(rest).then(() => false)]);
+        if (!swept) log.warn('shutdown: the retention sweep did not finish in time', { waited_ms: rest });
+      }
       if (s3) {
         const rest = Math.max(0, deadline - Date.now());
         const synced = await Promise.race([db.flushS3().then(() => true, () => true), sleep(rest).then(() => false)]);
@@ -506,7 +713,12 @@ export async function startServer(cfg, {
     return stopping;
   }
 
-  return { server, port, shutdown, auth, isDraining: () => draining };
+  // runtimeOf(sub): a person's event API (single-user: the one), for tests and diagnostics; not reachable over HTTP
+  // retention: the sweeper (sweep(), idle(), setTrainingHook()), for tests and the training telemetry slice
+  // trainingAdmin: the training data admin (stats(): exports running, trajectories read), for tests
+  // started: resolves once the object storage start-up work is done (at once without object storage), for tests
+  return { server, port, shutdown, auth, retention, training, trainingAdmin, isDraining: () => draining, started: startup.then(() => undefined),
+    runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 
 // ---------------------------------------------------------------- `node web/server.mjs`

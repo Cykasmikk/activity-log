@@ -1,5 +1,5 @@
 'use strict';
-// Activity log UI. Talks only to sp-viewer.mjs (same origin). All user data is
+// Activity log UI. Talks only to the web container's /api (web/server.mjs, same origin). All user data is
 // rendered with textContent / DOM nodes, never innerHTML.
 
 // ------------------------------------------------------------------ helpers
@@ -71,7 +71,7 @@ function applyTheme(mode = savedTheme(), palette = savedPalette()) {
   const next = currentTheme() === 'dark' ? 'light' : 'dark', btn = $('#themeBtn');
   btn.setAttribute('aria-label', `Switch to ${next} theme`); btn.title = `Switch to ${next} theme`;
   btn.querySelector('use').setAttribute('href', next === 'light' ? '#i-sun' : '#i-moon');
-  // the installed app's title bar follows the page (the extension build has no theme-color tag)
+  // the installed app's title bar (and the browser's, where it uses theme-color) follows the page
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--ground').trim());
   syncLook();
 }
@@ -113,7 +113,16 @@ $('#lookMode').addEventListener('change', (e) => {
 async function net(path, opts) {
   const r = await fetch(path, opts);
   if (r.status === 401 && (await r.clone().json().catch(() => null))?.error === 'not signed in') signedOut();
+  if (r.status === 404) gone404(path);
   return r;
+}
+// Backstop for a missed live notice: a 404 for a session this page shows means it was deleted (or is no longer
+// shared with us). Only the session's own record and its per-session routes count, never a missing screenshot.
+function gone404(path) {
+  let u; try { u = new URL(path, location.href); } catch { return; }
+  const m = u.pathname.match(/^\/api\/sessions\/([\w-]+)(?:\.json|\.txt|\/(?:engagement|build|sharing))?$/);
+  const id = m ? m[1] : /^\/api\/(engagement|actions)$/.test(u.pathname) ? u.searchParams.get('session') : null;
+  if (id && id !== 'import' && (S.openSession === id || EG.id === id || SS.list.some((s) => s.id === id))) sessionGone(id, { why: 'gone' });
 }
 function signedOut() {
   if (S.signedOut) return;
@@ -202,7 +211,8 @@ function host(u) { try { return new URL(u).host.replace(/^www\./, ''); } catch {
 
 // ------------------------------------------------------------------ state
 const S = {
-  mode: 'live',            // live | day | search
+  mode: 'live',            // live | day | search | session
+  openSession: null,       // id of the one saved session open (mode 'session'): everything shown comes from it alone
   day: null,               // yyyy-mm-dd for day mode
   query: '',               // server-side search (search mode)
   filter: '',              // instant client-side filter
@@ -338,6 +348,7 @@ async function refreshStatus() {
   S.status = st;
   if (!st.viewerDown) S.account = st.account ?? null;
   renderAccount();
+  renderTrainingNav();
   applyFlavour(st.features);
   renderRecControl();
   $('#askBtn').title = 'Ask the local AI about your activity (A)';
@@ -345,6 +356,7 @@ async function refreshStatus() {
     : `Answers come from ${st.ai.model} at ${st.ai.where}: your question and the activity it looks up are sent there.`;
   renderModelBar();
   renderProcessing();
+  renderSaved();
   trackProcessing(st);
   if (!S.events.size && !S.loading) render();      // refresh empty-state wording
   if (!st.viewerDown && !recAction) {               // (this tab's own Start handles its switch itself)
@@ -353,7 +365,7 @@ async function refreshStatus() {
     if (was && (was.rec !== now.rec || was.id !== now.id)) {
       // recording started or stopped elsewhere (another tab, the tray, the server ending it): what's shown is stale
       // (live follows the new recording, which starts unfiltered; a day, search or session being looked at stays as it is)
-      if (now.rec && S.mode === 'live' && !S.openSessions) { if (was.id !== now.id) clearAppFilter(); flushViews(); loadInitial(); }
+      if (now.rec && S.mode === 'live' && !S.openSession) { if (was.id !== now.id) clearAppFilter(); flushViews(); loadInitial(); }
       else flushViews({ actions: false });
     }
   }
@@ -408,7 +420,7 @@ function trackProcessing(st) {
 function processed(id, before, done) {
   if (S.view === 'timeline') {
     // never a full reload under an open screenshot drawer (resetData closes it): the toast says what changed
-    if (S.mode === 'session') { if (S.openSessions?.includes(id) && !$('#detail').classList.contains('open')) loadInitial(); }
+    if (S.mode === 'session') { if (S.openSession === id && !$('#detail').classList.contains('open')) loadInitial(); }
     else catchUp();
   }
   if (S.view === 'actions') loadActions();
@@ -475,7 +487,7 @@ function renderRecControl() {
   rec.className = 'rec ' + (busy ? 'err' : st.recording ? 'on' : st.viewerDown ? 'err' : finishing ? 'proc' : 'off');
 
   if (st.signedOut) text.textContent = 'Signed out';
-  else if (st.viewerDown) text.textContent = T('serverDown', 'Viewer server stopped — run node sp-viewer.mjs');
+  else if (st.viewerDown) text.textContent = T('serverDown', 'Can’t reach the server — trying again');
   else if (busy === 'start') text.textContent = 'Starting recorder…';
   else if (busy === 'stop') text.textContent = 'Stopping…';
   else if (busy === 'restart') text.textContent = 'Switching windows…';
@@ -506,8 +518,40 @@ function renderRecControl() {
   let def = localStorage.getItem('sp.recMode') === 'all' ? 'all' : 'pick';
   if (!offered.includes(def)) def = offered[0];
   document.querySelectorAll('#startMenu [data-mode]').forEach((b) => b.classList.toggle('default', b.dataset.mode === def));
+  renderTrainingNotice(st);
   if (start.hidden) closeMenu();
 }
+// Training telemetry: only a server that feeds a training dataset sends status.training ({ enabled, notice }); the start
+// menu then says so before anything is recorded (and the Record choices point to it). Never shown otherwise.
+function renderTrainingNotice(st) {
+  const n = $('#trainNotice'), tr = st?.training;
+  const on = !!(tr && tr.enabled === true && typeof tr.notice === 'string' && tr.notice.trim());
+  n.hidden = !on;
+  n.textContent = on ? tr.notice.trim().slice(0, 300) : '';
+  document.querySelectorAll('#startMenu [data-mode]').forEach((b) => (on ? b.setAttribute('aria-describedby', 'trainNotice') : b.removeAttribute('aria-describedby')));
+}
+
+// ---- after Stop: the operator's own JSON at once ------------------------------------------------
+// The session file (same as Sessions › JSON: no screenshots, nothing only admins get) for the session just stopped,
+// offered until dismissed or the next recording starts.
+const SAVED = { id: null, name: '' };
+function showSaved(id, name) {
+  if (!id) return;
+  Object.assign(SAVED, { id, name: name || '' });
+  renderSaved();
+}
+function renderSaved() {
+  const box = $('#savedBanner'), a = $('#procJson');
+  const show = !!SAVED.id && !S.status?.recording;
+  box.hidden = !show; a.hidden = !show;
+  if (!show) return;
+  const n = SAVED.name ? `“${truncate(SAVED.name, 40)}”` : 'This session';
+  $('#savedText').textContent = `${n} is saved. Its file is ready now; engagements and the summary are added when they finish.`;
+  a.setAttribute('href', `/api/sessions/${encodeURIComponent(SAVED.id)}.json`);
+  a.setAttribute('aria-label', `Download ${SAVED.name ? truncate(SAVED.name, 40) : 'session'} as JSON`);
+}
+$('#procJson').addEventListener('click', (e) => saveFile(e));
+$('#savedClose').addEventListener('click', () => { SAVED.id = null; renderSaved(); $('#startBtn').hidden ? $('#main').focus() : $('#startBtn').focus(); });
 
 function openMenu() {
   const m = $('#startMenu');
@@ -532,12 +576,12 @@ async function setRecording(action, mode, apps) {
     if (action === 'start' && sharesScreen()) { SHARE.endedDuringStart = false; await startShare(); }      // throws if the share dialog is cancelled
     const r = await post('/api/recording', { action, mode, ...(action === 'restart' ? {} : { typing }), ...(action === 'start' ? { screenshots } : {}),
       ...(apps ? { apps } : {}), ...(name ? { name } : {}) });
-    if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); }
+    if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); SAVED.id = null; renderSaved(); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
     if (action === 'start' || action === 'restart') {   // first frame can take a few seconds (longer on first ever run)
       let ok = false;
       for (let i = 0; i < 40 && !ok; i++) { await new Promise((res) => setTimeout(res, 1500)); recAction = action; await refreshStatus(); ok = S.status?.recording; }
-      if (!ok) throw new Error('the recorder didn’t report in within a minute — check %USERPROFILE%\\.screenpipe\\recorder.log.err');
+      if (!ok) throw new Error('the recording didn’t start within a minute — try again');
       const only = S.status.active?.only || [];
       if (action === 'start') statusSeen = { rec: true, id: S.status.session?.id ?? null };
       recAction = null; renderRecControl();       // it's recording: say so, and offer Stop, now (not after one more status round trip)
@@ -549,8 +593,10 @@ async function setRecording(action, mode, apps) {
       }
     } else {
       const ended = SHARE.ended; SHARE.ended = false;
+      const stopped = S.status?.session ?? null;                  // the session this Stop ends (status before it)
       stopShare();
       recAction = null;
+      if (stopped?.id) showSaved(stopped.id, stopped.name);
       await refreshStatus();                       // single status refresh: shows #rec.proc if finishing, never cancels the Stop announcement
       const st = S.status ?? {}, working = procList().length > 0 || !!st.ai?.up || !!(st.reader?.waiting || st.reader?.draining);
       toast(!working ? `${ended ? 'Screen share ended' : 'Recording stopped'} — session saved (see Sessions)`
@@ -573,18 +619,19 @@ async function setRecording(action, mode, apps) {
 // has changed (or the shared window's title has), sends a full frame to /api/capture. The server
 // reads its text and keeps the picture only if "Keep screenshots" is on. A heartbeat every 15 s
 // tells the server the share is still live; without it the server ends the session.
-const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false, ended: false };
+const SHARE = { stream: null, video: null, timer: null, last: null, label: '', sentAt: 0, beatAt: 0, sending: false, endedDuringStart: false, ended: false, settle: false };
 const sharesScreen = () => S.status?.features?.capture === 'screen-share';
 async function startShare() {
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('this browser can’t share its screen');
   let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2 }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
+  // cursor: 'always' puts the pointer in the picture (where supported; browsers that don't know it ignore it)
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 2, cursor: 'always' }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
   catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'choose a screen, window or tab to share' : e.message); }
   stopShare();
   const track = stream.getVideoTracks()[0];
   const video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
   await video.play().catch(() => {});
-  Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0 });
+  Object.assign(SHARE, { stream, video, last: null, label: '', sentAt: 0, beatAt: 0, settle: false });
   if (S.status?.recording && S.status.session?.id) sessionStorage.setItem('sp.shareSession', S.status.session.id);   // (a new one: renderRecControl)
   track.addEventListener('ended', () => {
     if (SHARE.stream !== stream) return;
@@ -636,27 +683,32 @@ async function shareTick() {
   if (SHARE.last) for (let i = 0; i < grey.length; i++) if (Math.abs(grey[i] - SHARE.last[i]) > 24) cells++;
   const now = Date.now();
   const changed = !SHARE.last || title !== SHARE.label || cells >= 4 || now - SHARE.sentAt > 5 * 60_000;
-  if (!changed && now - SHARE.beatAt < 15_000) return;
+  // after a change, the first tick with the screen still: one more (settled) picture, so every step has a before
+  // and an after (the change may have been caught mid-way)
+  const settled = !changed && SHARE.settle && cells === 0;
+  if (!changed && !settled && now - SHARE.beatAt < 15_000) return;
   SHARE.sending = true;
   try {
     let body = null;
-    if (changed) {
-      // 1280 px wide at JPEG 0.65: still crisp for OCR, and a smaller picture the vision model reads faster
-      const scale = Math.min(1, 1280 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
+    if (changed || settled) {
+      // up to 1920 px wide at JPEG 0.8: one upload for the screen reader, OCR and the training dataset
+      const scale = Math.min(1, 1920 / v.videoWidth), c = new OffscreenCanvas(Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
       c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.65 });
+      body = await c.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
     }
     const r = await net('/api/capture', { method: 'POST', body, headers: { 'X-SP-Viewer': '1', 'Content-Type': body ? 'image/jpeg' : 'text/plain',
       'X-AL-Title': encodeURIComponent(title), 'X-AL-Surface': surface } });
     if (r.status === 409) { stopShare(); refreshStatus(); return; }          // the session ended on the server
     SHARE.beatAt = now;
-    if (changed && r.ok) { SHARE.last = grey; SHARE.label = title; SHARE.sentAt = now; }
+    if (changed && r.ok) { SHARE.settle = !!SHARE.last; SHARE.last = grey; SHARE.label = title; SHARE.sentAt = now; }   // (the first picture is no change)
+    else if (settled && r.ok) SHARE.settle = false;
   } catch { /* offline for a moment: the next tick retries */ }
   finally { SHARE.sending = false; }
 }
 
 // ---- window picker ("choose what to record", like Teams' share-a-window) ----
-// screenpipe's include list is "case-insensitive contains on app name OR window title", so:
+// (Needs a recorder that can list windows: pick_scope true. The Windows recorder at tag archive/multi-flavour
+// matched its include list as "case-insensitive contains on app name OR window title", so:)
 //  - a WINDOW is selected by its title (e.g. "ha - hands up - Notepad"); it's recorded while its
 //    title still contains that text (renaming the file / switching channel stops it),
 //  - a WHOLE APP is selected by its process name (all its windows, current and future),
@@ -771,7 +823,7 @@ $('#pickerScrim').addEventListener('keydown', (e) => {
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Tab') return;
-  const top = ['#helpScrim', '#settingsScrim', '#pickerScrim'].map((q) => $(q)).find((x) => !x.hidden) ?? document.querySelector('.drawer.open');
+  const top = ['#helpScrim', '#settingsScrim', '#pickerScrim', '#trScrim'].map((q) => $(q)).find((x) => x && !x.hidden) ?? document.querySelector('.drawer.open');
   if (!top) return;
   const f = [...top.querySelectorAll(FOCUSABLE)].filter((x) => x.getClientRects().length && !x.closest('[hidden], [inert]'));
   if (!f.length) return;
@@ -1028,7 +1080,7 @@ function emptyState() {
     h('button', { class: 'btn', onclick: clearFilters }, 'Clear filters'));
   if (S.mode === 'session') return h('div', { class: 'empty-state' }, big('inbox'),
     h('h3', {}, 'Nothing was recorded in this session'), h('p', {}, 'The session file has no actions.'),
-    h('button', { class: 'btn', onclick: () => closeSessions() }, 'Back to live'));
+    h('button', { class: 'btn', onclick: () => closeSession() }, 'Back to live'));
   // only servers with sign-in ever send the 401 that sets this; starting a recording can't work until then
   if (S.mode === 'live' && st.signedOut) return h('div', { class: 'empty-state' }, big('lock'),
     h('h3', {}, 'Sign in to see your activity'), h('p', {}, 'Your sign-in has expired. Nothing recorded so far is lost.'),
@@ -1038,7 +1090,7 @@ function emptyState() {
     h('div', { class: 'empty-actions' },
       (st.demo || st.can_control) ? h('button', { class: 'btn btn-start', onclick: (e) => { e.stopPropagation(); window.scrollTo({ top: 0 }); openMenu(); } },
         h('span', { class: 'start-dot' }), 'Start recording…')
-        : h('p', {}, 'Run start-screenpipe.ps1 to begin.'),
+        : h('p', {}, 'Recording can’t be started from this page.'),
       h('button', { class: 'btn', onclick: () => openLastSession() }, icon('inbox'), 'Open last session')));
   return h('div', { class: 'empty-state' }, big('inbox'),
     h('h3', {}, S.mode === 'day' ? 'No activity recorded that day' : 'Waiting for activity…'),
@@ -1137,7 +1189,7 @@ function actionsRange() {
 }
 async function loadActions() {
   const id = ++actionsReq;
-  if (S.openSessions) return loadSessionActions(id);
+  if (S.openSession) return loadSessionActions(id);
   const [a, b] = actionsRange();
   try {
     const j = await api(`/api/actions?start=${a.toISOString()}&end=${b.toISOString()}`);
@@ -1171,7 +1223,7 @@ function visibleActions() {
     (!needle || [x.summary, x.url, x.app, x.text].some((v) => v && v.toLowerCase().includes(needle))));
 }
 function actionJson() {
-  const list = visibleActions().map(({ _session, ...a }) => a);
+  const list = visibleActions();
   const { generated_at, start, end, scope, sessions } = S.actions ?? {};
   return JSON.stringify({ generated_at, start, end, scope, ...(sessions ? { sessions } : {}), count: list.length, actions: list }, null, 2);
 }
@@ -1183,7 +1235,7 @@ function renderActions() {
   const list = visibleActions();
   $('#actionCount').textContent = S.actions.error ? '' : `${list.length} action${list.length === 1 ? '' : 's'}`;
   if (S.jsonView) { pre.textContent = actionJson(); }
-  if (S.actions.error) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load actions'), h('p', {}, S.actions.error === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to read.' : S.actions.error))); return; }
+  if (S.actions.error) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load actions'), h('p', {}, S.actions.error))); return; }
   if (!list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No actions in this range'), h('p', {}, S.actions.actions.length ? 'Your filters hide everything — try clearing them.' : 'Nothing you did has been recorded here yet.'))); showJump(); return; }
   let lastDay = null;
   const rows = [];
@@ -1203,7 +1255,7 @@ function renderActions() {
           ? (() => { const dk = `${x.time}|${x.action}`; return h('details', { class: 'act-more', open: S.openDetails.has(dk) || undefined,
               ontoggle: (e) => { e.currentTarget.open ? S.openDetails.add(dk) : S.openDetails.delete(dk); } }, h('summary', {}, 'Show full message'), h('div', { class: 'act-full' }, hl(x.text, needle))); })() : ''),
       x.app ? h('span', { class: 'act-app', style: `--app:${appColor(x.app)}` }, monogram(x.app, appColor(x.app)), x.app,
-        x._session && S.openSessions?.length > 1 ? h('span', { class: 'act-sess', title: 'Session' }, x._session) : '') : h('span')));
+        '') : h('span')));
   }
   box.replaceChildren(...rows);
   showJump();
@@ -1234,27 +1286,32 @@ function setView(v, { load = true } = {}) {
   $('#sessionsView').hidden = v !== 'sessions';
   $('#engageView').hidden = v !== 'engagement';
   $('#summaryView').hidden = v !== 'summary';
+  $('#main').classList.toggle('view-training', v === 'training');
+  if ($('#trainingView')) $('#trainingView').hidden = v !== 'training';
   const filters = document.querySelector('.side-filters');
   if (filters) filters.hidden = v !== 'timeline' && v !== 'actions';
   if (v === 'actions') { renderActions(); if (load) loadActions(); }
   if (v === 'sessions' && load) loadSessions();
   if (v === 'engagement' || v === 'summary') { renderEngagement(); renderSummary(); if (load) loadEngagement(); }
+  if (v === 'training' && load) loadTraining();
   if (S.mode === 'session') setBanner();
 }
 
 // ------------------------------------------------------------------ sessions
 // Saved recordings (one per Start → Stop). Opening sessions shows their saved actions in the
 // Actions view (from the files, so it works for imported sessions and with the recorder off).
-const SS = { list: [], sel: new Set(), current: null, folder: '', sharing: null, shareOpen: null };
+const SS = { list: [], current: null, folder: '', sharing: null, shareOpen: null };
 const fmtSpan = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const sessLabel = (s) => s.name || `Session ${new Date(s.started_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`;
 async function loadSessions() {
   if (!SS.loaded) { SS.loaded = true; $('#sessionList').setAttribute('aria-busy', 'true'); $('#sessionList').replaceChildren(...skeletons(3, 'li')); }
   try {
     const j = await api('/api/sessions');
-    SS.list = j.sessions || []; SS.current = j.current; SS.folder = j.folder; SS.sharing = j.sharing ?? null;
+    const had = SS.listed ? SS.list.map((s) => s.id) : [];
+    SS.list = j.sessions || []; SS.listed = true;
+    for (const s of SS.list) GONE.delete(s.id);       // an id can come back (a session imported again)
+    for (const id of had) if (!GONE.has(id) && !SS.list.some((s) => s.id === id)) sessionGone(id, { why: 'remote', reload: false }); SS.current = j.current; SS.folder = j.folder; SS.sharing = j.sharing ?? null;
     if (S.account?.name && SS.sharing?.groups?.length) $('#accountName').title = `Signed in as ${S.account.name} · Groups: ${SS.sharing.groups.join(', ')}`;
-    for (const id of [...SS.sel]) if (!SS.list.some((s) => s.id === id)) SS.sel.delete(id);
     if (SS.shareOpen && !SS.list.some((s) => s.id === SS.shareOpen)) SS.shareOpen = null;
     renderSessions();
   } catch (e) { $('#sessionList').replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load sessions'), h('p', {}, e.message),
@@ -1303,9 +1360,6 @@ function renderSessions() {
   $('#sessionsFolder').replaceChildren('Saved in ', h('code', {}, SS.folder), ' as .json (to load or share) and .txt (to read). ',
     ...(can('choose_folder') ? [h('a', { href: '#', onclick: (e) => { e.preventDefault(); openSettings('storage'); } }, 'Change folder'), ' · '] : []),
     h('a', { href: '#', 'data-help': 'storage' }, 'How much space?'));
-  $('#openSelBtn').disabled = !SS.sel.size;
-  $('#openSelBtn').lastChild.textContent = SS.sel.size > 1 ? `Open ${SS.sel.size} selected` : 'Open selected';
-  $('#openAllBtn').disabled = !SS.list.length;
   if (!SS.list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No sessions yet'), h('p', {}, 'Start recording to create one, or import a session file someone shared with you.'))); return; }
   box.replaceChildren(...SS.list.map((s) => {
     const rec = s.id === SS.current;
@@ -1316,8 +1370,6 @@ function renderSessions() {
     const lbl = sessLabel(s);                // row buttons say which session they act on (screen readers hear only the button)
     const pr = rec ? null : s.processing ?? procOf(s.id);                     // still being finished after Stop
     return h('li', { class: 'sess' + (rec ? ' is-rec' : '') },
-      h('input', { type: 'checkbox', 'aria-label': `Select ${sessLabel(s)}`, checked: SS.sel.has(s.id) || undefined,
-        onchange: (e) => { e.target.checked ? SS.sel.add(s.id) : SS.sel.delete(s.id); renderSessions(); } }),
       h('div', { class: 'sess-main' },
         h('div', { class: 'sess-title' }, nm, rec ? h('span', { class: 'badge-rec' }, 'Recording') : '', s.imported ? h('span', { class: 'badge-imp' }, 'Imported') : '',
           accessBadge(s),
@@ -1330,7 +1382,7 @@ function renderSessions() {
           ' · ', h('code', {}, s.id)),
         canShare && SS.shareOpen === s.id ? sharePanelEl(s) : ''),
       h('div', { class: 'sess-tools' },
-        h('button', { class: 'btn btn-sm', 'aria-label': `Open ${lbl}`, onclick: () => openSessions([s.id]) }, icon('eye'), 'Open'),
+        h('button', { class: 'btn btn-sm', 'aria-label': `Open ${lbl}`, onclick: () => openSession(s.id) }, icon('eye'), 'Open'),
         ro ? '' : h('button', { class: 'btn btn-sm', 'aria-label': `Rename ${lbl}`, onclick: () => renameSession(s, nm) }, 'Rename'),
         canShare ? h('button', { class: 'btn btn-sm', type: 'button', 'aria-expanded': String(SS.shareOpen === s.id), 'aria-label': `Share ${lbl}`,
           onclick: () => { SS.shareOpen = SS.shareOpen === s.id ? null : s.id; renderSessions(); } }, icon('users'), 'Share') : '',
@@ -1339,7 +1391,7 @@ function renderSessions() {
             onclick: (e) => saveSessionShots(s, e.currentTarget) }, icon('image'), 'Save screenshots') : '',
         h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.json`, download: '', title: 'Download to share (load it with Import)', 'aria-label': `Download ${lbl} as JSON`, onclick: saveFile }, icon('download'), 'JSON'),
         h('a', { class: 'btn btn-sm', href: `/api/sessions/${s.id}.txt`, download: '', title: 'Plain-text log', 'aria-label': `Download ${lbl} as TXT`, onclick: saveFile }, 'TXT'),
-        rec || ro ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session’s files', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
+        rec || ro ? '' : h('button', { class: 'btn btn-sm', title: 'Delete this session for good', 'aria-label': `Delete ${lbl}`, onclick: () => deleteSession(s) }, icon('x'))));
   }));
 }
 // Download through fetch: the browser extension answers /api from its worker, and Chrome cancels
@@ -1354,8 +1406,10 @@ async function saveFile(e) {
     const cd = r.headers.get('Content-Disposition') ?? '';
     const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? cd.match(/filename="([^"]+)"/)?.[1] ?? 'activity-log.json');
     const url = URL.createObjectURL(await r.blob());
+    const sid = href.match(/^\/api\/sessions\/([\w-]+)\./)?.[1];
+    if (sid) OBJ_URLS.set(sid, new Set([...(OBJ_URLS.get(sid) ?? []), url]));
     const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setTimeout(() => { URL.revokeObjectURL(url); OBJ_URLS.get(sid)?.delete(url); }, 10_000);
   } catch (err) { toast(`Couldn’t download: ${err.message}`, 5000); }
 }
 const fmtBytes = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(1)} GB`);
@@ -1388,52 +1442,81 @@ function renameSession(s, nm) {
 }
 // The session open in the other views was renamed: their banners say the new name at once.
 function renamed(id, name) {
-  for (const x of [...(S.sessionMeta ?? []), ...(S.actions?.loaded ?? []), ...(S.actions?.sessions ?? [])]) if (x.id === id) x.name = name;
+  for (const x of [S.sessionMeta, ...(S.actions?.loaded ?? []), ...(S.actions?.sessions ?? [])]) if (x?.id === id) x.name = name;
   if (S.mode === 'session') setBanner();
   renderSessionBanner();
-  if (S.openSessions?.includes(id) && S.openSessions.length > 1 && S.view === 'actions') loadActions();   // rows say which session
 }
 async function deleteSession(s) {
-  if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'Its .json and .txt files are removed. The recording itself stays in screenpipe.')}`)) return;
+  if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'This permanently deletes the session, its activity and screenshots, for everyone it is shared with.')}`)) return;
   const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
-  toast(r.ok ? 'Session deleted' : `Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
-  SS.sel.delete(s.id);
-  if (r.ok) {                      // nothing may go on showing (or asking for) the deleted session
-    closeDetail();
-    if (S.openSessions?.includes(s.id)) {
-      const left = S.openSessions.filter((x) => x !== s.id);
-      if (left.length) openSessions(left, { stay: true }); else closeSessions();
-    } else if (EG.id === s.id || S.actions?.loaded?.some((x) => x.id === s.id)) flushViews();
-  }
+  if (r.ok) { sessionGone(s.id, { why: 'local' }); return; }
+  toast(`Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
   loadSessions();
 }
-// Opening sessions scopes the whole viewer to them: Timeline, stats, Applications and Actions.
-// stay: keep the current view (the Sessions list, after deleting one of several open sessions).
-function openSessions(ids, { stay = false } = {}) {
-  S.openSessions = ids; S.sessionMeta = null;
-  flushViews({ reload: false });     // loaded for these sessions just below
+// A session is gone (deleted here, in another tab, by its owner or an admin, or no longer shared with us): nothing on
+// this page may go on showing, caching or asking for it. why: 'local' (this tab deleted it) | 'remote' (live notice) |
+// 'gone' (a 404 for it). Safe to call twice: the second call finds nothing left.
+const GONE = new Set();
+function sessionGone(id, { why = 'remote', reload = true } = {}) {
+  if (typeof id !== 'string' || !id) return;
+  const wasOpen = S.openSession === id, first = !GONE.has(id);
+  const shown = wasOpen || EG.id === id || SS.list.some((s) => s.id === id) || S.actions?.loaded?.some((x) => x.id === id);
+  GONE.add(id);
+  if (why === 'local' && first) LIVE.tell(id);                      // the other tabs of this browser, even without the stream
+  SS.list = SS.list.filter((s) => s.id !== id);
+  if (SS.shareOpen === id) SS.shareOpen = null;
+  // screenshots of it anywhere on the page (drawer, timeline strips), and any object URLs made for it
+  if (wasOpen || (S.detailIdx >= 0 && S.captures[S.detailIdx]?.frameUrl?.includes(`/api/sessions/${id}/`))) closeDetail();
+  for (const img of document.querySelectorAll(`img[src*="/api/sessions/${CSS.escape(id)}/"]`)) img.removeAttribute('src');
+  for (const u of OBJ_URLS.get(id) ?? []) URL.revokeObjectURL(u);
+  OBJ_URLS.delete(id);
+  // remembered state that names it (this tab's share target, a hash or query pointing at it)
+  for (const store of [localStorage, sessionStorage]) {
+    try { for (const k of Object.keys(store)) if (k.includes(id) || store.getItem(k) === id) store.removeItem(k); } catch { /* storage off */ }
+  }
+  if (location.hash.includes(id) || new URLSearchParams(location.search).has('session')) {
+    const q = new URLSearchParams(location.search); if (q.get('session') === id) q.delete('session');
+    history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + (location.hash.includes(id) ? '' : location.hash));
+  }
+  if (wasOpen) {                                                     // back to the Sessions list, nothing of it cached
+    S.openSession = null; S.sessionMeta = null; S.sessionSource = null;
+    S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#liveBtn').setAttribute('aria-pressed', 'true');
+    resetData(); flushViews({ reload: false }); renderSessionBanner(); setBanner(null);
+    setView('sessions');
+    loadInitial();
+  } else if (EG.id === id || S.actions?.loaded?.some((x) => x.id === id)) flushViews();
+  if (S.view === 'sessions') renderSessions();
+  if (reload) loadSessions();
+  if (first && (why === 'local' || shown)) toast(why === 'local' ? 'Session deleted' : 'This session was deleted', why === 'local' ? 2600 : 5000);
+}
+// object URLs made for a session's files (downloads), revoked as soon as the session goes
+const OBJ_URLS = new Map();
+// Opening a session scopes the whole viewer to it, and to it alone: Timeline, stats, Applications, Actions,
+// Engagement, Summary, screenshots and Ask AI all come from that session's own saved record.
+function openSession(id) {
+  if (typeof id !== 'string' || !id || GONE.has(id)) return;
+  S.openSession = id; S.sessionMeta = null; S.sessionSource = null;
+  flushViews({ reload: false });     // loaded for this session just below
   clearAppFilter(); closeDetail();
   S.mode = 'session'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = '';
   $('#liveBtn').setAttribute('aria-pressed', 'false');
-  if (S.view === 'sessions' && !stay) setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
+  if (S.view === 'sessions') setView('actions'); else { setBanner(); if (S.view === 'actions') loadActions(); if (S.view === 'engagement' || S.view === 'summary') loadEngagement(); }
   loadSessionTimeline();
 }
 async function openLastSession() {
-  try { const j = await api('/api/sessions'); if (j.sessions?.length) openSessions([j.sessions[0].id]); else toast('No saved sessions yet.'); }
+  try { const j = await api('/api/sessions'); if (j.sessions?.length) openSession(j.sessions[0].id); else toast('No saved sessions yet.'); }
   catch (e) { toast(e.message); }
 }
 const sessionRangeText = () => {
-  const l = S.sessionMeta;
-  if (!l) return 'Loading session…';
-  if (l.length > 1) return `${l.length} sessions`;
-  const x = l[0];
+  const x = S.sessionMeta;
+  if (!x) return 'Loading session…';
   return `${fmtDay(x.started_at)} · ${fmtTime(Date.parse(x.started_at))}${x.ended_at ? ' – ' + fmtTime(Date.parse(x.ended_at)) : ' – now'}`;
 };
 const sessionBannerText = () => {
-  const l = S.sessionMeta;
-  const what = !l ? 'Loading session…' : l.length === 1 ? `Viewing session “${sessLabel(l[0])}”${l[0].imported ? ' · imported' : ''}${l[0].access === 'shared' ? ' · shared read-only' : ''}` : `Viewing ${l.length} sessions together`;
-  return what + (!l ? '' : S.sessionSource === 'actions' ? ' · rebuilt from the saved actions (no screenshots were kept)'
-    : S.sessionSource === 'saved' ? ' · with its saved screenshots' : ' · screenshots from the recorder');
+  const x = S.sessionMeta;
+  if (!x) return 'Loading session…';
+  return `Viewing session “${sessLabel(x)}”${x.imported ? ' · imported' : ''}${x.access === 'shared' ? ' · shared read-only' : ''}`
+    + (S.sessionSource === 'saved' ? ' · with its saved screenshots' : ' · rebuilt from the saved actions (no screenshots were kept)');
 };
 // A saved action back into the event shape the timeline groups and renders.
 const SESSION_EV = { switched_app: 'app_switch', opened_app: 'app_switch', viewed: 'window_focus', navigated: 'window_focus',
@@ -1449,79 +1532,51 @@ function actionToEvent(a, s, i) {
   if (a.text) ev.text = a.text;
   return ev;
 }
+// The open session's own saved record and nothing else: its actions, and its saved screenshots when it kept them.
+// (Never the live activity feed for its time window: that may hold other activity, e.g. around an imported session.)
 async function loadSessionTimeline() {
-  const ids = S.openSessions;
+  const id = S.openSession;
   resetData(); const gen = feedGen; S.loading = true; S.canLoadMore = false; renderSkeleton();
-  let list;
-  try { list = await Promise.all(ids.map((id) => api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`))); }
-  catch (e) { if (gen === feedGen) { S.loading = false; setBanner(e.message, true); render(); } return; }
-  if (gen !== feedGen) return;
-  S.sessionMeta = list; setBanner();
-  // Prefer the original captures (screenshots, screen text) while screenpipe is running and still
-  // has them, limited to the apps that session recorded. Otherwise rebuild from the saved actions.
-  // Saved screenshots ("Keep screenshots") win: they're scoped and survive the recorder being off.
-  if (list.some((s) => s.captures?.length)) {
-    for (const s of list) {
-      ingest(s.actions.map((a, i) => actionToEvent(a, s, i)));
-      ingest((s.captures ?? []).map((c, i) => ({ id: `s:${s.id}:c${i}`, kind: 'screen', time: c.time, app: c.app, window: c.window, url: c.url, text: c.text,
-        frame: `${s.id}/${c.file}`, frameUrl: `/api/sessions/${s.id}/frame/${c.file}`, fromSession: true })));
-    }
-    S.sessionSource = 'saved'; S.loading = false; setBanner(); render(); return;
-  }
-  let raw = 0;
-  // (skip straight to the saved actions when the recorder is known to be off: asking it would only time out)
-  for (const s of S.status?.reachable === false ? [] : list) {
-    const only = encodeURIComponent(JSON.stringify(s.scope?.only_apps ?? []));
-    let end = s.ended_at || new Date().toISOString();
-    for (let page = 0; page < 8; page++) {                  // up to 8 × 500 events per session
-      let res;
-      try { res = await feedApi(`/api/feed?start=${s.started_at}&end=${end}&limit=500&only=${only}`); } catch { break; }
-      if (gen !== feedGen) return;
-      S.cursor = res.cursor;
-      raw += ingest(res.list);
-      if (!S.cursor || +S.cursor <= Date.parse(s.started_at)) break;
-      end = new Date(+S.cursor - 1).toISOString();
-    }
-  }
-  if (gen !== feedGen) return;
-  S.cursor = null;
-  S.sessionSource = raw ? 'captures' : 'actions';
-  if (!raw) for (const s of list) ingest(s.actions.map((a, i) => actionToEvent(a, s, i)));
-  S.loading = false; setBanner(); render();
+  let s;
+  try { s = await api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`); }
+  catch (e) { if (gen === feedGen && e.status !== 404) { S.loading = false; setBanner(e.message, true); render(); } return; }
+  if (gen !== feedGen || S.openSession !== id) return;
+  S.sessionMeta = s;
+  ingest((s.actions ?? []).map((a, i) => actionToEvent(a, s, i)));
+  ingest((s.captures ?? []).map((c, i) => ({ id: `s:${s.id}:c${i}`, kind: 'screen', time: c.time, app: c.app, window: c.window, url: c.url, text: c.text,
+    frame: `${s.id}/${c.file}`, frameUrl: `/api/sessions/${s.id}/frame/${c.file}`, fromSession: true })));
+  S.sessionSource = s.captures?.length ? 'saved' : 'actions';
+  S.cursor = null; S.loading = false; setBanner(); render();
 }
 async function loadSessionActions(reqId) {
-  const ids = S.openSessions;
+  const id = S.openSession;
   S.actions = null; renderActions(); renderSessionBanner();
   try {
-    const list = await Promise.all(ids.map((id) => api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`)));
-    if (reqId !== actionsReq) return;
-    const acts = list.flatMap((s) => s.actions.map((a) => ({ ...a, _session: sessLabel(s) }))).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-    const start = list.map((s) => s.started_at).sort()[0], end = list.map((s) => s.ended_at || new Date().toISOString()).sort().at(-1);
-    S.actions = { generated_at: new Date().toISOString(), start, end, scope: 'saved sessions',
-      sessions: list.map((s) => ({ id: s.id, name: s.name, started_at: s.started_at, ended_at: s.ended_at })), count: acts.length, actions: acts, loaded: list };
+    const s = await api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`);
+    if (reqId !== actionsReq || S.openSession !== id) return;
+    const acts = [...(s.actions ?? [])].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+    S.actions = { generated_at: new Date().toISOString(), start: s.started_at, end: s.ended_at || new Date().toISOString(), scope: 'saved session',
+      sessions: [{ id: s.id, name: s.name, started_at: s.started_at, ended_at: s.ended_at }], count: acts.length, actions: acts, loaded: [s] };
     renderActions(); renderSessionBanner();
-  } catch (e) { if (reqId === actionsReq) { S.actions = { error: e.message, actions: [] }; renderActions(); } }
+  } catch (e) { if (reqId === actionsReq && e.status !== 404) { S.actions = { error: e.message, actions: [] }; renderActions(); } }
 }
 function renderSessionBanner() {
   const b = $('#sessionBanner');
-  const fb = !S.openSessions && S.actions?.fallback;
-  b.hidden = !S.openSessions && !fb;
+  const fb = !S.openSession && S.actions?.fallback;
+  b.hidden = !S.openSession && !fb;
   $('#sessionBack').hidden = !!fb;
   if (fb) {
     const x = S.actions.loaded[0];
     $('#sessionBannerText').textContent = `Recording is off — showing your last session “${sessLabel(x)}” · ${fmtDay(x.started_at)} ${fmtTime(Date.parse(x.started_at))}${x.ended_at ? '–' + fmtTime(Date.parse(x.ended_at)) : ''}. Older sessions are under Sessions.`;
     return;
   }
-  if (!S.openSessions) return;
-  const list = S.actions?.loaded;
-  $('#sessionBannerText').textContent = !list ? 'Loading session…'
-    : list.length === 1 ? `Viewing session “${sessLabel(list[0])}” · ${fmtDay(list[0].started_at)}${list[0].imported ? ' · imported' : ''}${list[0].access === 'shared' ? ' · shared read-only' : ''}`
-    : `Viewing ${list.length} sessions together, in time order`;
+  if (!S.openSession) return;
+  const x = S.actions?.loaded?.[0];
+  $('#sessionBannerText').textContent = !x ? 'Loading session…'
+    : `Viewing session “${sessLabel(x)}” · ${fmtDay(x.started_at)}${x.imported ? ' · imported' : ''}${x.access === 'shared' ? ' · shared read-only' : ''}`;
 }
-function closeSessions() { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }   // goLive reloads Engagement and Summary
-$('#sessionBack').addEventListener('click', closeSessions);
-$('#openSelBtn').addEventListener('click', () => openSessions([...SS.sel].sort()));
-$('#openAllBtn').addEventListener('click', () => openSessions(SS.list.map((s) => s.id).sort()));
+function closeSession() { S.openSession = null; S.sessionMeta = null; renderSessionBanner(); goLive(); }   // goLive reloads Engagement and Summary
+$('#sessionBack').addEventListener('click', closeSession);
 $('#importBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#importFile').click(); } });
 $('#importFile').addEventListener('change', async (e) => {
   const files = [...e.target.files]; e.target.value = '';
@@ -1543,14 +1598,14 @@ function setBanner(msg, warn) {
   if (!msg && S.mode === 'live') { b.hidden = true; return; }
   b.className = 'banner' + (warn ? ' warn' : '');
   if (warn) {
-    b.replaceChildren(h('span', {}, icon('alert'), msg === 'screenpipe is not running' ? 'The recorder isn’t running, so there’s nothing to show yet.' : msg),
+    b.replaceChildren(h('span', {}, icon('alert'), msg),
       h('button', { class: 'btn btn-sm', onclick: loadInitial }, 'Try again'));
     announce(b.textContent.replace(/Try again$/, ''));
   } else if (S.mode === 'day') {
     b.replaceChildren(h('span', {}, `Showing ${fmtDay(dayBounds(S.day)[0])}`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Back to live'));
   } else if (S.mode === 'session') {
     if (S.view === 'actions') { b.hidden = true; return; }        // the Actions view has its own session banner
-    b.replaceChildren(h('span', {}, icon('inbox'), sessionBannerText()), h('button', { class: 'btn btn-sm', onclick: closeSessions }, 'Back to live'));
+    b.replaceChildren(h('span', {}, icon('inbox'), sessionBannerText()), h('button', { class: 'btn btn-sm', onclick: closeSession }, 'Back to live'));
   } else if (S.mode === 'search') {
     b.replaceChildren(h('span', {}, `Results for “${S.query}” across the last 7 days`), h('button', { class: 'btn btn-sm', onclick: goLive }, 'Clear search'));
   }
@@ -1703,7 +1758,7 @@ async function ask(question) {
   const t0 = Date.now();
   const slow = setTimeout(() => { if (!steps.children.length) steps.append(h('li', {}, 'Loading the model into GPU memory (first question can take a minute or two)…')); }, 6000);
   try {
-    const r = await post('/api/ask', { question });
+    const r = await post('/api/ask', { question, ...(S.openSession ? { session: S.openSession } : {}) });
     if (!r.ok || !r.body) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
     const reader = r.body.getReader(), dec = new TextDecoder();
     let buf = '', gotAnswer = false;
@@ -1736,9 +1791,9 @@ async function ask(question) {
 }
 
 // ------------------------------------------------------------------ modes & filters
-function goLive() { closeDetail(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
-function goDay(d) { if (!d) return goLive(); S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
-function goSearch(q) { S.openSessions = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
+function goLive() { closeDetail(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
+function goDay(d) { if (!d) return goLive(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
+function goSearch(q) { S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function clearFilters() {
   S.filter = ''; $('#search').value = ''; S.app = null; S.kinds = new Set(['saw', 'voice', 'typed', 'nav', 'act']);
   document.querySelectorAll('#kinds input').forEach((c) => (c.checked = true));
@@ -1844,6 +1899,7 @@ $('#dCopy').addEventListener('click', async () => { try { await navigator.clipbo
 $('#scrim').addEventListener('click', closeAll);
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeAll));
 document.addEventListener('keydown', (e) => {
+  if (trDialogOpen()) { if (e.key === 'Escape') { e.preventDefault(); trClose(); } return; }        // (focus outside it: Escape still closes it)
   if (!$('#pickerScrim').hidden || !$('#settingsScrim').hidden || !$('#helpScrim').hidden) return;   // dialogs handle their own keys
   const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
   if (e.key === 'Escape' && sideOpen()) { e.preventDefault(); closeSideDrawer(); return; }
@@ -1900,7 +1956,7 @@ async function openSettings(tab) {
     setFoot();
     if (browser) {
       const { usage, quota, s3 } = ST.cur, known = usage != null;
-      const s3Note = s3 ? ` Durable backup: Oracle Object Storage (${s3.bucket}, ${s3.region}).` : '';
+      const s3Note = s3 ? ` Durable backup: ${s3.label || 'Oracle Object Storage'} (${s3.bucket}, ${s3.region}).` : '';
       $('#setUsage').textContent = (known ? `Using ${fmtBytes(usage)} for ${ST.cur.sessions} session${ST.cur.sessions === 1 ? '' : 's'} and recent activity${quota ? ` · ${fmtBytes(Math.max(quota - usage, 0))} free` : ''}.` : '') + s3Note;
       const pct = known && quota ? Math.min(100, Math.max(1, Math.round((usage / quota) * 100))) : null;
       $('#setUsageBar').hidden = pct == null;
@@ -1991,10 +2047,10 @@ $('#helpScrim').addEventListener('click', (e) => { if (e.target === e.currentTar
 document.addEventListener('keydown', (e) => { if (!$('#helpScrim').hidden && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeStorageHelp(); } }, true);
 
 // ------------------------------------------------------------------ flavours
-// The same UI runs as the Windows app (served by sp-viewer.mjs, installable as a PWA) and inside
-// the browser extension (served by its background worker). It never branches on the flavour:
-// status.features (built by features.mjs) says what this copy can do (caps), why not (why), and
-// the few words that differ (text). Elements that need a capability carry data-needs="<cap>".
+// The UI never branches on the flavour (today only the web container; others may be added again,
+// see features.mjs): status.features (built by features.mjs) says what this copy can do (caps),
+// why not (why), and the few words that depend on it (text). Elements that need a capability carry
+// data-needs="<cap>"; build/build.mjs refuses a comparison of the flavour by name.
 let flavourDone = null;
 function applyFlavour(f) {
   if (!f || flavourDone === JSON.stringify(f)) return;
@@ -2035,7 +2091,7 @@ const EG = { data: null, id: null, req: 0, pick: null, sig: null };
 const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
   connect: 'Connection request', profile_view: 'Viewed profile' };
 async function engSessionId() {
-  if (S.openSessions?.length) return S.openSessions[0];
+  if (S.openSession) return S.openSession;
   if (S.status?.session?.id) return S.status.session.id;
   try { return (await api('/api/sessions')).sessions?.[0]?.id ?? null; } catch { return null; }
 }
@@ -2084,10 +2140,10 @@ async function engEdit(body) {
 // open, alone or with others), then renderActions → showJump() flashes the action once those actions are in.
 function jumpTo(time) {
   const id = EG.id;
-  if (id && !S.openSessions?.includes(id)) {
+  if (id && S.openSession !== id) {
     const recordingIt = !!S.status?.recording && id === S.status?.session?.id;
-    if (!recordingIt) openSessions([id]);
-    else if (S.mode !== 'live' || S.openSessions) goLive();       // day or search mode: back to the recording
+    if (!recordingIt) openSession(id);
+    else if (S.mode !== 'live' || S.openSession) goLive();       // day or search mode: back to the recording
   }
   S.actions = null; actionsReq++;    // what was loaded before may not reach that far: wait for the fresh load
   S.jumpTo = Date.parse(time);
@@ -2418,6 +2474,378 @@ async function loadPlatforms() {
   } catch { $('#platList').hidden = true; $('#platEmpty').hidden = false; }
 }
 
+// ------------------------------------------------------------------ training data (training admins only)
+// The web container marks people in TRAINING_ADMIN_GROUPS with status.account.trainingAdmin (no other person and no
+// other flavour is ever sent it). Only then is this view built: its nav button, section and dialog exist only while
+// that flag does, so nobody else has any of its DOM. Everything shown is pseudonymous (op- operators, ts- trajectory
+// ids); identity export appears only with status.account.trainingIdentity. Dates are shown in UTC, as recorded.
+const TR_API = '/api/admin/training';
+const TR = { on: false, wanted: false, identity: false, f: { since: '', until: '', operator: '', outcome: '' }, cursors: [null], page: 0, limit: 25,
+  list: null, sum: null, operators: [], seq: 0, open: null, lastFocus: null, reloadT: null };
+const TR_OUTCOMES = { done: 'Done', partial: 'Partial', abandoned: 'Abandoned', unknown: 'Unknown' };
+const trUtc = (t) => (typeof t === 'string' && t.length >= 16 ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : '–');
+const trBytes = (n) => (!Number.isFinite(n) ? '–' : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
+const trNum = (n) => (Number.isFinite(n) ? n.toLocaleString('en') : '–');
+const trDialogOpen = () => !!$('#trScrim') && !$('#trScrim').hidden;
+function trQuery(extra = {}) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...TR.f, ...extra })) if (v !== '' && v != null) q.set(k, String(v));
+  return q.toString();
+}
+async function trFetch(path, opts) {
+  const r = await net(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
+  return j;
+}
+function renderTrainingNav() {
+  const on = S.account?.trainingAdmin === true;
+  TR.identity = on && S.account?.trainingIdentity === true;
+  if (on === TR.on) return;
+  TR.on = on;
+  if (on) buildTraining();
+  else {
+    trClose({ restore: false });
+    for (const q of ['#viewSeg [data-view="training"]', '#trainingView', '#trScrim']) $(q)?.remove();
+    if (S.view === 'training') setView('timeline');
+  }
+}
+function buildTraining() {
+  $('#viewSeg').append(h('button', { class: 'nav-btn', type: 'button', 'data-view': 'training', 'aria-pressed': String(S.view === 'training'), title: 'Training data' },
+    icon('target'), h('span', { class: 'nav-label' }, 'Training data')));
+  const field = (id, label, control) => h('div', { class: 'field tr-field' }, h('label', { for: id }, label), control);
+  const kpi = (id, label) => h('div', { class: 'kpi' }, h('dt', {}, label), h('dd', { id }, '–'));
+  const sec = h('section', { id: 'trainingView', class: 'actions-view tr-view', hidden: S.view !== 'training', 'aria-labelledby': 'trTitle' },
+    h('div', { class: 'actions-bar' },
+      h('h2', { class: 'label tr-title', id: 'trTitle', tabindex: '-1' }, 'Training data'),
+      h('span', { class: 'actions-note' }, 'Trajectories recorded for fine-tuning. Operators appear only as pseudonyms; every export and purge is audited.'),
+      h('div', { class: 'actions-tools' },
+        h('button', { class: 'btn btn-sm', id: 'trExport', type: 'button', onclick: () => trExportDialog() }, icon('download'), 'Export'),
+        h('button', { class: 'btn btn-sm', id: 'trPrivacy', type: 'button', onclick: () => trPrivacyDialog() }, icon('lock'), 'Privacy purge'))),
+    h('div', { class: 'tr-body' },
+      h('dl', { class: 'kpis tr-kpis', 'aria-label': 'Training data totals for these filters' },
+        kpi('trKTraj', 'Trajectories'), kpi('trKSteps', 'Steps'), kpi('trKFrames', 'Frames'), kpi('trKSize', 'Stored size'), kpi('trKWeek', 'Last 7 days')),
+      h('form', { class: 'tr-filters', id: 'trFilters', role: 'search', 'aria-label': 'Filter trajectories', onsubmit: (e) => { e.preventDefault(); trApplyFilters(); } },
+        field('trSince', 'From (UTC)', h('input', { type: 'date', id: 'trSince' })),
+        field('trUntil', 'To (UTC)', h('input', { type: 'date', id: 'trUntil' })),
+        field('trOperator', 'Operator', h('select', { class: 'select', id: 'trOperator' }, h('option', { value: '' }, 'All operators'))),
+        field('trOutcome', 'Outcome', h('select', { class: 'select', id: 'trOutcome' }, h('option', { value: '' }, 'All outcomes'),
+          Object.entries(TR_OUTCOMES).map(([v, l]) => h('option', { value: v }, l)))),
+        h('div', { class: 'tr-filter-btns' },
+          h('button', { class: 'btn btn-sm btn-primary', type: 'submit' }, icon('filter'), 'Apply'),
+          h('button', { class: 'btn btn-sm', type: 'button', id: 'trReset', onclick: () => trResetFilters() }, 'Reset'))),
+      h('p', { class: 'tr-error', id: 'trError', role: 'alert', hidden: true }),
+      h('div', { class: 'tr-table-wrap' },
+        h('table', { class: 'tr-table', id: 'trTable', role: 'table' },          // explicit roles: the phone layout (cards) keeps table semantics
+          h('caption', { class: 'sr-only' }, 'Trajectories, most recently written first'),
+          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Started', 'Duration', 'Operator', 'Steps', 'Outcome', 'Instruction', 'Actions'].map((c) => h('th', { scope: 'col', role: 'columnheader' }, c)))),
+          h('tbody', { id: 'trRows', role: 'rowgroup' }))),
+      h('div', { class: 'tr-pager' },
+        h('span', { class: 'tr-range', id: 'trRange', 'aria-live': 'polite' }),
+        h('button', { class: 'btn btn-sm', type: 'button', id: 'trPrev', disabled: true, onclick: () => trPage(-1) }, icon('chevron-left'), 'Newer'),
+        h('button', { class: 'btn btn-sm', type: 'button', id: 'trNext', disabled: true, onclick: () => trPage(1) }, 'Older', icon('chevron-right')))));
+  $('#summaryView').after(sec);
+  const scrim = h('div', { class: 'picker-scrim tr-scrim', id: 'trScrim', hidden: true });
+  scrim.addEventListener('click', (e) => { if (e.target === e.currentTarget) trClose(); });
+  scrim.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); trClose(); } });
+  document.body.append(scrim);
+}
+function trApplyFilters() {
+  const since = $('#trSince').value, until = $('#trUntil').value;
+  if (since && until && since > until) { trError('“From” must be on or before “To”.'); $('#trSince').setAttribute('aria-invalid', 'true'); $('#trSince').focus(); return; }
+  $('#trSince').removeAttribute('aria-invalid');
+  TR.f = { since, until, operator: $('#trOperator').value, outcome: $('#trOutcome').value };
+  TR.cursors = [null]; TR.page = 0;
+  loadTraining();
+}
+function trResetFilters() {
+  for (const q of ['#trSince', '#trUntil', '#trOperator', '#trOutcome']) $(q).value = '';
+  trApplyFilters();
+}
+function trPage(d) {
+  if (d > 0 && TR.list?.next_cursor) { TR.cursors[TR.page + 1] = TR.list.next_cursor; TR.page++; }
+  else if (d < 0 && TR.page > 0) TR.page--;
+  else return;
+  loadTraining({ focus: d > 0 ? '#trNext' : '#trPrev' });
+}
+function trError(msg) { const e = $('#trError'); if (!e) return; e.hidden = !msg; e.textContent = msg || ''; }
+async function loadTraining({ focus = null } = {}) {
+  if (!TR.on) return;
+  const seq = ++TR.seq;
+  $('#trTable')?.setAttribute('aria-busy', 'true');
+  try {
+    const [sum, list] = await Promise.all([trFetch(`${TR_API}/summary?${trQuery()}`),
+      trFetch(`${TR_API}/trajectories?${trQuery({ limit: TR.limit, cursor: TR.cursors[TR.page] ?? '' })}`)]);
+    if (seq !== TR.seq || !TR.on) return;
+    TR.sum = sum; TR.list = list;
+    if (!TR.f.operator) TR.operators = sum.by_operator.map((o) => o.operator);
+    trError('');
+    renderTraining();
+    if (focus && $(focus) && !$(focus).disabled) $(focus).focus();
+    else if (focus) $('#trTitle')?.focus();
+  } catch (e) {
+    if (seq === TR.seq) trError(`Couldn’t load training data: ${e.message}`);
+  } finally { if (seq === TR.seq) $('#trTable')?.removeAttribute('aria-busy'); }
+}
+function renderTraining() {
+  const s = TR.sum, l = TR.list;
+  if (!s || !l || !$('#trainingView')) return;
+  $('#trKTraj').textContent = trNum(s.totals.trajectories);
+  $('#trKSteps').textContent = trNum(s.totals.steps);
+  $('#trKFrames').textContent = trNum(s.totals.frames);
+  $('#trKSize').textContent = trBytes(s.totals.bytes.stored);
+  $('#trKWeek').textContent = trNum(s.last_7_days.trajectories);
+  const sel = $('#trOperator'), cur = TR.f.operator;
+  const ops = [...new Set([...TR.operators, ...(cur ? [cur] : [])])];
+  sel.replaceChildren(h('option', { value: '' }, 'All operators'), ...ops.map((o) => h('option', { value: o }, o)));
+  sel.value = cur;
+  const rows = l.trajectories.map((t) => h('tr', { 'data-tid': t.trajectory_id, role: 'row' },
+    h('td', { class: 'tr-when', 'data-label': 'Started', role: 'cell' }, h('time', { datetime: t.started_at }, trUtc(t.started_at))),
+    h('td', { class: 'tr-num', 'data-label': 'Duration', role: 'cell' }, t.duration_ms == null ? '–' : fmtDur(t.duration_ms)),
+    h('td', { 'data-label': 'Operator', role: 'cell' }, h('code', { class: 'tr-op' }, t.operator)),
+    h('td', { class: 'tr-num', 'data-label': 'Steps', role: 'cell' }, trNum(t.steps)),
+    h('td', { 'data-label': 'Outcome', role: 'cell' }, h('span', { class: `tr-outcome tr-o-${t.outcome}` }, TR_OUTCOMES[t.outcome] ?? t.outcome)),
+    h('td', { class: 'tr-instr', title: t.instruction || null, 'data-label': 'Instruction', role: 'cell' }, t.instruction ? truncate(t.instruction, 90) : h('span', { class: 'tr-none' }, 'Not inferred')),
+    h('td', { class: 'tr-acts', role: 'cell' },
+      h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': `Preview trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPreview(t.trajectory_id, e.currentTarget) }, icon('eye'), 'Preview'),
+      h('button', { class: 'btn btn-sm tr-purge', type: 'button', 'aria-label': `Purge trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPurgeDialog(t, e.currentTarget) }, icon('x'), 'Purge'))));
+  $('#trRows').replaceChildren(...(rows.length ? rows
+    : [h('tr', { role: 'row' }, h('td', { class: 'tr-empty', colspan: '7', role: 'cell' }, s.totals.trajectories || TR.page ? 'No trajectories on this page.' : 'No trajectories match these filters.'))]));
+  const from = TR.page * TR.limit;
+  $('#trRange').textContent = l.total ? `${from + 1}–${from + l.trajectories.length} of ${trNum(l.total)}` : '0 trajectories';
+  $('#trPrev').disabled = TR.page === 0;
+  $('#trNext').disabled = !l.next_cursor;
+}
+// ---- dialogs: one at a time in #trScrim; focus moves in, Tab stays in, Escape / Close / the scrim close it and
+// focus returns to what opened it
+function trDialog({ title, sub = null, body, foot = null, cls = '' }) {
+  if (!trDialogOpen()) TR.lastFocus = document.activeElement;
+  const scrim = $('#trScrim');
+  const dlg = h('div', { class: `picker tr-dialog ${cls}`.trim(), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'trDlgTitle', 'aria-describedby': sub ? 'trDlgSub' : null },
+    h('div', { class: 'picker-head' },
+      h('div', {}, h('h2', { id: 'trDlgTitle' }, title), sub ? h('p', { id: 'trDlgSub' }, sub) : null),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => trClose() }, icon('x'))),
+    h('div', { class: 'picker-body' }, body),
+    foot ? h('div', { class: 'picker-foot tr-foot' }, foot) : null);
+  scrim.replaceChildren(dlg);
+  scrim.hidden = false;
+  const shown = (x) => x.getClientRects().length && !x.closest('[hidden]');
+  const first = dlg.querySelector('[data-autofocus]') ?? [...dlg.querySelectorAll(FOCUSABLE)].find((x) => shown(x) && !x.closest('.picker-head'));
+  (first ?? dlg.querySelector('.icon-btn')).focus();
+  return dlg;
+}
+function trClose({ restore = true } = {}) {
+  const scrim = $('#trScrim');
+  if (!scrim || scrim.hidden) return;
+  scrim.hidden = true; scrim.replaceChildren(); TR.open = null;
+  const back = TR.lastFocus; TR.lastFocus = null;
+  if (restore) (back?.isConnected ? back : $('#trTitle'))?.focus();
+}
+// ---- preview: header facts, then each step with its before / after screenshots (the action point marked)
+async function trPreview(tid, opener) {
+  TR.lastFocus = opener ?? document.activeElement;
+  let j;
+  try { j = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?limit=50`); } catch (e) { toast(`Couldn’t open the trajectory: ${e.message}`); return; }
+  const t = j.trajectory, frames = new Map(j.frames.map((f) => [f.frame, f]));
+  const facts = [['Operator', h('code', { class: 'tr-op' }, t.operator)], ['Started', trUtc(t.started_at)], ['Ended', trUtc(t.ended_at)], ['Steps', trNum(j.total_steps)],
+    ['Outcome', TR_OUTCOMES[t.outcome] ?? t.outcome], ['Instruction', t.instruction ?? 'Not inferred'], ['Source', t.source ?? '–'], ['Region', t.region ?? '–']];
+  const list = h('ol', { class: 'tr-steps', 'aria-label': 'Steps' });
+  const more = h('button', { class: 'btn btn-sm', type: 'button', hidden: j.next_offset == null }, 'Show more steps');
+  let next = j.next_offset;
+  const add = (steps) => list.append(...steps.map((s) => trStep(s, frames, tid)));
+  add(j.steps);
+  more.addEventListener('click', async () => {
+    try {
+      const n = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?offset=${next}&limit=50`);
+      const firstNew = list.children.length;
+      add(n.steps); next = n.next_offset; more.hidden = next == null;
+      list.children[firstNew]?.focus();
+    } catch (e) { toast(`Couldn’t load more steps: ${e.message}`); }
+  });
+  TR.open = tid;
+  trDialog({ title: 'Trajectory', sub: `${tid} · ${t.schema}`, cls: 'tr-preview',
+    body: [h('dl', { class: 'tr-facts' }, facts.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))), list, more],
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Close')] });
+}
+function trStep(s, frames, tid) {
+  const a = s.action ?? {}, o = s.observation ?? {};
+  const pt = a.point ?? (a.bbox ? [(a.bbox[0] + a.bbox[2]) / 2, (a.bbox[1] + a.bbox[3]) / 2] : null);
+  const shot = (n, label, mark) => {
+    const f = n == null ? null : frames.get(n);
+    if (!f?.image_url) return h('figure', { class: 'tr-shot' }, h('div', { class: 'tr-noimg' }, 'No screenshot kept'), h('figcaption', {}, label));
+    return h('figure', { class: 'tr-shot' },
+      h('div', { class: 'tr-img' }, h('img', { src: f.image_url, alt: `${label}: screen ${n} of the trajectory`, loading: 'lazy', width: f.w ?? null, height: f.h ?? null }),
+        mark && pt ? h('span', { class: 'tr-marker', style: `left:${pt[0] / 10}%;top:${pt[1] / 10}%`, role: 'img', 'aria-label': `Action point at ${pt[0]}, ${pt[1]} of 1000` }) : null),
+      h('figcaption', {}, label));
+  };
+  const what = [a.target && `“${a.target}”`, a.role && `(${a.role})`, a.text && `typed “${a.text}”`, a.keys && `keys ${a.keys.join(' + ')}`,
+    a.scroll && `scrolled ${a.scroll.dx}, ${a.scroll.dy}`, a.duration_ms && `${Math.round(a.duration_ms / 1000)} s`].filter(Boolean).join(' ');
+  return h('li', { class: 'tr-step', tabindex: '-1' },
+    h('div', { class: 'tr-step-head' }, h('span', { class: 'tr-step-n' }, `Step ${s.step + 1}`), h('span', { class: 'tr-act' }, a.type ?? '?'), h('span', { class: 'tr-what' }, what),
+      h('span', { class: 'tr-app' }, [o.app, o.window].filter(Boolean).join(' · '))),
+    s.thought ? h('p', { class: 'tr-thought' }, `Reason: ${s.thought}`) : null,
+    h('div', { class: 'tr-shots' }, shot(o.frame_before, 'Before', true), shot(o.frame_after, 'After', false)));
+}
+// ---- export: format and screenshots; the estimate comes from the server (dry run); the browser downloads the stream
+function trExportDialog() {
+  const radio = (name, value, label, hint, checked) => h('label', { class: 'tr-radio' }, h('input', { type: 'radio', name, value, checked }),
+    h('span', {}, h('strong', {}, label), h('small', {}, hint)));
+  const est = h('p', { class: 'tr-estimate', id: 'trEstimate', 'aria-live': 'polite' }, 'Estimating…');
+  const filt = [TR.f.since && `from ${TR.f.since}`, TR.f.until && `to ${TR.f.until}`, TR.f.operator && `operator ${TR.f.operator}`, TR.f.outcome && `outcome ${TR_OUTCOMES[TR.f.outcome]}`].filter(Boolean);
+  const idBox = TR.identity ? h('label', { class: 'set-check tr-identity' }, h('input', { type: 'checkbox', id: 'trIdentity' }),
+    h('span', {}, 'Include identities (operator sub, name and session id). Audited: only with a recorded need.')) : null;
+  const dlg = trDialog({ title: 'Export training data', sub: `${filt.length ? `Filtered: ${filt.join(', ')}` : 'Everything'}. A gzip JSON Lines file; its last line says where to resume if it stops early.`, cls: 'tr-export',
+    body: [
+      h('fieldset', { class: 'set-group' }, h('legend', {}, 'Format'),
+        radio('trFormat', 'raw', 'Raw trajectories', 'al-trajectory/1 records as stored: header, frames, steps.', true),
+        radio('trFormat', 'chat', 'Chat fine-tuning', 'One OpenAI-compatible chat example per step, with the action as a tool call.', false)),
+      h('fieldset', { class: 'set-group' }, h('legend', {}, 'Screenshots'),
+        radio('trFrames', 'none', 'None', 'Text only (screen text, actions, reasons).', true),
+        radio('trFrames', 'refs', 'Links', 'Links to this server: open them signed in as a training admin.', false),
+        radio('trFrames', 'inline', 'Embedded', 'Each image in the file (base64): much larger.', false)),
+      idBox, est],
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Cancel'),
+      h('button', { class: 'btn btn-primary', type: 'button', id: 'trExportGo' }, icon('download'), 'Export')] });
+  const opts = () => ({ format: dlg.querySelector('input[name=trFormat]:checked').value, frames: dlg.querySelector('input[name=trFrames]:checked').value,
+    identity: $('#trIdentity')?.checked ? 'true' : '' });
+  let n = 0;
+  const estimate = async () => {
+    const me = ++n, o = opts();
+    est.textContent = 'Estimating…';
+    try {
+      const r = await trFetch(`${TR_API}/export?${trQuery({ format: o.format, frames: o.frames, dry_run: 1 })}`);
+      if (me !== n) return;
+      est.textContent = `${trNum(r.trajectories)} trajectories, about ${trBytes(r.estimated_bytes)} before compression${o.format === 'chat' ? ' (chat lines repeat the prompt per step: expect more)' : ''}.`
+        + (r.over_max ? ` Over the ${trBytes(r.max_bytes)} limit of one export: it stops there and gives a resume point.` : '');
+    } catch (e) { if (me === n) est.textContent = `Couldn’t estimate: ${e.message}`; }
+  };
+  dlg.addEventListener('change', estimate);
+  estimate();
+  $('#trExportGo').addEventListener('click', () => {
+    const o = opts();
+    const a = h('a', { href: `${TR_API}/export?${trQuery({ format: o.format, frames: o.frames, identity: o.identity })}`, download: '', hidden: true });
+    document.body.append(a); a.click(); a.remove();
+    trClose();
+    toast(`Export started (${o.format === 'chat' ? 'chat fine-tuning' : 'raw trajectories'}): your browser saves the file.`, 4500);
+  });
+}
+// ---- purge one: says what goes; Cancel has the focus
+function trPurgeDialog(t, opener) {
+  TR.lastFocus = opener ?? document.activeElement;
+  const go = h('button', { class: 'btn btn-danger', type: 'button' }, 'Purge permanently');
+  trDialog({ title: 'Purge this trajectory?', sub: `${t.trajectory_id} · started ${trUtc(t.started_at)} · ${t.operator}`, cls: 'tr-confirm',
+    body: h('p', { class: 'tr-warn' }, `This deletes the trajectory, its ${trNum(t.images ?? t.frames ?? 0)} screenshots and every stored copy (database and object storage). It can’t be undone.`),
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', 'data-autofocus': '', onclick: () => trClose() }, 'Cancel'), go] });
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      const r = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(t.trajectory_id)}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
+      trClose({ restore: false });
+      toast(`Purged: ${trNum(r.purged.trajectories)} trajectory, ${trNum(r.purged.frames)} screenshots.`, 4500);
+      await loadTraining({ focus: '#trTitle' });
+    } catch (e) { go.disabled = false; toast(`Couldn’t purge: ${e.message}`); }
+  });
+}
+// ---- privacy purge: by operator (pseudonym or sub) or by session; a reason and a typed confirmation are required
+function trPrivacyDialog() {
+  const by = h('select', { class: 'select', id: 'trPBy' }, h('option', { value: 'operator' }, 'Operator pseudonym (op-…)'), h('option', { value: 'operator_sub' }, 'Operator sign-in id (sub)'),
+    h('option', { value: 'session_id' }, 'Session id'));
+  const val = h('input', { type: 'text', id: 'trPVal', autocomplete: 'off', spellcheck: 'false', list: 'trPOps', required: true, 'aria-describedby': 'trPValHint' });
+  const reason = h('textarea', { id: 'trPReason', rows: '3', maxlength: '500', required: true, 'aria-describedby': 'trPReasonHint' });
+  const confirm = h('input', { type: 'text', id: 'trPConfirm', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'trPConfirmHint' });
+  const go = h('button', { class: 'btn btn-danger', type: 'button', id: 'trPGo', disabled: true }, 'Purge permanently');
+  const err = h('p', { class: 'tr-error', id: 'trPErr', role: 'alert', hidden: true });
+  const count = h('span', { class: 'field-hint', id: 'trPReasonHint' }, 'Required: why (a ticket or request reference). 0 / 500');
+  trDialog({ title: 'Privacy purge', sub: 'Deletes every trajectory, screenshot and stored copy of one operator or one session, at once. It can’t be undone and it is audited.', cls: 'tr-privacy',
+    body: [h('div', { class: 'field' }, h('label', { for: 'trPBy' }, 'Purge by'), by),
+      h('div', { class: 'field' }, h('label', { for: 'trPVal' }, 'Operator or session'), val, h('datalist', { id: 'trPOps' }, TR.operators.map((o) => h('option', { value: o }))),
+        h('span', { class: 'field-hint', id: 'trPValHint' }, 'Exactly as it appears: op- and 16 characters, the sign-in id, or the session id.')),
+      h('div', { class: 'field' }, h('label', { for: 'trPReason' }, 'Reason'), reason, count),
+      h('div', { class: 'field' }, h('label', { for: 'trPConfirm' }, 'Type PURGE to confirm'), confirm, h('span', { class: 'field-hint', id: 'trPConfirmHint' }, 'In capitals.')),
+      err],
+    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Cancel'), go] });
+  const check = () => {
+    count.textContent = `Required: why (a ticket or request reference). ${reason.value.trim().length} / 500`;
+    go.disabled = !(val.value.trim() && reason.value.trim() && confirm.value === 'PURGE');
+  };
+  for (const x of [by, val, reason, confirm]) x.addEventListener('input', check);
+  go.addEventListener('click', async () => {
+    if (go.disabled) return;
+    go.disabled = true; err.hidden = true;
+    try {
+      const ask = { [by.value]: val.value.trim(), reason: reason.value.trim() };
+      const post = (more) => trFetch(`${TR_API}/purge`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify({ ...ask, ...more }) });
+      const p = (await post({})).purged;
+      // object storage is scanned in parts (copies only it still holds): continue until the server says it is complete
+      let scan = p.object_scan, rounds = 0;
+      if (scan && !scan.complete) go.textContent = 'Purging…';
+      while (scan && !scan.complete && scan.next && rounds++ < 200) {
+        const q = (await post({ continue_after: scan.next })).purged;
+        for (const k of ['objects', 'object_only_trajectories', 'failed']) p[k] += q[k];
+        scan = q.object_scan;
+      }
+      trClose({ restore: false });
+      const n = p.trajectories + p.object_only_trajectories;
+      toast(`${n ? `Purged ${trNum(n)} trajectories and ${trNum(p.frames)} screenshots.` : 'Nothing matched: nothing was purged.'}${scan && !scan.complete ? ' Object storage was not fully checked: run the same purge again to finish.' : ''}`, 6000);
+      $('#trPrivacy').focus();
+      await loadTraining();
+    } catch (e) { go.textContent = 'Purge permanently'; err.textContent = e.message; err.hidden = false; check(); }
+  });
+}
+// live: a training admin purged something (here or in another tab): refresh what shows; an open preview of a purged
+// trajectory closes
+function trainingChanged(data) {
+  if (!TR.on) return;
+  let j = null; try { j = JSON.parse(data); } catch { return; }
+  const ids = Array.isArray(j?.trajectories) ? j.trajectories.filter((x) => typeof x === 'string') : [];
+  if (TR.open && ids.includes(TR.open)) { trClose(); announce('This trajectory was purged.'); toast('This trajectory was purged.'); }
+  if (S.view !== 'training') return;
+  clearTimeout(TR.reloadT);
+  TR.reloadT = setTimeout(() => loadTraining(), 300);
+}
+
+// ------------------------------------------------------------------ live push (GET /api/stream)
+// The server tells every open tab when a session it can read was deleted or changed. Without the stream (blocked,
+// over the per-person limit, signed out) the page falls back to polling: the Sessions list notices rows that went,
+// and an open session is checked every few seconds (a 404 clears it). Tabs of this browser also tell each other.
+const LIVE = {
+  es: null, ok: false, wait: 1000, timer: null,
+  bc: 'BroadcastChannel' in window ? new BroadcastChannel('activity-log') : null,
+  start() {
+    if (!('EventSource' in window) || this.es) return;
+    clearTimeout(this.timer);
+    const es = this.es = new EventSource('/api/stream');
+    es.addEventListener('open', () => { this.ok = true; this.wait = 1000; });
+    es.addEventListener('session.deleted', (e) => { const id = liveId(e.data); if (id) sessionGone(id, { why: 'remote' }); });
+    es.addEventListener('session.changed', (e) => { const id = liveId(e.data); if (id) sessionChanged(id); });
+    es.addEventListener('training.changed', (e) => trainingChanged(e.data));     // sent to training admins only
+    es.addEventListener('error', () => {
+      this.ok = false;
+      if (es.readyState !== EventSource.CLOSED) return;              // the browser reconnects by itself
+      es.close(); this.es = null;                                    // refused (401, 429, 5xx): try again later, backing off
+      this.timer = setTimeout(() => this.start(), this.wait);
+      this.wait = Math.min(this.wait * 2, 60_000);
+    });
+  },
+  tell(id) { try { this.bc?.postMessage({ type: 'session.deleted', id }); } catch { /* channel closed */ } },
+};
+LIVE.bc?.addEventListener('message', (e) => { const id = e.data?.type === 'session.deleted' ? liveId(JSON.stringify({ id: e.data.id })) : null; if (id) sessionGone(id, { why: 'remote' }); });
+function liveId(data) {
+  try { const j = JSON.parse(data); return typeof j?.id === 'string' && /^[\w-]{1,80}$/.test(j.id) ? j.id : null; } catch { return null; }
+}
+// renamed, shared or unshared, finished, or new: the list, and the open session's banner (a 404 now = we lost it)
+function sessionChanged(id) {
+  if (GONE.has(id)) return;
+  if (S.view === 'sessions' && !SS.renaming && !SS.shareOpen) loadSessions();
+  if (S.openSession !== id) return;
+  api(`/api/sessions/${id}`).then((s) => {
+    if (S.openSession !== id) return;
+    for (const x of [S.sessionMeta, ...(S.actions?.loaded ?? [])]) if (x?.id === id) { x.name = s.name; x.access = s.access; }
+    if (S.mode === 'session') setBanner();
+    renderSessionBanner();
+  }).catch(() => {});
+}
+
 // ------------------------------------------------------------------ installable app (PWA)
 if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/pwa-sw.js').catch(() => {});
@@ -2429,14 +2857,21 @@ if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) {
 
 // ------------------------------------------------------------------ boot
 { const q = new URLSearchParams(location.search).get('view'); if (q) localStorage.setItem('sp.view', q); }
+// (Training data only exists once the status says this person is a training admin: it is chosen then)
+TR.wanted = localStorage.getItem('sp.view') === 'training';
 S.view = ['actions', 'sessions', 'engagement', 'summary'].includes(localStorage.getItem('sp.view')) ? localStorage.getItem('sp.view') : 'timeline';
 setView(S.view, { load: false });       // what shows now; what's in it once the status says what's recording
 refreshStatus().then(() => {
+  if (TR.wanted && TR.on) setView('training');
+  TR.wanted = false;
   loadInitial();                         // (loads Actions too)
   if (S.view === 'sessions') loadSessions();
   if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
 });
-setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSessions && !document.hidden) loadActions(); }, 5000);
+setInterval(() => { if (S.view === 'actions' && S.mode === 'live' && !S.openSession && !document.hidden) loadActions(); }, 5000);
+setTimeout(() => LIVE.start(), 1000);
+// no live stream: check the open session is still there (net() clears it on a 404)
+setInterval(() => { if (!LIVE.ok && S.openSession && !document.hidden) net(`/api/sessions/${S.openSession}`, { method: 'HEAD' }).catch(() => {}); }, 5000);
 // Sessions: every 10 s, every 3.5 s while a session is still being finished after Stop (its badge, count and actions change)
 let sessTick = 0;
 setInterval(() => {

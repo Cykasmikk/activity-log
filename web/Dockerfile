@@ -53,12 +53,12 @@ RUN set -eu; \
 
 WORKDIR /app
 # only what this flavour runs: the shared UI, the shared API and the web server
-COPY --chown=1001:0 actions.mjs session-format.mjs features.mjs event-api.mjs ai-client.mjs ai-service.mjs ask-agent.mjs engage.mjs crop.mjs ./
+COPY --chown=1001:0 actions.mjs session-format.mjs features.mjs event-api.mjs ai-client.mjs ai-service.mjs ask-agent.mjs engage.mjs redact.mjs crop.mjs ./
 COPY --chown=1001:0 vendor/jpeg-js/ vendor/jpeg-js/
 COPY --chown=1001:0 viewer/index.html viewer/app.js viewer/patina-tokens.css viewer/patina-fonts.css viewer/style.css viewer/manifest.webmanifest viewer/pwa-sw.js viewer/
 COPY --chown=1001:0 viewer/fonts/ viewer/fonts/
 COPY --chown=1001:0 viewer/icons/icon-192.png viewer/icons/icon-512.png viewer/icons/maskable-512.png viewer/icons/icon.svg viewer/icons/
-COPY --chown=1001:0 web/server.mjs web/sqlite-db.mjs web/s3-store.mjs web/vision.mjs web/logger.mjs web/config.mjs web/auth.mjs web/signin.mjs web/
+COPY --chown=1001:0 web/server.mjs web/sqlite-db.mjs web/s3-store.mjs web/vb-crypto.mjs web/retention.mjs web/trajectory.mjs web/vision.mjs web/logger.mjs web/config.mjs web/auth.mjs web/signin.mjs web/live.mjs web/training-admin.mjs web/
 
 # OpenShift assigns a random UID in group 0: give group 0 the owner's rights (g=u). The code is then made
 # read-only for everyone, so the app can't modify itself even without readOnlyRootFilesystem; /data stays writable.

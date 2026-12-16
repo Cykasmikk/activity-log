@@ -1,16 +1,15 @@
 # Activity Log: web container
 
-The same Activity Log, served from a container and opened in any browser. It records what you
-**share** from the page (a screen, a window or a browser tab, picked in the browser's own share
-dialog). The page sends a picture whenever the view changes, the container reads its text, and
-everything shows up in the same Timeline, Actions and Sessions as the other versions.
-Settings › *What this version can do* lists the differences.
+Activity Log served from a container and opened in any browser (and installable as an app). It records what you
+**share** from the page (a screen, a window or a browser tab, picked in the browser's own share dialog). The page
+sends a picture whenever the view changes, the container reads its text, and everything shows up in the Timeline,
+Actions and Sessions. Settings › *What this version can do* lists what it can and can't do.
 
-For enterprise use it signs people in with PingIdentity, keeps each person's activity and sessions
-apart (sharing them read-only with PingIdentity security groups), keeps finished sessions durably in
-Oracle Object Storage, answers Kubernetes probes, writes JSON logs, shuts down cleanly and only sends
-activity to approved AI endpoints. Diagrams:
-[docs/architecture.md](../docs/architecture.md).
+For enterprise use it signs people in with PingIdentity, keeps each person's activity and sessions apart (sharing
+them read-only with PingIdentity security groups), keeps finished sessions durably and encrypted in S3-compatible
+object storage, deletes for good and tells every open tab at once, keeps a pseudonymous training dataset with its own
+admin screen and export API, answers Kubernetes probes, writes JSON logs, shuts down cleanly and only sends activity
+to approved AI endpoints. Diagrams: [docs/architecture.md](../docs/architecture.md).
 
 ## Run it on your machine
 
@@ -24,7 +23,8 @@ Open http://localhost:3050, choose **Start recording › Share and record…**, 
 Stop it from the page, or with the browser's own *Stop sharing* button.
 
 Data lives in the `activity-log-data` volume (`/data`): one SQLite file with your activity,
-screenshots and sessions. Raw activity is kept 30 days (`AL_KEEP_DAYS`); sessions until you delete them.
+screenshots, sessions and training data. Raw activity is kept 30 days (`AL_KEEP_DAYS`); sessions until you
+delete them (or `RETENTION_SESSIONS_DAYS`).
 
 Without Docker: `node web/server.mjs` (Node 22.23 or later; `tesseract` on the PATH for screen text).
 
@@ -93,7 +93,12 @@ OIDC details:
   and a user outside the required groups gets `403` (JSON for API clients, the *Access restricted* screen
   for browsers).
 - Signed-in browsers (`oidc`, `proxy`, and `basic` through the sign-in screen) see their name and
-  **Sign out** in the top bar; the server adds `account: { name, signOut, signIn }` to `/api/status` only for them.
+  **Sign out** in the top bar; the server adds `account: { name, signOut, signIn }` to `/api/status` only for them
+  (training admins also get `trainingAdmin: true`, identity exporters `trainingIdentity: true`).
+- The sealed session cookie keeps the groups that decide access: the duty groups (`OIDC_REQUIRED_GROUPS`,
+  `OIDC_ADMIN_GROUPS`, `TRAINING_ADMIN_GROUPS`, `TRAINING_IDENTITY_GROUPS`) first, then the data-holding groups. If it
+  would pass 3800 characters, holding groups are dropped from the end (a warning with counts only); if the duty groups
+  alone don't fit, the sign-in fails with a logged reason.
 
 The sign-in screen (`web/signin.mjs`, modes `oidc` and `basic`) is one self-contained page in the app's
 Patina look (Deep Teal, or Paper when the operating system is light), with a cut-corner region tag. It has no script and
@@ -155,29 +160,135 @@ Group membership is read from the token (or `OIDC_GROUPS_HEADER`) on every reque
 PingFederate apply at the next request. Downloaded `.json` / `.txt` files never include owner or sharing
 information.
 
-### Durable storage (Oracle Object Storage)
+### Durable storage (encrypted virtual buckets on S3-compatible object storage)
 
-Optional. With these set, ended, finalized and shared sessions and the screenshots they keep are copied to
-an Oracle Object Storage bucket through its **S3 Compatibility API**, and a fresh volume restores them
-(with owner and sharing) at start-up. SQLite stays the live store. The four marked *required* go
-together: set all or none.
+Optional. With these set, ended, finalized and shared sessions and the screenshots they keep are copied, encrypted,
+to one S3-compatible bucket per region (Oracle Object Storage's S3 Compatibility API or Ceph RGW), and a fresh volume
+restores them (with owner and sharing) at start-up. SQLite stays the live store. The four marked *required* go
+together, and with them the two `VB_*` keys: set all or none. Code: `web/s3-store.mjs` (SigV4 client, provider
+profiles) and `web/vb-crypto.mjs` (keys and envelope).
 
 | Variable | Default | |
 |---|---|---|
-| `S3_ENDPOINT` | *(empty)* | *Required.* `https://` origin of the region's S3 Compatibility endpoint (its private endpoint inside the corporate network); no path, user name or password. `http://` only for `localhost`. Link-local and cloud-metadata addresses are refused. |
+| `S3_PROVIDER` | `oracle` | `oracle` (Oracle Object Storage) or `ceph` (Ceph RGW): the provider profile |
+| `S3_ENDPOINT` | *(empty)* | *Required.* `https://` origin of the region's private S3 endpoint; no path, user name or password. `http://` only for `localhost`. Link-local and cloud-metadata addresses are refused. |
 | `S3_BUCKET` | *(empty)* | *Required.* Bucket name (3–63 of `a-z 0-9 . -`), one per region |
-| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | *(empty)* | *Required.* An OCI Customer Secret Key, from the secret store (ExternalSecret), never in the ConfigMap. Never logged. |
-| `S3_REGION` | `us-ashburn-1` locally, else `REGION` | The OCI region identifier requests are signed for (e.g. `us-ashburn-1`); a production region without it gets a warning |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | *(empty)* | *Required.* An OCI Customer Secret Key or a Ceph RGW user key, from the secret store (ExternalSecret), never in the ConfigMap. Never logged. |
+| `S3_REGION` | oracle: `us-ashburn-1` locally, else `REGION`; ceph: `default` | The region requests are signed for (OCI region identifier, or the RGW zonegroup) |
 | `S3_PREFIX` | `activity-log` | Key prefix inside the bucket |
-| `S3_FORCE_PATH_STYLE` | `1` | `1` = `https://endpoint/<bucket>/<key>` (what Oracle expects); `0` = virtual-hosted |
+| `S3_FORCE_PATH_STYLE` | `1` | `1` = `https://endpoint/<bucket>/<key>` (both providers); `0` = virtual-hosted |
+| `VB_MASTER_KEYS` | *(empty)* | *Required with S3.* Secret: `kid:base64(32 random bytes)`, comma-separated for rotation (kid: 1–32 of `a-z 0-9 -`; at most 16; `openssl rand -base64 32`). Never logged; the start-up summary shows kids only. |
+| `VB_ACTIVE_KID` | *(empty)* | *Required with S3.* The kid new objects are encrypted with (not secret). Every kid in `VB_MASTER_KEYS` stays readable. |
+| `VB_GROUP_PRIORITY` | *(empty)* | Comma-separated holding groups: an owner in several stores new sessions in the first one listed (default: the alphabetically first) |
+| `S3_MIGRATE_LEGACY` | `0` | `1` = run the one-time migration of the v0.1.0 plaintext layout again at this start (set it back to `0` afterwards) |
 
-How it talks to Oracle: every request is AWS SigV4 signed with a real `x-amz-content-sha256`; metadata
-travels as `x-amz-meta-owner`, `-visibility`, `-security-groups` and `-region` (stored by Oracle as
-`opc-meta-*`), all signed; object tagging (`x-amz-tagging`) is never used because Oracle doesn't support it.
-Keys are `<S3_PREFIX>/<REGION>/users/<name-slug>-<12 hex of sha256(sub)>/sessions/<id>/session.json` and
-`…/frames/<frame>.jpg`: no raw user id. Copies run in the background; if Object Storage is down, saves
-still succeed in SQLite and the copy is retried on the session's next save. Layout and flow:
-[docs/architecture.md §9](../docs/architecture.md#9-hybrid-storage-sqlite--oracle-object-storage).
+**Virtual buckets.** One physical bucket holds logically and cryptographically separate *virtual buckets*:
+`personal` (owners with no holding group), `g-<16 hex>` (one per data-holding group: the first 16 hex of a SHA-256 of
+the group name, so no group name appears in a key) and `training` (the training data below). A session's vb is chosen
+when it is created and never moves; who may read it is still decided by the store (`forActor`), and the server
+decrypts for every reader it allows. The vb never appears in API answers.
+
+**Keys and envelope.** Each vb's data key is `HKDF-SHA256(master key, salt "activity-log/vb/v1", info "<vb>|<kid>")`.
+Every object is an **ALVB v1** envelope: `"ALVB" | 0x01 | kid | 12-byte random nonce | AES-256-GCM ciphertext | tag`,
+with additional authenticated data binding it to its vb and full object key, so a copied or moved object fails to
+open. An object that does not open (unknown kid, tampered) is logged (vb, key, kid, reason; no content) and skipped.
+To rotate: add the new kid to the secret, switch `VB_ACTIVE_KID`, and keep old kids while objects written with them
+exist.
+
+**Keys in the bucket** (no raw user id, group name, `/` or `..` from user data):
+
+```
+<S3_PREFIX>/<REGION>/vb/<vb>/<slug>-<12 hex of sha256(sub)>/sessions/<id>/session.alvb
+<S3_PREFIX>/<REGION>/vb/<vb>/<slug>-<12 hex of sha256(sub)>/sessions/<id>/frames/<frame>.alvb
+<S3_PREFIX>/<REGION>/vb/training/trajectories/<ts-id>.jsonl.gz.alvb
+<S3_PREFIX>/<REGION>/vb/training/frames/<training image id>.jpg.alvb
+```
+
+Object metadata is only `x-amz-meta-al-kid` and `x-amz-meta-al-vb` (signed, ASCII); owner and sharing travel inside
+the envelope. Every request is SigV4 signed with a real `x-amz-content-sha256`; object tagging is never used. Copies
+run in the background; if object storage is down, saves still succeed in SQLite and the copy is retried.
+
+**Upgrading from v0.1.0.** At the first start with S3 on, the old plaintext layout (`.../users/<owner>/sessions/...`)
+is migrated **once**: each object is encrypted into the vb layout, read back and compared, and only then is the
+plaintext one deleted. A done marker in SQLite and (sealed) in the bucket stops later runs. Access is never taken from
+a legacy object: sessions SQLite does not already know arrive **private** and must be re-shared (the log names them).
+
+**SQLite at rest** is not encrypted by the app: the overlays put the volume on an encrypted ceph-csi RBD StorageClass
+(placeholder `ceph-rbd-encrypted`; LUKS, keys in the KMS).
+
+### Retention
+
+Swept at start-up and every 6 hours (`web/retention.mjs`); each deletion and each sweep writes an audit line with
+counts per virtual bucket, never content.
+
+| Variable | Default | |
+|---|---|---|
+| `RETENTION_SESSIONS_DAYS` | `0` | Days after a session ended before it is hard-deleted, through the same cascade and live push as a person deleting it (`0` = kept until someone deletes it). A session still recording is skipped; an imported one counts from its import. |
+| `RETENTION_TRAINING_DAYS` | `730` | Days training data is kept. Production regions must set it, at most `1825`. |
+| `RETENTION_TRAINING_FRAMES_DAYS` | `180` | Days the pictures in training data are kept (at most `RETENTION_TRAINING_DAYS`); the trajectories keep their text |
+
+### Deleting and live push
+
+`DELETE /api/sessions/<id>` (owner or admin) removes the session, its owner's activity and screenshots in its window
+(never anyone else's) and its object-storage copy, and writes
+`{ event: "audit", action: "session.delete", actor, session, vb, counts }`. `GET /api/stream` (Server-Sent Events,
+`web/live.mjs`) then tells exactly the open tabs whose person could read it: `session.deleted`, or `session.changed`
+when a session is renamed, shared, unshared, finished or new. Messages carry only the session id. At most 6 streams
+per person (then `429` and polling), a heartbeat every 25 s, and each stream ends after 10 minutes so the browser
+reconnects through sign-in again. Without the stream the page polls, and a `404` for an open session clears it.
+
+### Training data
+
+Every recording also becomes one training trajectory (`web/trajectory.mjs`, schema `al-trajectory/1`, gzip JSON
+Lines: a header, one record per picture with its text, one record per step). The steps are inferred by the vision
+model from before/after pictures and marked `source: "vision-inferred"`; at Stop one text-only model call infers the
+task, its episodes and the outcome. Text is redacted at capture (`redact.mjs`). Operators are pseudonyms
+(`op-<16 hex>`), trajectories `ts-<24 hex>`; the sign-in id and session id stay only in SQLite. Deleting a session
+does not delete its trajectory; retention does. While training is on, `/api/status` carries
+`training: { enabled: true, notice }` and the start menu shows the notice before recording.
+
+| Variable | Default | |
+|---|---|---|
+| `TRAINING_ENABLED` | `1` | `0` turns the whole pipeline off (no trajectories, no training pictures, no notice) |
+| `TRAINING_CAPTURE_FRAMES` | `1` | Keep every picture the page sends for training, whatever *Keep screenshots* says |
+| `TRAINING_PSEUDONYM_KEY` | *(empty)* | Secret: base64 of 32+ random bytes. Required in production regions while training is on; locally a random per-install key kept in the database. |
+| `TRAINING_ADMIN_GROUPS` | *(empty)* | Ping groups whose members may see, export and purge training data (`oidc` / `proxy`). `OIDC_ADMIN_GROUPS` alone never grants it. Required in production regions while training is on. |
+| `TRAINING_IDENTITY_GROUPS` | *(empty)* | Training admins also in one of these may export identities (sign-in id, name, session id; audited). Empty = nobody. |
+| `TRAINING_ADMIN_LOCAL` | `0` | `1` = training admin for the single-user modes on this machine (development only; refused in production regions) |
+| `TRAINING_EXPORT_MAX_BYTES` | `2147483648` | Most one export may stream, uncompressed (1 MiB to 64 GiB) |
+
+**The admin API** (`web/training-admin.mjs`), under `/api/admin/training`. Anyone who is not a training admin gets the
+same `404` as an unknown route (and the *Training data* view is never built for them: it appears only when
+`/api/status` says `account.trainingAdmin: true`).
+
+| Route | Answer |
+|---|---|
+| `GET /summary?since&until&operator&outcome` | totals (trajectories, steps, frames, images, bytes), last 7 days, by day, operator and outcome |
+| `GET /trajectories?since&until&operator&outcome&cursor&limit` | trajectory headers, newest first, `limit` ≤ 200, stable `next_cursor` |
+| `GET /trajectories/<ts-id>?offset&limit` | one trajectory: header, frame records, steps (pages of ≤ 500) |
+| `GET /trajectories/<ts-id>/frames/<n>.jpg` | frame n's training image (`private, no-store`, `nosniff`) |
+| `GET /export?format&frames&identity&since&until&operator&outcome&cursor&limit[&dry_run=1]` | streamed gzip JSON Lines (below); `dry_run=1` answers an estimate |
+| `DELETE /trajectories/<ts-id>` | purge one: SQLite rows, training images and objects |
+| `POST /purge {operator_sub \| operator \| session_id, reason, continue_after?}` | privacy purge of every match, object-only copies included; `reason` (1–500 characters) is required and audited. A long object-storage scan answers `object_scan.complete: false` with `next`: send it back as `continue_after`. |
+
+- **Export formats.** `format=raw`: the stored `al-trajectory/1` records, trajectory after trajectory.
+  `format=chat`: one OpenAI-compatible chat fine-tuning example per step (system prompt, the task, the last actions
+  and the screen's text and picture, then the action as one tool call, with the 11 tool schemas). `frames=none` (text
+  only), `refs` (links to the frame route) or `inline` (base64 data URLs). The last line is always
+  `{"record":"export_end",...,"next_cursor":...}`: pass `next_cursor` as `cursor` to resume. An export stops at a
+  trajectory boundary past `TRAINING_EXPORT_MAX_BYTES` (`truncated: true`), or answers `413` if the first trajectory
+  alone is over it. Streaming waits for the client: one trajectory in memory at a time.
+- **Limits.** At most 2 exports at a time per person (`429`, `Retry-After: 30`); at most 2 trajectories parsed at once
+  on the server. Unknown or repeated query parameters are refused (`400`).
+- **Who may call.** Signed-in browsers must call from the app itself (`Sec-Fetch-Site: same-origin`, or `none` for an
+  address typed in): a link or image on another site gets `403`. State-changing calls need `X-SP-Viewer: 1`. API
+  clients may use `Authorization: Bearer <JWT>` with a training admin group in its `groups` claim, to read and export
+  only (purges are for signed-in people).
+- **Identity.** `identity=true` needs `TRAINING_IDENTITY_GROUPS` as well (else `403`) and adds the sign-in id, name and
+  session id; it is audited at warn level when it starts and when it ends.
+- **Audit.** Every summary, list, preview, frame read, export, purge and refusal writes
+  `{ event: "audit", action: "training.*", actor, route, filters, counts, bytes, identity, requestId }`; never content.
+  Purges send `training.changed` to training admins' open tabs only.
 
 ## Operating it
 
@@ -186,7 +297,7 @@ still succeed in SQLite and the copy is retried on the session's next save. Layo
 | Path | Meaning | Answer |
 |---|---|---|
 | `GET /healthz` | Liveness: the process is serving | `200 {"ok":true,"region":"east"}` |
-| `GET /readyz` | Readiness: SQLite answers `SELECT 1`, OIDC discovery and keys are loaded, not shutting down, and (when S3 is on) the bucket answers a signed `HEAD` (cached 5 s) | `200 {"ok":true,"region":…,"checks":{"db":true,"auth":true,"s3":true,"draining":false}}` (`s3` only when configured), else `503` |
+| `GET /readyz` | Readiness: SQLite answers `SELECT 1`, OIDC discovery and keys are loaded, not shutting down, and (when S3 is on) the bucket answers a signed `HEAD` (cached 5 s) and the active encryption key is loaded | `200 {"ok":true,"region":…,"checks":{"db":true,"auth":true,"s3":true,"keys":true,"draining":false}}` (`s3` and `keys` only when configured), else `503` |
 
 The image's `HEALTHCHECK` calls `/healthz` on `AL_PORT`.
 
@@ -239,16 +350,17 @@ SBOM) and pushed to Harbor with an immutable short-commit tag (see `.gitlab-ci.y
 ## Deploy to the three regions
 
 `deploy/k8s/base` holds everything common: ServiceAccount (no token), ConfigMap, ExternalSecret
-(`OIDC_CLIENT_SECRET`, `AL_SESSION_SECRET`, `AI_API_KEY`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` from
-the `corp-secret-store` ClusterSecretStore), a one-replica StatefulSet with a 20 Gi ReadWriteOnce volume (SQLite has one
+(`OIDC_CLIENT_SECRET`, `AL_SESSION_SECRET`, `AI_API_KEY`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`,
+`VB_MASTER_KEYS`, `TRAINING_PSEUDONYM_KEY` from the `corp-secret-store` ClusterSecretStore), a one-replica StatefulSet with a 20 Gi ReadWriteOnce volume (SQLite has one
 writer), Service, PodDisruptionBudget, default-deny NetworkPolicies, and Istio v1 resources
 (PeerAuthentication STRICT, AuthorizationPolicy, VirtualService, DestinationRule with `ISTIO_MUTUAL`).
 
 `deploy/k8s/overlays/{east,central,west}` set the regional values: `REGION`, `AL_HOSTS`, the OIDC
-client and redirect URI, the regional LiteLLM URL and `AI_ALLOWED_HOSTS`, the region's Object Storage
-`S3_ENDPOINT`, `S3_BUCKET` and `S3_REGION`, the VirtualService host, secret paths
-(`activity-log/<region>/{oidc,session,litellm,objectstorage}`), egress CIDRs (PingFederate, LiteLLM and
-Object Storage, HTTPS only) and the image tag. The security-group settings (`SECURITY_GROUP_PREFIX`,
+client and redirect URI, the regional LiteLLM URL and `AI_ALLOWED_HOSTS`, the region's object storage
+(`S3_PROVIDER`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`), `VB_ACTIVE_KID`, the `RETENTION_*` days,
+`TRAINING_ADMIN_GROUPS`, the VirtualService host, secret paths
+(`activity-log/<region>/{oidc,session,litellm,objectstorage,vbkeys,training}`), egress CIDRs (PingFederate,
+LiteLLM and object storage, HTTPS only), the encrypted storage class of the SQLite volume and the image tag. The security-group settings (`SECURITY_GROUP_PREFIX`,
 `SECURITY_GROUPS`, `OIDC_ADMIN_GROUPS`) are in the base ConfigMap with placeholder group names. Each has an optional OpenShift Route. For VKS/VCF,
 enable `../../components/vks` in the overlay (it sets UID, GID and fsGroup 1001, which OpenShift
 otherwise assigns).
@@ -265,9 +377,10 @@ Object Storage endpoints and buckets, group names and secret paths need real val
 
 ## Privacy
 
-Everything stays in the container's volume, and, when Object Storage is configured, in the region's
-own bucket (finished and shared sessions with their kept screenshots). Pictures are read inside the
-container (tesseract).
+Everything stays in the container's volume, and, when object storage is configured, encrypted in the region's
+own bucket (finished and shared sessions with their kept screenshots, and the training data). Pictures are read
+inside the container (tesseract). While training is on, every recording also feeds the training dataset (redacted,
+pseudonymous, kept until `RETENTION_TRAINING_DAYS`, even if the session is deleted), and the start menu says so.
 With an AI model connected, the screen reader, Engagement, AI summary and Ask AI send what they
 need (shared pictures, action lines, screen text) to that model, and nothing anywhere else. In a
 production region the egress policy limits that model to the approved endpoints. Anything visible

@@ -1,0 +1,301 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "div",
+   "cls": "help picker",
+   "box": "0,0,620,619",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|16px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-head",
+   "box": "0,0,620,91",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|20px 24px 16px|16px 16px 0px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "box": "24,20,439,55",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "h2",
+   "id": "helpTitle",
+   "text": "How much space sessions use",
+   "box": "24,20,439,32",
+   "style": "26px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "text": "Estimates for one hour of recording. Your own numbers depend on what’s on screen.",
+   "box": "24,56,439,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "id": "helpClose",
+   "cls": "icon-btn",
+   "attrs": "aria-label=Close",
+   "box": "568,20,28,28",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "574,26,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-x",
+   "box": "578,30,9,9",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-body",
+   "box": "0,91,620,470",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|18px 24px 24px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "table",
+   "cls": "help-table",
+   "box": "24,109,572,264",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "thead",
+   "box": "24,109,572,23",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "box": "24,109,572,23",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "th",
+   "text": "What’s saved",
+   "box": "24,109,396,23",
+   "style": "11px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px 0px 6px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "th",
+   "text": "Per hour",
+   "box": "420,109,176,23",
+   "style": "11px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px 0px 6px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "tbody",
+   "box": "24,132,572,241",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "box": "24,132,572,54",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "box": "24,132,396,54",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "b",
+   "text": "Session log only",
+   "box": "24,141,92,16",
+   "style": "13px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "text": "(.json + .txt; the default)",
+   "box": "119,142,113,15",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "50–70 KB",
+   "box": "420,132,176,54",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "text": "busy hour: up to ~300 KB",
+   "box": "420,160,176,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "cls": "sep",
+   "box": "24,186,572,41",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "With on",
+   "box": "24,186,572,41",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|14px 0px 8px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "b",
+   "text": "Keep screenshots",
+   "box": "50,201,93,15",
+   "style": "12px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "box": "24,227,572,37",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "Quiet — reading one page or one chat",
+   "box": "24,227,396,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "5–8 MB",
+   "box": "420,227,176,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "box": "24,263,572,37",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "Normal mixed use",
+   "box": "24,263,396,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "10–18 MB",
+   "box": "420,263,176,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "box": "24,300,572,37",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "Busy — lots of tab switching and scrolling",
+   "box": "24,300,396,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "20–25 MB",
+   "box": "420,300,176,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "tr",
+   "box": "24,336,572,37",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "Most a single session can use (3,000 screenshots)",
+   "box": "24,336,396,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "td",
+   "text": "about 200 MB",
+   "box": "420,336,176,37",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|8px 0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "ul",
+   "cls": "help-notes",
+   "box": "24,387,572,105",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 0px 0px 18px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "text": "Each screenshot is about 70 KB. A repeat of the same window showing the same text within a minute isn’t saved again, so a still screen costs almost nothing.",
+   "box": "42,387,554,39",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "text": "Long AI replies are stored in full, which is what makes a busy hour’s log bigger.",
+   "box": "42,430,554,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "li",
+   "text": "Screenshots show whatever was on screen, including private messages. They stay on this PC and are included in the .json you share.",
+   "box": "42,453,554,39",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "b",
+   "text": "not",
+   "box": "573,454,18,16",
+   "style": "12.5px|700|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "picker-foot",
+   "box": "0,561,620,58",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|12px 24px|0px 0px 16px 16px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "id": "helpOk",
+   "cls": "btn btn-primary",
+   "text": "Got it",
+   "box": "537,573,59,34",
+   "style": "13px|600|rgb(1, 37, 37)|rgb(241, 235, 222)|rgb(1, 37, 37)|0px 14px|4px 4px 8px"
+  }
+ ],
+ "needs": []
+}

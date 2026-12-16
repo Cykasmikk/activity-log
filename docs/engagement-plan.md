@@ -1,6 +1,7 @@
 # Engagement + AI Summary tabs: agreed design (2026-12-10)
 
-Two new tabs next to Timeline | Actions | Sessions, in every flavour (PARITY.md applies).
+Two new tabs next to Timeline | Actions | Sessions, in every flavour (PARITY.md applies). Since 0.2.0 the web
+container is the only flavour; the Windows app and extension notes below are history (tag `archive/multi-flavour`).
 
 ## Model
 - Every flavour connects to an OpenAI-compatible endpoint: LiteLLM in production (vLLM behind it),

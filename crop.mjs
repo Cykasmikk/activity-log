@@ -1,6 +1,6 @@
 // Cut a profile picture out of a screenshot: crop a box (fractions of the picture) and scale it to
-// a small square JPEG. Pure JavaScript (vendored jpeg-js, BSD licence), so the Windows app and the
-// web container need no image tools. The extension uses the browser's own canvas instead.
+// a small square JPEG. Pure JavaScript (vendored jpeg-js, BSD licence), so the web container needs no
+// image tools. Node-only (createRequire): web/server.mjs passes it to the shared API as `crop`.
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);

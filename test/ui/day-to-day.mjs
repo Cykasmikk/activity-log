@@ -131,7 +131,7 @@ try {
     await p.waitForFunction(() => /Viewing session “Case A”/.test($('#banner').textContent), null, { timeout: 10000 });
     await view('sessions');
     await row('Case A').getByRole('button', { name: /^Delete Case A/ }).click();
-    await p.waitForFunction(() => !S.openSessions && S.mode === 'live', null, { timeout: 10000 });
+    await p.waitForFunction(() => !S.openSession && S.mode === 'live', null, { timeout: 10000 });
     ok(await p.locator('.sess', { hasText: 'Case A' }).count() === 0 || !!(await until(async () => (await p.locator('.sess', { hasText: 'Case A' }).count()) === 0)), '2. Delete: the row is gone');
     await view('timeline');
     const banner = await p.evaluate(() => ({ hidden: $('#banner').hidden, text: $('#banner').textContent, sess: $('#sessionBanner').hidden }));
@@ -162,7 +162,7 @@ try {
     ok(/Renamed Case/.test(tl) && !/Case B/.test(tl), `3. Timeline banner says the new name (${tl.trim()})`);
     ok(/Renamed Case/.test(ac) && !/Case B/.test(ac), `3. Actions banner says the new name (${ac.trim()})`);
     await p.click('#sessionBack');
-    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    await p.waitForFunction(() => !S.openSession && S.mode === 'live');
   }
 
   // ======================================================================= 4. app filter + screenshot drawer don't carry over
@@ -192,7 +192,7 @@ try {
     ok(await p.evaluate(() => S.app === null && localStorage.getItem('sp.app') === null) && shown === FX.actions.length,
       `4. open a session: the old app filter is cleared, all its actions show (${shown}/${FX.actions.length})`);
     await p.click('#sessionBack');
-    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    await p.waitForFunction(() => !S.openSession && S.mode === 'live');
   }
 
   // ======================================================================= 5. dismiss + split → export → delete → import
@@ -236,26 +236,26 @@ try {
     const btn = p.locator('#engBody button.t').filter({ hasText: await p.evaluate((t) => fmtTime(Date.parse(t)), target.time) }).first();
     await btn.click();
     await p.waitForSelector('#actionList li.act-row.flash', { timeout: 10000 });
-    const hit = await p.evaluate(() => { const li = $('#actionList li.flash'); return { time: li.dataset.time, focused: document.activeElement === li, view: S.view, open: S.openSessions }; });
+    const hit = await p.evaluate(() => { const li = $('#actionList li.flash'); return { time: li.dataset.time, focused: document.activeElement === li, view: S.view, open: S.openSession }; });
     const dt = Math.abs(Date.parse(hit.time) - Date.parse(target.time));
-    ok(hit.view === 'actions' && hit.open?.length === 1 && dt <= 120_000 && hit.focused, `7. Show in Actions: Actions for that session, the nearest row flashed and focused (${Math.round(dt / 1000)} s away)`);
-    // several sessions open: the selection is kept
+    ok(hit.view === 'actions' && typeof hit.open === 'string' && dt <= 120_000 && hit.focused, `7. Show in Actions: Actions for that session, the nearest row flashed and focused (${Math.round(dt / 1000)} s away)`);
+    // another session open: Show in Actions stays in that one session (never two at once)
     await view('sessions');
-    for (const n of ['Case C', 'Case D']) await p.getByRole('checkbox', { name: `Select ${n}`, exact: true }).check();
-    await p.click('#openSelBtn');
-    await p.waitForFunction(() => S.openSessions?.length === 2 && S.actions?.loaded, null, { timeout: 10000 });
+    await p.getByRole('button', { name: 'Open Case D', exact: true }).click();
+    await p.waitForFunction(() => S.openSession && S.actions?.loaded, null, { timeout: 10000 });
+    const openId = await p.evaluate(() => S.openSession);
     await view('engagement');
     await p.waitForFunction(() => EG.data?.engagements?.length, null, { timeout: 10000 });
     await p.locator('#engBody button.t').first().click();
     await p.waitForSelector('#actionList li.act-row.flash', { timeout: 10000 });
-    ok(await p.evaluate(() => S.openSessions?.length === 2), '7. Show in Actions with two sessions open: both stay open');
+    ok(await p.evaluate((id) => S.openSession === id && S.actions?.loaded?.length === 1 && S.actions.loaded[0].id === id, openId), '7. Show in Actions with another session open: that one session stays open, alone');
     // far from every action: says so instead of flashing something unrelated
     await view('engagement');
     await p.evaluate(() => jumpTo('2001-01-01T00:00:00Z'));
     await p.waitForFunction(() => /outside the current range/.test($('#toast')?.textContent ?? document.body.textContent), null, { timeout: 10000 });
     ok(await p.evaluate(() => S.jumpTo == null), '7. a time outside the loaded range: “Action is outside the current range”, nothing flashed');
     await p.click('#sessionBack');
-    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    await p.waitForFunction(() => !S.openSession && S.mode === 'live');
   }
 
   // ======================================================================= 6. connect / disconnect the AI
@@ -393,7 +393,7 @@ try {
       `10. Engagement: the people found so far show, with a clear “still building” notice (${inline})`);
     await view('actions');
     await p.click('#sessionBack');
-    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    await p.waitForFunction(() => !S.openSession && S.mode === 'live');
     // WCAG AA in every theme: the banner, the pill's text and the Sessions badge
     await p.evaluate(() => refreshStatus());
     await view('sessions');
@@ -530,7 +530,7 @@ try {
     ok(await p.locator('#engBody .person.is-group').count() === 2 && await p.textContent('#engCount') === ui.count, '11. after import: the same group chats and count');
     await view('actions');
     await p.click('#sessionBack');
-    await p.waitForFunction(() => !S.openSessions && S.mode === 'live');
+    await p.waitForFunction(() => !S.openSession && S.mode === 'live');
     ok(errors.length + consoleErrors.length === before, `11. no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
   }
 

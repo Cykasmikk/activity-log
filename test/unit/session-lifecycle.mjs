@@ -1,0 +1,522 @@
+// Session lifecycle: strict single-session data, hard delete cascade, live push to every tab.
+//   node test/unit/session-lifecycle.mjs
+// (a) web/sqlite-db.mjs deleteSession(): removes exactly the owner's rows in the session's window (events incl. screen
+//     rows, frames, session_frames, the session), never another user's overlapping events, nothing outside the window,
+//     nothing for an imported session's window; 403 read-only / 404 unreadable / 409 still recording; Object Storage
+//     delete queued.
+// (b) web/live.mjs: audience (owner, shared-group member, admin; never an unrelated user), per-person cap, heartbeat,
+//     clean-up on disconnect, closeAll.
+// (c) ask-agent.mjs sessionSource(): Ask AI about an open session sees only that session.
+// (d) web/server.mjs end to end (proxy and none sign-in): GET /api/stream (event-stream, no-store, 401 without sign-in,
+//     429 over the cap), session.deleted / session.changed only to readers, audit log line without content, 409 while
+//     recording, strict per-session routes (frames, /api/actions?session=, /api/feed refuses session=), Ask scope,
+//     streams closed by graceful shutdown.
+// (e) [C3] delete right after Stop: 409 "this session is still being finished" while the recorder drains (owner, admin,
+//     retention), activity recorded into a deleted window afterwards is dropped.
+// Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
+import { openDb } from '../../web/sqlite-db.mjs';
+import { createLiveHub, liveActor, LOCAL_ACTOR } from '../../web/live.mjs';
+import crypto from 'node:crypto';
+import { startMockIdp } from '../lib/mock-idp.mjs';
+import { loadConfig } from '../../web/config.mjs';
+import { startServer } from '../../web/server.mjs';
+import { sessionSource, createAskAgent } from '../../ask-agent.mjs';
+import { STATE_DEFAULTS, createEventApi } from '../../event-api.mjs';
+
+let failed = 0;
+const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'al-lifecycle-'));
+const cleanups = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
+const iso = (ms) => new Date(ms).toISOString();
+const jpeg = (tag) => new Blob([Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag)])], { type: 'image/jpeg' });
+
+try {
+  // ======================================================================= (a) delete cascade in the store
+  {
+    const deletes = [];
+    const fakeS3 = { saveSession: async () => {}, deleteSession: async (owner, id, frames) => { deletes.push({ owner, id, frames }); }, loadFrame: async () => null };
+    const db = openDb(path.join(TMP, 'a.sqlite'), { s3: fakeS3 });
+    cleanups.push(() => db.close());
+    const ALICE = { sub: 'alice', name: 'Alice', holdingGroups: ['al-holding-alpha'], admin: false };
+    const BOB = { sub: 'bob', name: 'Bob', holdingGroups: ['al-holding-alpha'], admin: false };
+    const CHARLIE = { sub: 'charlie', name: 'Charlie', holdingGroups: ['al-holding-beta'], admin: false };
+    const ADMIN = { sub: 'auditor', name: 'Auditor', holdingGroups: [], admin: true };
+    const a = db.forActor(ALICE), b = db.forActor(BOB), c = db.forActor(CHARLIE), adm = db.forActor(ADMIN);
+    const T0 = Date.parse('2026-12-01T01:00:00.000Z');
+    // Alice: before, inside (incl. two screen rows with frames) and after the session's window
+    await a.put('events', { id: 'a-before', time: iso(T0 - 60_000), app: 'Chrome', action: 'click', element: 'before' });
+    await a.put('events', { id: 'a-in-1', time: iso(T0 + 1_000), app: 'Chrome', action: 'click', element: 'inside' });
+    await a.put('frames', { id: 9001, time: iso(T0 + 2_000), blob: jpeg('A1') });
+    await a.put('events', { id: 'a-in-2', time: iso(T0 + 2_000), app: 'Chrome', kind: 'screen', text: 'secret on screen', frame: 9001 });
+    await a.put('frames', { id: 9002, time: iso(T0 + 3_000), blob: jpeg('A2') });
+    await a.put('events', { id: 'a-in-3', time: iso(T0 + 3_000), app: 'Chrome', kind: 'screen', text: 'unsaved picture row', frame: 9002 });
+    await a.put('events', { id: 'a-after', time: iso(T0 + 120_000), app: 'Chrome', action: 'click', element: 'after' });
+    // Bob's own activity overlaps Alice's window exactly
+    await b.put('events', { id: 'b-in', time: iso(T0 + 1_500), app: 'Edge', action: 'click', element: 'bob inside' });
+    await b.put('frames', { id: 9101, time: iso(T0 + 1_500), blob: jpeg('B1') });
+    await b.put('events', { id: 'b-in-screen', time: iso(T0 + 1_600), app: 'Edge', kind: 'screen', text: 'bob screen', frame: 9101 });
+    const SA = { format: 'activity-log-session', version: 2, id: '2026-12-01_1200', name: 'Alice case', started_at: iso(T0), ended_at: iso(T0 + 60_000), screenshots: true,
+      actions: [{ time: iso(T0 + 1_000), app: 'Chrome', action: 'clicked', summary: 'Clicked inside' }],
+      captures: [{ time: iso(T0 + 2_000), app: 'Chrome', frame: 9001, file: '9001.jpg', text: 'secret on screen' }] };
+    await a.put('sessions', SA);
+    await a.updateSharing(SA.id, ['al-holding-alpha']);
+    await db.flushS3();
+
+    ok(await rejects(b.deleteSession(SA.id)).then((e) => e?.status === 403), 'delete: a shared-group member (read-only) gets 403');
+    ok(await c.deleteSession(SA.id) === undefined, 'delete: someone it is not shared with gets nothing (404, no hint it exists)');
+    ok(!!(await a.get('sessions', SA.id)), 'delete: refused attempts change nothing');
+    // still recording: the owner's recording state names it
+    db.forActor(ALICE).setState(STATE_DEFAULTS, { recording: true, current: SA.id });
+    ok(await rejects(adm.deleteSession(SA.id)).then((e) => e?.status === 409), 'delete: 409 while the owner is still recording it (even for an admin)');
+    db.forActor(ALICE).setState(STATE_DEFAULTS, { recording: false, current: null });
+
+    const r = await a.deleteSession(SA.id);
+    const ids = async (v) => (await v.all('events')).map((e) => e.id).sort();
+    ok(r && r.counts.events === 3 && r.counts.frames === 2, `delete: counts the owner's rows it removed (${JSON.stringify(r?.counts)})`);
+    ok(JSON.stringify(await ids(a)) === JSON.stringify(['a-after', 'a-before']), 'delete: the owner\'s events in the window (incl. screen rows) are gone; before/after stay');
+    ok(JSON.stringify(await ids(b)) === JSON.stringify(['b-in', 'b-in-screen']), 'delete: another user\'s events overlapping the window stay');
+    ok(!(await a.get('frames', 9001)) && !(await a.get('frames', 9002)), 'delete: the session\'s saved frame and the window\'s screen-row frame are gone');
+    ok(!!(await b.get('frames', 9101)), 'delete: another user\'s frame in the window stays');
+    ok(await a.get('sessions', SA.id) === undefined && await adm.get('sessions', SA.id) === undefined, 'delete: the session row is gone for everyone');
+    ok(r.audience?.owner === 'alice' && r.audience.visibility === 'group' && r.audience.shared_groups.join() === 'al-holding-alpha',
+      'delete: answers who could read it (owner, visibility, groups), taken before the row went');
+    ok(!JSON.stringify(r).includes('secret on screen') && !JSON.stringify(r).includes('Alice case'), 'delete: the answer carries no session content');
+    await db.flushS3();
+    ok(deletes.length === 1 && deletes[0].owner === 'alice' && deletes[0].id === SA.id && deletes[0].frames.includes(9001), 'delete: the Object Storage copy is queued for deletion (owner folder, its frames)');
+    ok(await a.deleteSession(SA.id) === undefined, 'delete: deleting again finds nothing (404)');
+    // [C3] activity stamped inside the deleted window that arrives afterwards (a screen reader still reading the last
+    // pictures) is dropped: nothing of the deleted session comes back. Outside the window, and other people's, is kept.
+    await a.put('events', { id: 'a-late', time: iso(T0 + 4_000), app: 'Chrome', action: 'click', element: 'read after the delete' });
+    await a.put('events', { id: 'a-next', time: iso(T0 + 61_000), app: 'Chrome', action: 'click', element: 'the next recording' });
+    await b.put('events', { id: 'b-late', time: iso(T0 + 4_000), app: 'Edge', action: 'click', element: 'bob' });
+    ok(!(await ids(a)).includes('a-late') && (await ids(a)).includes('a-next') && (await ids(b)).includes('b-late'),
+      '[C3] delete: the owner\'s activity recorded into the deleted window afterwards is dropped; after the window and other people\'s is kept');
+    await b.del('events', 'b-late'); await a.del('events', 'a-next');            // (the checks below count the rows as they were)
+    // [C3] while its owner's runtime is still finishing it after Stop, nobody can delete it (the owner, an admin, retention)
+    const SF = { format: 'activity-log-session', version: 2, id: '2026-12-01_1205', name: 'Finishing', started_at: iso(T0 + 400_000), ended_at: iso(T0 + 460_000), actions: [] };
+    await a.put('sessions', SF);
+    db.setFinishingCheck((owner, id) => owner === 'alice' && id === SF.id);
+    const fin = await rejects(adm.deleteSession(SF.id));
+    ok(fin?.status === 409 && fin.message === 'this session is still being finished' && !!(await a.get('sessions', SF.id)), '[C3] delete: 409 "still being finished" while its owner\'s runtime finishes it (even for an admin)');
+    db.setFinishingCheck(null);
+    ok((await a.deleteSession(SF.id))?.counts, '[C3] delete: once finished it deletes');
+
+    // an imported session: nobody's live activity belongs to it, even inside its window
+    await a.put('events', { id: 'a-live', time: iso(T0 + 200_000), app: 'Chrome', action: 'click', element: 'live' });
+    const IMP = { format: 'activity-log-session', version: 2, id: '2026-12-01_1203', name: 'Imported', imported: true, started_at: iso(T0 + 190_000), ended_at: iso(T0 + 210_000), actions: [] };
+    await a.put('sessions', IMP);
+    const ri = await a.deleteSession(IMP.id);
+    ok(ri?.counts.events === 0 && (await ids(a)).includes('a-live'), 'delete: an imported session takes none of the owner\'s live activity in its window');
+
+    // an admin deletes Bob's session: Bob's rows go, the admin's own overlapping rows stay
+    await adm.put('events', { id: 'adm-in', time: iso(T0 + 1_700), app: 'Admin', action: 'click' });
+    const SB = { format: 'activity-log-session', version: 2, id: '2026-12-01_1201', name: 'Bob case', started_at: iso(T0), ended_at: iso(T0 + 60_000), actions: [] };
+    await b.put('sessions', SB);
+    const rb = await adm.deleteSession(SB.id);
+    ok(rb?.counts.events === 2 && (await ids(b)).length === 0 && (await ids(adm)).includes('adm-in'), 'delete by an admin: the owner\'s rows go, never the admin\'s own');
+
+    // single-user store (none/basic): the same cascade, owner "local"
+    const one = openDb(path.join(TMP, 'one.sqlite'));
+    cleanups.push(() => one.close());
+    await one.put('events', { id: 'l-in', time: iso(T0 + 1_000), app: 'Chrome', action: 'click' });
+    await one.put('events', { id: 'l-out', time: iso(T0 + 120_000), app: 'Chrome', action: 'click' });
+    await one.put('sessions', { ...SA, id: 'local-1', captures: [] });
+    const rl = await one.deleteSession('local-1');
+    ok(rl?.counts.events === 1 && (await one.all('events')).map((e) => e.id).join() === 'l-out' && rl.audience.owner === 'local', 'single-user store: same cascade, audience is the local owner');
+  }
+
+  // ======================================================================= (b) live hub
+  {
+    const fakeRes = () => {
+      const r = new EventEmitter();
+      Object.assign(r, { chunks: [], status: null, headers: null, ended: false,
+        writeHead(s, h) { this.status = s; this.headers = h; }, write(t) { this.chunks.push(String(t)); return true; }, end() { this.ended = true; this.emit('close'); } });
+      r.text = () => r.chunks.join('');
+      return r;
+    };
+    const hub = createLiveHub({ maxPerActor: 3, heartbeatMs: 30 });
+    const alice = fakeRes(), bob = fakeRes(), charlie = fakeRes(), admin = fakeRes();
+    hub.open(alice, { sub: 'alice', holdingGroups: ['al-holding-alpha'] });
+    hub.open(bob, { sub: 'bob', holdingGroups: ['al-holding-alpha'] });
+    hub.open(charlie, { sub: 'charlie', holdingGroups: ['al-holding-beta'] });
+    hub.open(admin, { sub: 'auditor', admin: true });
+    ok(alice.status === 200 && alice.headers['Content-Type'].startsWith('text/event-stream') && alice.headers['Cache-Control'] === 'no-store', 'hub: answers text/event-stream with Cache-Control no-store');
+    const row = { owner: 'alice', visibility: 'group', shared_groups: ['al-holding-alpha'] };
+    const n = hub.publish('session.deleted', { id: 'S1' }, row);
+    const got = (r) => /event: session\.deleted\ndata: \{"id":"S1"\}/.test(r.text());
+    ok(n === 3 && got(alice) && got(bob) && got(admin), 'hub audience: owner, shared-group member and admin receive session.deleted');
+    ok(!/S1/.test(charlie.text()), 'hub audience: an unrelated user receives nothing about it');
+    hub.publish('session.changed', { id: 'S2' }, { owner: 'alice', visibility: 'private', shared_groups: [] });
+    ok(/S2/.test(alice.text()) && !/S2/.test(bob.text()) && /S2/.test(admin.text()), 'hub audience: a private session reaches only its owner (and admins)');
+    hub.publish('session.changed', { id: 'S3' }, [{ owner: 'alice', visibility: 'group', shared_groups: ['al-holding-alpha'] }, { owner: 'alice', visibility: 'private', shared_groups: [] }]);
+    ok(/S3/.test(bob.text()), 'hub audience: unsharing still tells those who could read it before (they then lose it)');
+    ok(hub.open(fakeRes(), { sub: 'alice' }) && hub.open(fakeRes(), { sub: 'alice' }) && !hub.open(fakeRes(), { sub: 'alice' }) && hub.countFor('alice') === 3,
+      'hub cap: a person\'s streams beyond the cap are refused (caller answers 429)');
+    await sleep(80);
+    ok(/: heartbeat\n\n/.test(bob.text()), 'hub heartbeat: idle streams get a comment line');
+    const before = hub.size();
+    bob.emit('close');
+    ok(hub.size() === before - 1 && hub.countFor('bob') === 0, 'hub: a closed connection is dropped (and its count freed)');
+    const len = bob.chunks.length; await sleep(80);
+    ok(bob.chunks.length === len, 'hub: no heartbeat is written after the connection closed');
+    // sign-out: closeFor(sub) ends that person's streams only
+    const a2 = fakeRes(), a3 = fakeRes(), c2 = fakeRes();
+    const hub2 = createLiveHub({ maxPerActor: 6, heartbeatMs: 10_000 });
+    hub2.open(a2, { sub: 'alice' }); hub2.open(a3, { sub: 'alice' }); hub2.open(c2, { sub: 'charlie' });
+    const closed = hub2.closeFor('alice');
+    ok(closed === 2 && a2.ended && a3.ended && !c2.ended && hub2.size() === 1 && hub2.countFor('alice') === 0, 'hub closeFor(sub): sign-out ends that person\'s streams only');
+    hub2.closeAll();
+    // a stream lives at most maxAgeMs: then it ends (the browser reconnects and is signed in and checked again)
+    const old = fakeRes();
+    const hub3 = createLiveHub({ maxPerActor: 6, heartbeatMs: 10_000, maxAgeMs: 60 });
+    hub3.open(old, { sub: 'bob', holdingGroups: ['al-holding-alpha'] });
+    await sleep(150);
+    ok(old.ended && hub3.size() === 0 && hub3.countFor('bob') === 0, 'hub maxAgeMs: a stream is ended after its maximum lifetime (and its place freed)');
+    // who a stream is for: in multi-user modes only a signed-in person, never the single-user owner
+    ok(liveActor(true, null) === null && liveActor(true, undefined) === null && liveActor(true, { sub: '' }) === null,
+      'liveActor: multi-user mode without a signed-in person → none (the route answers 401, never the local owner)');
+    ok(liveActor(true, { sub: 'alice' })?.sub === 'alice' && liveActor(false, null) === LOCAL_ACTOR && liveActor(false, { sub: 'alice' }) === LOCAL_ACTOR,
+      'liveActor: the signed-in person in multi-user modes; the local owner only in single-user modes');
+    hub.closeAll();
+    ok(hub.size() === 0 && alice.ended && admin.ended, 'hub closeAll: every stream is ended (graceful shutdown)');
+    ok(!!(await rejects(Promise.resolve().then(() => hub.publish('bad name\n', {}, row)))), 'hub: event names are validated');
+  }
+
+  // ======================================================================= (c) Ask AI about one session
+  {
+    const s = { id: 'S', name: 'Case', started_at: '2026-12-01T01:00:00.000Z', ended_at: '2026-12-01T02:00:00.000Z',
+      actions: [{ time: '2026-12-01T01:05:00.000Z', app: 'Chrome', action: 'clicked', summary: 'Clicked Send' }],
+      captures: [{ time: '2026-12-01T01:06:00.000Z', app: 'Chrome', text: 'invoice 4471 overdue', frame: 1 }],
+      people: [{ id: 'p1', name: 'Bob Smith', identities: [{ platform: 'facebook.com' }] }], engagements: [{ time: '2026-12-01T01:07:00.000Z', platform: 'facebook.com', kind: 'message_sent', person: 'p1' }] };
+    const src = sessionSource(s);
+    const acts = await src.actions({ minutes_ago: 5 });
+    ok(acts.count === 1 && /Clicked Send/.test(acts.actions[0]), 'sessionSource: actions are the session\'s own, whatever minutes_ago says');
+    const hits = await src.screenText({ query: 'invoice' });
+    ok(hits.hits.length === 1 && /4471/.test(hits.hits[0].text) && (await src.screenText({ query: 'nothing-like-this' })).hits.length === 0, 'sessionSource: screen text comes from the session\'s saved captures');
+    ok((await src.engagements({})).engagements.length === 1, 'sessionSource: engagements are the session\'s own');
+    const seen = [];
+    const ai = { model: 'm', chat: async (messages) => {
+      seen.push(messages);
+      if (seen.length === 1) return { choices: [{ message: { content: '', tool_calls: [{ id: 't', function: { name: 'my_actions', arguments: '{}' } }] } }] };
+      return { choices: [{ message: { content: 'done' } }] };
+    } };
+    const out = [];
+    await createAskAgent({ ai, source: src, scope: 'Only the saved session “Case”.' }).ask('what did I do?', (o) => out.push(o));
+    ok(/Only the saved session “Case”/.test(seen[0][0].content) && JSON.stringify(seen[1]).includes('Clicked Send') && out.some((o) => o.answer === 'done'),
+      'Ask agent: the session scope is in the system prompt and the tools answer from it');
+  }
+
+  // ======================================================================= (d) end to end
+  const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
+  const memLog = () => {
+    const lines = [];
+    const lg = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, (m, f) => lines.push({ level: k, msg: m, ...(f ?? {}) })]));
+    lg.child = () => lg;
+    return { lg, lines };
+  };
+  const call = async (port, p, opts = {}) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, opts);
+    const text = await r.text();
+    let j = null; try { j = JSON.parse(text); } catch {}
+    return { status: r.status, j, text, headers: r.headers };
+  };
+  // an SSE client on node:http: collects the raw stream
+  const stream = (port, headers) => new Promise((resolve) => {
+    const s = { text: '', status: 0, headers: {}, closed: false };
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/stream', headers: { accept: 'text/event-stream', ...headers } }, (res) => {
+      s.status = res.statusCode; s.headers = res.headers;
+      res.setEncoding('utf8');
+      res.on('data', (d) => { s.text += d; });
+      res.on('end', () => { s.closed = true; });
+      res.on('close', () => { s.closed = true; });
+      resolve(s);
+    });
+    req.on('error', () => { s.closed = true; resolve(s); });
+    s.close = () => req.destroy();
+  });
+  const until = async (fn, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(25); } return false; };
+
+  // ---- [C3] Delete right after Stop: refused (409) while the session is still being finished
+  {
+    // event-api.mjs on the SQLite store, with a recorder whose drain (the screen reader's last pictures) takes a while
+    const store = openDb(path.join(TMP, 'finishing.sqlite'));
+    cleanups.push(() => store.close());
+    let releaseDrain;
+    const drained = new Promise((r) => { releaseDrain = r; });
+    const st = { get: async () => store.getState(STATE_DEFAULTS), set: async (x) => store.setState(STATE_DEFAULTS, x) };
+    const ev = createEventApi({ db: store, state: st, flavour: 'web', kv: store.kv, log: { debug() {}, info() {}, warn() {}, error() {} }, featureOpts: () => ({ screenReader: true }),
+      recorder: { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 't', usage: 0 }; },
+        sharing: () => true, reader: () => ({ queued: 2 }), drain: () => drained } });
+    store.setFinishingCheck((owner, id) => ev.isFinishing(id));
+    const post = (p, b) => ev.api(new Request(`http://local${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sp-viewer': '1' }, body: JSON.stringify(b) }));
+    await post('/api/recording', { action: 'start', name: 'Quick one' });
+    const fid = (await st.get()).current;
+    await store.put('events', { id: 'fin-1', time: new Date().toISOString(), app: 'Chrome', action: 'click', element: 'x' });
+    await post('/api/recording', { action: 'stop' });
+    const proc = (await (await ev.api(new Request('http://local/api/status'))).json()).processing;
+    const d1 = await ev.api(new Request(`http://local/api/sessions/${fid}`, { method: 'DELETE', headers: { 'x-sp-viewer': '1' } }));
+    const b1 = await d1.json();
+    ok(d1.status === 409 && b1.error === 'this session is still being finished' && Array.isArray(proc) && proc.some((p) => p.id === fid),
+      `[C3] DELETE right after Stop (still being finished, shown as processing) → 409 "${b1.error}"`);
+    ok(!!(await store.get('sessions', fid)) && (await store.all('events')).some((e) => e.id === 'fin-1'), '[C3] the refused delete changed nothing');
+    releaseDrain();
+    await ev.finished();
+    const d2 = await ev.api(new Request(`http://local/api/sessions/${fid}`, { method: 'DELETE', headers: { 'x-sp-viewer': '1' } }));
+    ok(d2.status === 200 && !(await store.get('sessions', fid)) && !(await store.all('events')).some((e) => e.id === 'fin-1'), '[C3] once finished, DELETE → 200 and its activity goes');
+  }
+
+  // ---- [C3] end to end: the screen reader is still reading the last pictures after Stop (a slow AI model); the owner
+  //      and an admin are both refused until it is done; then the delete leaves nothing of the session behind
+  {
+    let releaseLook;
+    const lookGate = new Promise((r) => { releaseLook = r; });
+    let looks = 0;
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      const answer = (o) => send({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
+      if (/^You watch screenshots/.test(sys)) { looks++; await lookGate; return answer({ app: 'Chrome', window: 'Late page', confidence: 0.9, actions: [{ type: 'click', target: 'Late button' }] }); }
+      answer({});
+    });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise((r) => ai.close(r)));
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'fin-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn',
+      AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model', TRAINING_ENABLED: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins' });
+    const { lg } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const as = (sub, groups) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+    const ALICE = as('alice', 'al-users'), ADMIN = as('audit-admin', 'al-users,al-admins');
+    const J = (h) => ({ ...h, 'content-type': 'application/json' });
+    const pic = (t) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(t)]);
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'start', name: 'Read slowly' }) });
+    const id = (await call(srv.port, '/api/status', { headers: ALICE })).j.session.id;
+    await call(srv.port, '/api/capture', { method: 'POST', headers: { ...ALICE, 'content-type': 'image/jpeg', 'x-al-title': 'Page' }, body: pic('P1') });
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'stop' }) });
+    ok(await until(() => looks >= 1, 5000), '[C3] e2e: after Stop the screen reader is still reading the last picture');
+    const byOwner = await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ALICE });
+    const byAdmin = await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ADMIN });
+    ok(byOwner.status === 409 && byOwner.j?.error === 'this session is still being finished' && byAdmin.status === 409 && byAdmin.j?.error === 'this session is still being finished',
+      `[C3] e2e: DELETE while it is being finished → 409 for the owner and for an admin (${byOwner.status}, ${byAdmin.status})`);
+    ok((await call(srv.port, `/api/sessions/${id}`, { headers: ALICE })).status === 200, '[C3] e2e: the session is still there');
+    releaseLook();
+    await srv.runtimeOf('alice').finished();
+    const del = await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ALICE });
+    const s0 = (await call(srv.port, '/api/sessions', { headers: ALICE })).j?.sessions ?? [];
+    const feed = (await call(srv.port, '/api/feed?start=2000-01-01T00:00:00Z&limit=500', { headers: ALICE })).j ?? [];
+    ok(del.status === 200 && !s0.some((x) => x.id === id) && !feed.some((e) => e.element === 'Late button' || e.window === 'Late page' || e.window === 'Page'),
+      `[C3] e2e: once finished the delete succeeds and none of what the reader read is left (${feed.length} events)`);
+    await srv.shutdown('test');
+  }
+
+  // ---- proxy sign-in (multi-user)
+  {
+    const { lg, lines } = memLog();
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'srv-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'debug', AI_VISION: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins', AL_SHUTDOWN_GRACE_MS: '20000' });
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    let stopped = false;
+    cleanups.push(() => (stopped ? null : srv.shutdown('test').catch(() => {})));
+    const as = (sub, groups) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+    const ALICE = as('alice', 'al-users,All-Staff,al-holding-alpha'), BOB = as('bob', 'al-users,al-holding-alpha');
+    const CHARLIE = as('charlie', 'al-users,al-holding-beta'), ADMIN = as('audit-admin', 'al-users,al-admins');
+    const J = (h) => ({ ...h, 'content-type': 'application/json' });
+
+    let r = await call(srv.port, '/api/stream', { headers: { host: `localhost:${srv.port}` } });
+    ok(r.status === 401, 'GET /api/stream: not signed in → 401');
+    const srvSrc = fs.readFileSync(new URL('../../web/server.mjs', import.meta.url), 'utf8');
+    ok(/const liveFor = liveActor\(multiUser, actorOf\(seen\.who\)\);\s*\n\s*if \(!liveFor\) return send\(res, 401, '\{"error":"not signed in"\}'\);/.test(srvSrc) && !/actorOf\(seen\.who\) \?\? LOCAL_ACTOR/.test(srvSrc),
+      'GET /api/stream: the route itself answers 401 without a signed-in person in multi-user modes (no fallback to the local owner)');
+    r = await call(srv.port, '/api/stream', { method: 'POST', headers: ALICE });
+    ok(r.status === 405, 'POST /api/stream → 405');
+    const sA = await stream(srv.port, ALICE), sB = await stream(srv.port, BOB), sC = await stream(srv.port, CHARLIE), sAdm = await stream(srv.port, ADMIN);
+    ok(sA.status === 200 && /^text\/event-stream/.test(sA.headers['content-type']) && sA.headers['cache-control'] === 'no-store' && !!sA.headers['x-request-id'],
+      'GET /api/stream: 200 text/event-stream, Cache-Control no-store, with a request id');
+    ok(await until(() => /: connected/.test(sA.text)), 'GET /api/stream: the stream opens with a comment straight away (no buffering)');
+
+    // Alice records a session with a kept screenshot, then a second one right after
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'start', name: 'Alice Case', screenshots: true }) });
+    const pic = (t) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(t)]);
+    await call(srv.port, '/api/capture', { method: 'POST', headers: { ...ALICE, 'content-type': 'image/jpeg', 'x-al-title': 'Alice%20Window' }, body: pic('A1') });
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(BOB), body: JSON.stringify({ action: 'start', name: 'Bob Case' }) });
+    await call(srv.port, '/api/capture', { method: 'POST', headers: { ...BOB, 'content-type': 'image/jpeg', 'x-al-title': 'Bob%20Window' }, body: pic('B1') });
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(BOB), body: JSON.stringify({ action: 'stop' }) });
+    const idA = (await call(srv.port, '/api/status', { headers: ALICE })).j.session.id;
+    r = await call(srv.port, `/api/sessions/${idA}`, { method: 'DELETE', headers: ALICE });
+    ok(r.status === 409, 'DELETE while recording → 409');
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'stop' }) });
+    ok(await until(() => new RegExp(`event: session\\.changed\\ndata: \\{"id":"${idA}"\\}`).test(sA.text)), 'Stop: the owner\'s stream hears session.changed (finished)');
+    const exact = (id) => `"id":"${id}"`;
+    ok(!sB.text.includes(exact(idA)) && !sC.text.includes(exact(idA)), 'a private session\'s changes reach nobody else');
+    await sleep(1100);                                                            // the next session gets another id (ids are start times)
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'start', name: 'Alice Second', screenshots: true }) });
+    await call(srv.port, '/api/capture', { method: 'POST', headers: { ...ALICE, 'content-type': 'image/jpeg', 'x-al-title': 'Second%20Window' }, body: pic('A2') });
+    const idA2 = (await call(srv.port, '/api/status', { headers: ALICE })).j.session.id;
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'stop' }) });
+    await sleep(200);
+    const s1 = (await call(srv.port, `/api/sessions/${idA}`, { headers: ALICE })).j, s2 = (await call(srv.port, `/api/sessions/${idA2}`, { headers: ALICE })).j;
+    const f1 = s1?.captures?.[0]?.frame, f2 = s2?.captures?.[0]?.frame;
+    ok(idA !== idA2 && !!f1 && !!f2, `two sessions recorded back to back (${idA}, ${idA2})`);
+
+    // strict single-session routes
+    ok((await call(srv.port, `/api/sessions/${idA}/frame/${f1}.jpg`, { headers: ALICE })).status === 200, 'frame route: a session\'s own screenshot → 200');
+    ok((await call(srv.port, `/api/sessions/${idA}/frame/${f2}.jpg`, { headers: ALICE })).status === 404, 'frame route: another session\'s screenshot under this session\'s id → 404');
+    r = await call(srv.port, `/api/actions?session=${idA}`, { headers: ALICE });
+    ok(r.status === 200 && r.j.session?.id === idA && r.j.start === s1.started_at && r.j.actions.every((x) => Date.parse(x.time) <= Date.parse(s1.ended_at)) && !r.text.includes('Second Window'),
+      '/api/actions?session=: only that session\'s saved actions');
+    ok((await call(srv.port, `/api/actions?session=${idA}`, { headers: CHARLIE })).status === 404, '/api/actions?session=: unreadable → 404');
+    r = await call(srv.port, `/api/feed?session=${idA}`, { headers: ALICE });
+    ok(r.status === 400, '/api/feed refuses session= (the live feed is never a session\'s data)');
+    r = await call(srv.port, '/api/ask', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ question: 'x', session: 'no-such' }) });
+    ok(r.status === 409 || r.status === 404, `/api/ask with a session: no model → 409 before anything else (${r.status})`);
+
+    // share with alpha: Bob (alpha) and the admin can read it, Charlie (beta) cannot
+    const changedBefore = sB.text.length;
+    r = await call(srv.port, `/api/sessions/${idA}/sharing`, { method: 'POST', headers: J(ALICE), body: JSON.stringify({ shared_groups: ['al-holding-alpha'] }) });
+    ok(r.status === 200, 'Alice shares her session with al-holding-alpha');
+    ok(await until(() => sB.text.slice(changedBefore).includes(`"id":"${idA}"`)) && !sC.text.includes(exact(idA)), 'sharing: session.changed reaches the new group member, not Charlie');
+    // rename (owner) → changed to every reader
+    r = await call(srv.port, `/api/sessions/${idA}`, { method: 'POST', headers: J(ALICE), body: JSON.stringify({ name: 'Renamed' }) });
+    ok(r.status === 200 && await until(() => (sB.text.match(new RegExp(`"id":"${idA}"`, 'g')) ?? []).length >= 2), 'rename: session.changed reaches readers');
+    ok((await call(srv.port, `/api/sessions/${idA}`, { method: 'DELETE', headers: BOB })).status === 403, 'DELETE by a read-only reader → 403');
+    ok((await call(srv.port, `/api/sessions/${idA}`, { method: 'DELETE', headers: CHARLIE })).status === 404, 'DELETE by someone it isn\'t shared with → 404');
+
+    // delete: Alice's in-window events go, Bob's overlapping events stay; audience told; audit line written
+    const feedBobBefore = (await call(srv.port, '/api/feed?start=2000-01-01T00:00:00Z&limit=500', { headers: BOB })).j;
+    const mark = lines.length;
+    r = await call(srv.port, `/api/sessions/${idA}`, { method: 'DELETE', headers: ALICE });
+    ok(r.status === 200 && r.j.ok === true && r.j.deleted?.events >= 1 && r.j.deleted?.frames >= 1, `DELETE by the owner → 200 with counts (${JSON.stringify(r.j?.deleted)})`);
+    const del = new RegExp(`event: session\\.deleted\\ndata: \\{"id":"${idA}"\\}`);
+    ok(await until(() => del.test(sA.text) && del.test(sB.text) && del.test(sAdm.text)), 'session.deleted reaches the owner, the shared-group member and the admin');
+    await sleep(150);
+    ok(!sC.text.includes(exact(idA)), 'session.deleted never reaches someone who couldn\'t read it (Charlie)');
+    const audit = lines.slice(mark).filter((l) => l.event === 'audit');
+    ok(audit.length === 1 && audit[0].action === 'session.delete' && audit[0].actor === 'alice' && audit[0].session === idA && audit[0].counts?.events >= 1 && audit[0].level === 'info',
+      `audit: one JSON line {event:'audit', action:'session.delete', actor, session, counts} (${JSON.stringify(audit[0] ?? null)})`);
+    ok(!JSON.stringify(audit).match(/Alice Window|Renamed|Alice Case|A1/), 'audit: no session content in the line');
+    const feedA = (await call(srv.port, `/api/feed?start=${encodeURIComponent(s1.started_at)}&end=${encodeURIComponent(s1.ended_at)}&limit=500`, { headers: ALICE })).j;
+    ok(Array.isArray(feedA) && feedA.length === 0, 'cascade: none of Alice\'s activity in the deleted session\'s window is left');
+    const feedBobAfter = (await call(srv.port, '/api/feed?start=2000-01-01T00:00:00Z&limit=500', { headers: BOB })).j;
+    ok(feedBobAfter.length === feedBobBefore.length && feedBobAfter.some((e) => e.window === 'Bob Window'), 'cascade: Bob\'s overlapping activity is untouched');
+    ok((await call(srv.port, `/api/sessions/${idA}`, { headers: ALICE })).status === 404 && (await call(srv.port, `/api/sessions/${idA}/frame/${f1}.jpg`, { headers: ALICE })).status === 404
+      && (await call(srv.port, `/api/frame/${f1}`, { headers: ALICE })).status === 404, 'cascade: the session and its screenshot answer 404');
+    ok((await call(srv.port, `/api/sessions/${idA2}`, { headers: ALICE })).status === 200, 'cascade: the session recorded right after is untouched');
+    ok(!lines.some((l) => l.msg === 'api error' || l.level === 'error'), 'no errors logged');
+
+    // an admin deletes Alice's session: the pictures Alice's runtime still holds in memory for its window go too
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'start', name: 'Memory only' }) });   // screenshots NOT kept
+    await call(srv.port, '/api/capture', { method: 'POST', headers: { ...ALICE, 'content-type': 'image/jpeg', 'x-al-title': 'Memory%20Window' }, body: pic('M1') });
+    const idM = (await call(srv.port, '/api/status', { headers: ALICE })).j.session.id;
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'stop' }) });
+    await sleep(200);
+    const sM = (await call(srv.port, `/api/sessions/${idM}`, { headers: ALICE })).j;
+    const mid = new Date((Date.parse(sM.started_at) + Date.parse(sM.ended_at)) / 2).toISOString();
+    const memFrames = () => srv.runtimeOf('alice').frames({ time: mid, sessionId: idM, max: 5 });
+    ok((await memFrames()).some((f) => f.window === 'Memory Window'), 'setup: Alice\'s runtime holds the session\'s picture in memory (screenshots not kept)');
+    r = await call(srv.port, `/api/sessions/${idM}`, { method: 'DELETE', headers: ADMIN });
+    ok(r.status === 200, 'an admin deletes Alice\'s session');
+    ok((await memFrames()).length === 0 && (await srv.runtimeOf('alice').frames({ platform: 'app:shared screen', thread: 'Memory', max: 5 })).every((f) => f.window !== 'Memory Window'),
+      'admin delete: none of the deleted window\'s pictures is left in the owner\'s memory (nothing can resurface as a profile picture)');
+    ok((await call(srv.port, `/api/sessions/${idM}`, { headers: ALICE })).status === 404 && (await call(srv.port, `/api/actions?session=${idM}`, { headers: ALICE })).status === 404,
+      'admin delete: the session answers 404 to its owner on every per-session route');
+
+    // per-person cap → 429 (Alice already has one stream open)
+    const extra = [];
+    for (let i = 0; i < 5; i++) extra.push(await stream(srv.port, ALICE));
+    const over = await call(srv.port, '/api/stream', { headers: ALICE });
+    ok(extra.every((s) => s.status === 200) && over.status === 429 && Number(over.headers.get('retry-after')) > 0, 'GET /api/stream: a 7th stream for one person → 429 with Retry-After');
+    ok((await stream(srv.port, BOB)).status === 200, 'the cap is per person: Bob can still connect');
+    extra[0].close();
+    ok(await until(async () => (await stream(srv.port, ALICE)).status === 200), 'closing a stream frees its place');
+
+    // graceful shutdown ends the streams at once (they don't hold the drain for the grace period)
+    const t0 = Date.now();
+    await srv.shutdown('test'); stopped = true;
+    ok(Date.now() - t0 < 5000 && sA.closed && sB.closed, `graceful shutdown closes every stream promptly (${Date.now() - t0} ms, grace 20 s)`);
+  }
+
+  // ---- stream lifetime: a stream ends after its maximum age; the reconnect is signed in again, with today's groups
+  {
+    const { lg } = memLog();
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'life-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', AI_VISION: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-' });
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0, liveMaxAgeMs: 400 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const as = (sub, groups) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+    const ALICE = as('alice', 'al-users,al-holding-alpha');
+    const imp = await call(srv.port, '/api/sessions/import', { method: 'POST', headers: { ...ALICE, 'content-type': 'application/json' },
+      body: JSON.stringify({ format: 'activity-log-session', version: 2, name: 'Alpha case', started_at: '2026-11-19T23:17:00.000Z', ended_at: '2026-11-19T23:36:00.000Z', actions: [] }) });
+    const id = imp.j.id;
+    await call(srv.port, `/api/sessions/${id}/sharing`, { method: 'POST', headers: { ...ALICE, 'content-type': 'application/json' }, body: JSON.stringify({ shared_groups: ['al-holding-alpha'] }) });
+    const bob1 = await stream(srv.port, as('bob', 'al-users,al-holding-alpha'));
+    ok(bob1.status === 200 && await until(() => bob1.closed, 3000), 'stream lifetime: the server ends a stream after its maximum age');
+    // Bob reconnects after he was taken out of al-holding-alpha; Dave (still in it) is connected too
+    const bob2 = await stream(srv.port, as('bob', 'al-users'));
+    const dave = await stream(srv.port, as('dave', 'al-users,al-holding-alpha'));
+    await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ALICE });
+    ok(await until(() => dave.text.includes(`"id":"${id}"`)), 'stream lifetime: a current group member hears session.deleted');
+    await sleep(150);
+    ok(bob2.status === 200 && !bob2.text.includes(`"id":"${id}"`), 'stream lifetime: after reconnecting without the group, Bob no longer hears about that group\'s session');
+    bob2.close(); dave.close();
+  }
+
+  // ---- sign-out (OIDC): that person's open streams are closed, nobody else's
+  {
+    const CLIENT_ID = 'activity-log', CLIENT_SECRET = crypto.randomBytes(18).toString('base64url');
+    const idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, audience: 'activity-log-api', user: { sub: 'alice', name: 'Alice', groups: ['al-users'] } });
+    cleanups.push(() => idp.close());
+    const port = await freePort();
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'oidc-')), AL_PORT: String(port), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', AI_VISION: '0',
+      OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET, OIDC_REDIRECT_URI: `http://localhost:${port}/auth/callback`,
+      OIDC_AUDIENCE: 'activity-log-api', OIDC_REQUIRED_GROUPS: 'al-users', AL_SESSION_SECRET: crypto.randomBytes(36).toString('base64') });
+    const { lg } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    await until(async () => (await call(srv.port, '/readyz')).status === 200, 5000);
+    const t = Math.floor(Date.now() / 1000);
+    const bearer = (sub) => ({ host: `localhost:${srv.port}`, authorization: `Bearer ${idp.sign({ iss: idp.issuer, aud: 'activity-log-api', sub, groups: ['al-users'], iat: t, exp: t + 300 })}` });
+    const a1 = await stream(srv.port, bearer('alice')), a2 = await stream(srv.port, bearer('alice')), b1 = await stream(srv.port, bearer('bob'));
+    ok(a1.status === 200 && a2.status === 200 && b1.status === 200, 'OIDC: signed-in people open live streams');
+    const out = await call(srv.port, '/auth/logout', { headers: bearer('alice'), redirect: 'manual' });
+    ok(out.status === 302 && await until(() => a1.closed && a2.closed), `sign-out: every stream of the person signing out is closed (${out.status})`);
+    await sleep(150);
+    ok(!b1.closed, 'sign-out: other people\'s streams stay open');
+    b1.close();
+  }
+
+  // ---- no sign-in (single user): the local owner's tabs hear about their sessions
+  {
+    const { lg } = memLog();
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'one-')), AL_PORT: String(await freePort()), LOG_LEVEL: 'warn', AI_VISION: '0' });
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const H = { host: `localhost:${srv.port}`, 'x-sp-viewer': '1' };
+    const tab1 = await stream(srv.port, H), tab2 = await stream(srv.port, H);
+    ok(tab1.status === 200 && tab2.status === 200, 'single user: /api/stream works without sign-in (localhost)');
+    const imp = await call(srv.port, '/api/sessions/import', { method: 'POST', headers: { ...H, 'content-type': 'application/json' },
+      body: JSON.stringify({ format: 'activity-log-session', version: 2, name: 'Imported one', started_at: '2026-11-19T23:17:00.000Z', ended_at: '2026-11-19T23:36:00.000Z', actions: [] }) });
+    const id = imp.j?.id;
+    ok(imp.status === 200 && await until(() => tab1.text.includes(`"id":"${id}"`) && tab2.text.includes(`"id":"${id}"`)), 'single user: an import is announced (session.changed) to every tab');
+    await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: H });
+    ok(await until(() => /event: session\.deleted/.test(tab1.text) && /event: session\.deleted/.test(tab2.text)), 'single user: session.deleted reaches every tab');
+    tab1.close(); tab2.close();
+  }
+} catch (e) {
+  ok(false, `unexpected error: ${e.stack}`);
+} finally {
+  for (const c of cleanups.reverse()) { try { await c(); } catch { /* best effort */ } }
+  fs.rmSync(TMP, { recursive: true, force: true });
+}
+console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+process.exit(failed ? 1 : 0);

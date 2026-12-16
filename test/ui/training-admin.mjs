@@ -1,0 +1,370 @@
+// Training data view in a real browser (PingIdentity OIDC sign-in through a mock IdP, so every request, downloads
+// included, carries the session cookie as in production; in-process web container): an operator and a session admin
+// have no Training data DOM and get 404s; a training admin sees the view, filters, pages, previews a trajectory
+// (screenshots with the action point marked), exports chat lines (the download is parsed), purges one trajectory
+// with a confirmation (it disappears in a second admin tab through the live stream), and a privacy purge that needs
+// a reason and a typed confirmation; a keyboard-only path; WCAG AA contrast in all 10 Patina themes; [U1] on a 390 px
+// phone nothing runs past the screen, the tiles wrap, rows become cards with Preview/Purge in reach.
+//   node test/ui/training-admin.mjs
+// Every key here is a throwaway value generated at run time.
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { headlessShell } from '../lib/browser.mjs';
+import { startMockIdp } from '../lib/mock-idp.mjs';
+import { loadConfig } from '../../web/config.mjs';
+import { startServer } from '../../web/server.mjs';
+import { validateLook } from '../../web/vision.mjs';
+import { pseudonym } from '../../web/trajectory.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const OUT = path.join(ROOT, 'test', '.out', 'training-admin');
+fs.rmSync(OUT, { recursive: true, force: true });
+fs.mkdirSync(OUT, { recursive: true });
+const req = createRequire(import.meta.url);
+const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
+const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
+const cleanups = [];
+const iso = (ms) => new Date(ms).toISOString();
+const DAY = 864e5;
+const silent = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, () => {}]));
+silent.child = () => silent;
+const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
+const jpeg = (w, h, seed) => {
+  const data = Buffer.alloc(w * h * 4);
+  for (let i = 0; i < w * h; i++) { const x = i % w, y = Math.floor(i / w); data[i * 4] = (x * 3 + seed * 40) & 255; data[i * 4 + 1] = (y * 4 + seed * 25) & 255; data[i * 4 + 2] = 120; data[i * 4 + 3] = 255; }
+  return Buffer.from(encodeJpeg({ data, width: w, height: h }, 85).data);
+};
+
+const KEY = crypto.randomBytes(32);
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'al-tadmin-ui-'));
+// one mock IdP; who signs in next is whoever `IDP_USER` says (it is read when the IdP issues the tokens)
+const IDP_USER = { sub: 'nobody', name: 'Nobody', groups: [] };
+const CLIENT_ID = 'activity-log', CLIENT_SECRET = crypto.randomBytes(18).toString('base64url');
+const idp = await startMockIdp({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, audience: 'activity-log-api', user: IDP_USER });
+cleanups.push(() => idp.close());
+const PORT = await freePort();
+const cfg = loadConfig({
+  AL_DATA: data, AL_PORT: String(PORT), AL_HOSTS: 'localhost', LOG_LEVEL: 'error', AI_VISION: '0',
+  OIDC_MODE: 'oidc', OIDC_ISSUER_URL: idp.issuer, OIDC_CLIENT_ID: CLIENT_ID, OIDC_CLIENT_SECRET: CLIENT_SECRET, OIDC_REDIRECT_URI: `http://localhost:${PORT}/auth/callback`,
+  OIDC_AUDIENCE: 'activity-log-api', OIDC_REQUIRED_GROUPS: 'al-users', AL_SESSION_SECRET: crypto.randomBytes(36).toString('base64'),
+  SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins', TRAINING_ADMIN_GROUPS: 'al-training-admins', TRAINING_PSEUDONYM_KEY: KEY.toString('base64'),
+});
+const app = await startServer(cfg, { log: silent, drainDelayMs: 0 });
+cleanups.push(() => app.shutdown('test'));
+const BASE = `http://localhost:${app.port}`;
+for (let i = 0; i < 100 && (await fetch(`http://127.0.0.1:${PORT}/readyz`).then((r) => r.status, () => 0)) !== 200; i++) await new Promise((r) => setTimeout(r, 50));
+
+// seed 30 trajectories of three operators (pictures, looks with a clicked point, inference)
+const IMGS = [jpeg(160, 90, 1), jpeg(160, 90, 2), jpeg(160, 90, 3)];
+const OUTCOMES = ['done', 'partial', 'abandoned'];
+const SUBS = ['ana@corp.example', 'ben@corp.example', 'cy@corp.example'];
+let obs = 0;
+const now = Date.now();
+for (let i = 0; i < 30; i++) {
+  const session = `2026-12-01_09-${String(i).padStart(2, '0')}-00`, start = now - (40 - i) * DAY / 4;
+  await app.training.begin({ session, startedAt: iso(start), sub: SUBS[i % 3], name: `Person ${i % 3}`, holdingGroups: [] });
+  const ids = [];
+  for (let k = 0; k < 3; k++) { const id = ++obs; ids.push(id); await app.training.frame({ session, id, time: iso(start + (k + 1) * 2000), buf: IMGS[k], ocr: [{ text: `cell ${k}`, bbox: [0, 0, 50, 10] }] }); }
+  const ob = (k) => ({ obs: ids[k], time: iso(start + (k + 1) * 2000) });
+  const ctx = { app: 'Excel', window: 'Q3.xlsx', url: null };
+  await app.training.look(session, { time: iso(start + 2500), before: null, after: ob(0), look: validateLook({ app: 'Excel', window: 'Q3.xlsx', actions: [] }), context: ctx });
+  await app.training.look(session, { time: iso(start + 4500), before: ob(0), after: ob(1), context: ctx,
+    look: validateLook({ app: 'Excel', window: 'Q3.xlsx', actions: [{ type: 'click', target: 'Totals', role: 'button', point: [250, 750], thought: 'open the totals', confidence: 0.9 }], confidence: 0.8 }) });
+  await app.training.look(session, { time: iso(start + 6500), before: ob(1), after: ob(2), context: ctx,
+    look: validateLook({ app: 'Excel', window: 'Q3.xlsx', actions: [{ type: 'hotkey', keys: ['Ctrl', 'S'], target: 'Save' }], confidence: 0.7 }) });
+  await app.training.finalize(session, { endedAt: iso(start + 8000), ai: { json: async () => ({ instruction: `Update the Q3 totals (${i})`, episodes: [], outcome: OUTCOMES[i % 3] }) } });
+}
+await app.training.settled();
+const OP = SUBS.map((s) => pseudonym(KEY, s));
+
+const browser = await chromium.launch({ executablePath: headlessShell(), headless: true });
+cleanups.push(() => browser.close());
+const pageErrors = [];
+async function openAs(user, groups) {
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, serviceWorkers: 'block', acceptDownloads: true });
+  await ctx.addInitScript(() => {
+    window.__live = [];
+    const ES = window.EventSource;
+    window.EventSource = class extends ES { constructor(...a) { super(...a); this.addEventListener('training.changed', (e) => window.__live.push(e.data)); } };
+  });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => pageErrors.push(`${user}: ${e.message}`));
+  Object.assign(IDP_USER, { sub: user, name: `${user[0].toUpperCase()}${user.slice(1)}`, groups: groups.split(',') });
+  await p.goto(`${BASE}/auth/login?return=%2F`, { waitUntil: 'networkidle' });          // → the IdP → /auth/callback → the app
+  await p.waitForFunction(() => typeof S !== 'undefined' && S.status && !S.status.viewerDown && S.account?.name, null, { timeout: 10000 });
+  return { ctx, p };
+}
+const rows = (p) => p.locator('#trRows tr[data-tid]');
+
+try {
+  // ---- no DOM for anyone else
+  for (const [who, groups] of [['olivia', 'al-users,al-holding-alpha'], ['sam-admin', 'al-users,al-admins']]) {
+    const { ctx, p } = await openAs(who, groups);
+    await p.waitForTimeout(800);
+    const dom = await p.evaluate(() => ({ nav: !!document.querySelector('[data-view="training"]'), view: !!document.querySelector('#trainingView'), scrim: !!document.querySelector('#trScrim'),
+      text: /Training data/.test(document.body.innerText), status: fetch('/api/admin/training/summary').then((r) => r.status) }));
+    const st = await p.evaluate(() => fetch('/api/admin/training/summary').then((r) => r.status));
+    ok(!dom.nav && !dom.view && !dom.scrim && !dom.text && st === 404, `${who}: no Training data nav, view or dialog in the DOM; the API answers 404`);
+    await p.goto(`${BASE}/?view=training`, { waitUntil: 'networkidle' });
+    await p.waitForFunction(() => typeof S !== 'undefined' && S.status && S.account?.name, null, { timeout: 10000 });
+    await p.waitForTimeout(500);
+    ok(await p.evaluate(() => S.view === 'timeline' && !document.querySelector('#trainingView')), `${who}: ?view=training falls back to the timeline`);
+    await ctx.close();
+  }
+
+  // ---- a training admin
+  const { ctx: cA, p: A } = await openAs('tara', 'al-users,al-training-admins');
+  const { ctx: cB, p: B } = await openAs('tom', 'al-users,al-training-admins');
+  await A.waitForSelector('#viewSeg [data-view="training"]', { timeout: 10000 });
+  ok(await A.evaluate(() => S.account?.trainingAdmin === true && !document.querySelector('#trIdentity')), 'admin: status.account.trainingAdmin builds the nav button');
+  await A.click('#viewSeg [data-view="training"]');
+  await A.waitForSelector('#trainingView:not([hidden]) #trRows tr[data-tid]', { timeout: 10000 });
+  const tiles = await A.evaluate(() => ['#trKTraj', '#trKSteps', '#trKFrames', '#trKSize', '#trKWeek'].map((q) => document.querySelector(q).textContent));
+  ok(tiles[0] === '30' && tiles[1] === '60' && tiles[2] === '90' && /KB|MB/.test(tiles[3]) && Number(tiles[4]) > 0, `admin: summary tiles (${tiles.join(' | ')})`);
+  ok(await rows(A).count() === 25 && /^1–25 of 30$/.test(await A.locator('#trRange').textContent()), 'admin: the first page of 25 rows');
+  const firstRow = await A.locator('#trRows tr[data-tid]').first().allInnerTexts();
+  ok(/UTC/.test(firstRow[0]) && /op-[0-9a-f]{16}/.test(firstRow[0]) && /Update the Q3 totals \(29\)/.test(firstRow[0]) && !/ana@|ben@|cy@|Person/.test(await A.locator('#trainingView').innerText()),
+    'admin: rows show started (UTC), duration, operator pseudonym, steps, outcome and instruction; never a sub or a name');
+  await A.click('#trNext');
+  await A.waitForFunction(() => document.querySelectorAll('#trRows tr[data-tid]').length === 5);
+  ok(/^26–30 of 30$/.test(await A.locator('#trRange').textContent()) && await A.locator('#trNext').isDisabled(), 'admin: Older pages to the last 5');
+  await A.click('#trPrev');
+  await A.waitForFunction(() => document.querySelectorAll('#trRows tr[data-tid]').length === 25);
+  ok(await A.locator('#trPrev').isDisabled(), 'admin: Newer pages back');
+  // filters
+  await A.selectOption('#trOutcome', 'partial');
+  await A.selectOption('#trOperator', OP[1]);
+  await A.click('#trFilters button[type=submit]');
+  await A.waitForFunction(() => document.querySelector('#trKTraj').textContent !== '30');
+  const fOps = await A.locator('#trRows .tr-op').allTextContents();
+  const fOut = await A.locator('#trRows .tr-outcome').allTextContents();
+  ok(fOps.length > 0 && fOps.every((o) => o === OP[1]) && fOut.every((o) => o === 'Partial') && await A.locator('#trKTraj').textContent() === String(fOps.length), `admin: operator + outcome filters (${fOps.length} rows; tiles follow)`);
+  await A.fill('#trSince', '2030-01-01');
+  await A.click('#trFilters button[type=submit]');
+  await A.waitForSelector('#trRows .tr-empty');
+  ok(/No trajectories match/.test(await A.locator('#trRows').innerText()), 'admin: a date range with nothing in it says so');
+  await A.click('#trReset');
+  await A.waitForFunction(() => document.querySelector('#trKTraj').textContent === '30');
+
+  // ---- preview: steps, screenshots, the action point marked; Escape returns focus
+  const prevBtn = A.locator('#trRows tr[data-tid]').first().getByRole('button', { name: /^Preview/ });
+  await prevBtn.click();
+  await A.waitForSelector('#trScrim:not([hidden]) .tr-step');
+  await A.waitForFunction(() => [...document.querySelectorAll('.tr-img img')].every((i) => i.complete && i.naturalWidth > 0));
+  const pv = await A.evaluate(() => {
+    const m = document.querySelector('.tr-marker');
+    const img = m?.parentElement.querySelector('img').getBoundingClientRect(), mb = m?.getBoundingClientRect();
+    return { steps: document.querySelectorAll('.tr-step').length, imgs: document.querySelectorAll('.tr-img img').length, marker: !!m, style: m?.getAttribute('style'),
+      relX: m ? (mb.x + mb.width / 2 - img.x) / img.width : null, relY: m ? (mb.y + mb.height / 2 - img.y) / img.height : null,
+      dialog: document.activeElement?.closest('#trScrim') !== null, label: document.querySelector('#trScrim [role=dialog]')?.getAttribute('aria-labelledby'),
+      thought: document.querySelector('.tr-thought')?.textContent };
+  });
+  ok(pv.steps === 2 && pv.imgs === 4 && pv.marker && Math.abs(pv.relX - 0.25) < 0.03 && Math.abs(pv.relY - 0.75) < 0.03 && /open the totals/.test(pv.thought),
+    `preview: steps with before/after screenshots and the action point drawn where the model put it (${pv.relX?.toFixed(3)}, ${pv.relY?.toFixed(3)})`);
+  ok(pv.dialog && pv.label === 'trDlgTitle', 'preview: a labelled modal dialog with the focus inside');
+  await A.screenshot({ path: path.join(OUT, 'preview.png') });
+  await A.keyboard.press('Escape');
+  ok(await A.locator('#trScrim').isHidden() && await A.evaluate(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Preview')), 'preview: Escape closes it and focus returns to its Preview button');
+
+  // ---- contrast: the view and the preview in all 10 themes
+  const THEMES = [['', 'dark'], ['', 'light'], ['black', 'dark'], ['black', 'light'], ['burgundy', 'dark'], ['burgundy', 'light'], ['ink', 'dark'], ['ink', 'light'], ['neon', 'dark'], ['neon', 'light']];
+  await A.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important }' });   // settled colours
+  const contrast = (sel) => A.evaluate(([themes, sel]) => {
+    const rgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null; };
+    const over = (f, b) => [f[0] * f[3] + b[0] * (1 - f[3]), f[1] * f[3] + b[1] * (1 - f[3]), f[2] * f[3] + b[2] * (1 - f[3]), 1];
+    const bgOf = (el) => { const cs = []; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) cs.push(c); } return cs.reverse().reduce((a, c) => over(c, a), [0, 0, 0, 1]); };
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const out = {};
+    for (const [pal, mode] of themes) {
+      document.documentElement.dataset.theme = mode;
+      if (pal) document.documentElement.dataset.palette = pal; else delete document.documentElement.dataset.palette;
+      const els = [...document.querySelectorAll(sel)].filter((el) => el.getClientRects().length && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+      const rs = els.map((el) => [ratio(rgb(getComputedStyle(el).color), bgOf(el)), el]);
+      const w = rs.sort((a, b) => a[0] - b[0])[0];
+      out[`${pal || 'teal'}-${mode}`] = Number(w[0].toFixed(2));
+      if (w[0] < 4.5) out[`${pal || 'teal'}-${mode}-worst`] = `${w[1].tagName}.${w[1].className} "${w[1].textContent.trim().slice(0, 30)}"`;
+    }
+    return { out, n: document.querySelectorAll(sel).length };
+  }, [THEMES, sel]);
+  const cv = await contrast('#trainingView th, #trainingView td, #trainingView td *, #trainingView .actions-note, #trainingView .label, #trainingView dt, #trainingView dd, #trainingView label, #trainingView .tr-range, #trainingView .btn');
+  const worstV = Math.min(...Object.values(cv.out).filter((v) => typeof v === 'number'));
+  ok(worstV >= 4.5, `WCAG AA ≥ 4.5:1 on the Training data view in all 10 Patina themes (worst ${worstV}: ${JSON.stringify(cv.out)})`);
+  await prevBtn.click();
+  await A.waitForSelector('#trScrim:not([hidden]) .tr-step');
+  const cp = await contrast('#trScrim h2, #trScrim p, #trScrim dt, #trScrim dd, #trScrim .tr-step-head span, #trScrim figcaption, #trScrim .btn');
+  const worstP = Math.min(...Object.values(cp.out).filter((v) => typeof v === 'number'));
+  ok(worstP >= 4.5, `WCAG AA ≥ 4.5:1 in the preview dialog in all 10 Patina themes (worst ${worstP}: ${JSON.stringify(cp.out)})`);
+  await A.evaluate(() => { delete document.documentElement.dataset.palette; document.documentElement.dataset.theme = 'dark'; });
+  await A.keyboard.press('Escape');
+
+  // ---- export chat: the download is a gzip JSONL of chat lines
+  await A.click('#trExport');
+  await A.waitForSelector('#trScrim:not([hidden]) #trExportGo');
+  await A.waitForFunction(() => /30 trajectories/.test(document.querySelector('#trEstimate')?.textContent ?? ''));
+  ok(await A.locator('#trIdentity').count() === 0, 'export: no identity option for a training admin without TRAINING_IDENTITY_GROUPS');
+  await A.check('#trScrim input[name=trFormat][value=chat]');
+  await A.check('#trScrim input[name=trFrames][value=refs]');
+  const [dl] = await Promise.all([A.waitForEvent('download'), A.click('#trExportGo')]);
+  const file = path.join(OUT, 'export.jsonl.gz');
+  await dl.saveAs(file);
+  const lines = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const trailer = lines.at(-1), chat = lines.slice(0, -1);
+  ok(/^training-chat-[\d-]+\.jsonl\.gz$/.test(dl.suggestedFilename()) && trailer.record === 'export_end' && trailer.trajectories === 30 && chat.length === 60
+    && chat.every((l) => l.messages?.length === 3 && typeof JSON.parse(l.messages[2].tool_calls[0].function.arguments) === 'object' && l.messages[1].content.some((c) => c.type === 'image_url')),
+    `export: the browser downloads chat lines (${dl.suggestedFilename()}, ${chat.length} lines, screenshots as links)`);
+
+  // ---- cross-site: a page on another site links to an identity export; Chromium sends the sign-in cookie with that
+  // top-level navigation (SameSite=Lax) and the server must refuse it: no export starts, no export line is written
+  const evil = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' });
+    r.end(`<!doctype html><title>elsewhere</title><a id="go" href="${BASE}/api/admin/training/export?format=raw&frames=inline">open</a>`); });
+  await new Promise((r) => evil.listen(0, '127.0.0.1', r));
+  cleanups.push(() => new Promise((r) => evil.close(r)));
+  const xsPage = await cA.newPage();
+  const started0 = app.trainingAdmin.stats().exportsStarted;
+  await xsPage.goto(`http://127.0.0.1:${evil.address().port}/`);
+  const [xsResp] = await Promise.all([xsPage.waitForResponse((r) => r.url().includes('/api/admin/training/export')), xsPage.click('#go')]);
+  const xsHeaders = await xsResp.request().allHeaders();
+  ok(xsResp.status() === 403 && xsHeaders['sec-fetch-site'] === 'cross-site' && /al_session=/.test(xsHeaders.cookie ?? '') && app.trainingAdmin.stats().exportsStarted === started0,
+    `cross-site: a link on another site to the export, followed in a signed-in admin's browser (cookie sent, Sec-Fetch-Site ${xsHeaders['sec-fetch-site']}), is refused (${xsResp.status()}) and starts nothing`);
+  await xsPage.close();
+
+  // ---- purge one: a confirmation; the row goes here and, through the live stream, in the other admin's tab
+  await B.click('#viewSeg [data-view="training"]');
+  await B.waitForSelector('#trRows tr[data-tid]');
+  const victim = await A.locator('#trRows tr[data-tid]').nth(1).getAttribute('data-tid');
+  ok(await B.locator(`#trRows tr[data-tid="${victim}"]`).count() === 1, 'purge: the second admin\'s tab shows the trajectory first');
+  await A.locator(`#trRows tr[data-tid="${victim}"]`).getByRole('button', { name: /^Purge/ }).click();
+  await A.waitForSelector('#trScrim:not([hidden]) .tr-confirm');
+  ok(await A.evaluate(() => document.activeElement?.textContent === 'Cancel'), 'purge: the confirmation opens with Cancel focused');
+  await A.locator('#trScrim .btn-danger').click();
+  await A.waitForFunction((t) => !document.querySelector(`#trRows tr[data-tid="${t}"]`) && document.querySelector('#trKTraj').textContent === '29', victim);
+  ok(true, 'purge: the row is gone and the tiles count 29');
+  await B.waitForFunction((t) => !document.querySelector(`#trRows tr[data-tid="${t}"]`), victim, { timeout: 8000 });
+  ok(await B.evaluate(() => window.__live.length >= 1 && document.querySelector('#trKTraj').textContent === '29'), 'live: the other admin\'s tab drops the row on training.changed');
+
+  // ---- privacy purge: reason + typed confirmation (keyboard only)
+  await A.focus('#trPrivacy');
+  await A.keyboard.press('Enter');
+  await A.waitForSelector('#trScrim:not([hidden]) .tr-privacy');
+  ok(await A.evaluate(() => document.activeElement?.id === 'trPBy'), 'privacy purge: keyboard opens it, focus on the first field');
+  let inside = true;
+  for (let i = 0; i < 9; i++) { await A.keyboard.press('Tab'); inside &&= await A.evaluate(() => !!document.activeElement?.closest('#trScrim')); }
+  ok(inside, 'privacy purge: Tab stays inside the dialog');
+  await A.focus('#trPBy');
+  await A.keyboard.press('Tab'); await A.keyboard.type(OP[2]);
+  await A.keyboard.press('Tab'); await A.keyboard.type('Privacy request PR-7 (erasure)');
+  ok(await A.inputValue('#trPVal') === OP[2] && await A.inputValue('#trPReason') === 'Privacy request PR-7 (erasure)' && await A.locator('#trPGo').isDisabled(),
+    'privacy purge: still disabled with operator and reason but without the typed confirmation');
+  await A.keyboard.press('Tab'); await A.keyboard.type('purge');
+  ok(await A.inputValue('#trPConfirm') === 'purge' && await A.locator('#trPGo').isDisabled(), 'privacy purge: the confirmation is case-sensitive');
+  await A.fill('#trPReason', '');
+  await A.fill('#trPConfirm', 'PURGE');
+  ok(await A.locator('#trPGo').isDisabled(), 'privacy purge: disabled without a reason');
+  await A.fill('#trPReason', 'Privacy request PR-7 (erasure)');
+  await A.fill('#trPConfirm', '');
+  await A.focus('#trPConfirm'); await A.keyboard.type('PURGE');
+  ok(await A.locator('#trPGo').isEnabled(), 'privacy purge: enabled with value, reason and PURGE');
+  await A.focus('#trPGo');
+  await A.keyboard.press('Enter');
+  await A.waitForFunction(() => document.querySelector('#trScrim').hidden);
+  await A.waitForFunction((op) => document.querySelector('#trKTraj').textContent !== '29' && ![...document.querySelectorAll('#trRows .tr-op')].some((x) => x.textContent === op), OP[2]);
+  const left = await A.locator('#trKTraj').textContent();
+  ok(left === '19' || left === '20', `privacy purge: every trajectory of that operator is gone (${left} left)`);
+  ok(await A.evaluate(() => document.activeElement?.id === 'trPrivacy'), 'privacy purge: focus returns to the Privacy purge button');
+  // a bad selector: the server's error shows in the dialog
+  await A.click('#trPrivacy');
+  await A.fill('#trPVal', 'not-a-pseudonym');
+  await A.fill('#trPReason', 'r');
+  await A.fill('#trPConfirm', 'PURGE');
+  await A.click('#trPGo');
+  await A.waitForSelector('#trPErr:not([hidden])');
+  ok(/operator must be an operator pseudonym/.test(await A.locator('#trPErr').textContent()), 'privacy purge: a refused request shows the reason in the dialog (role=alert)');
+  await A.keyboard.press('Escape');
+  await A.screenshot({ path: path.join(OUT, 'admin.png'), fullPage: true });
+
+  // ---- [U1] a phone (390 px): the tiles wrap into a grid, the rows become cards (label: value) with their actions in
+  // reach, Export and Privacy purge stay reachable; nothing of the view runs past the screen; AA contrast kept
+  await A.setViewportSize({ width: 390, height: 844 });
+  await A.waitForTimeout(300);
+  const nar = await A.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const view = document.querySelector('#trainingView');
+    const over = [...view.querySelectorAll('*')].filter((el) => !el.closest('.sr-only') && el.getClientRects().length).map((el) => [el, el.getBoundingClientRect()])
+      .filter(([, b]) => b.width && b.height && (b.right > vw + 0.5 || b.left < -0.5)).map(([el, b]) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${[...el.classList].join('.')} ${Math.round(b.left)}–${Math.round(b.right)}`);
+    const kp = [...document.querySelectorAll('#trainingView .tr-kpis .kpi')].map((k) => k.getBoundingClientRect());
+    const tops = [...new Set(kp.map((b) => Math.round(b.top)))];
+    const row = document.querySelector('#trRows tr[data-tid]'), cells = [...row.querySelectorAll('td')];
+    const label = (td) => getComputedStyle(td, '::before').content.replace(/^"|"$/g, '');
+    return { vw, scroll: document.documentElement.scrollWidth, over: over.slice(0, 6), nOver: over.length, rows: tops.length, perRow: Math.max(...tops.map((t) => kp.filter((b) => Math.round(b.top) === t).length)),
+      thead: getComputedStyle(document.querySelector('#trTable thead')).position, labels: cells.map(label),
+      card: row.getBoundingClientRect().width, stacked: new Set(cells.slice(0, 6).map((td) => Math.round(td.getBoundingClientRect().left))).size === 1 };
+  });
+  ok(nar.scroll <= nar.vw && nar.nOver === 0, `[U1] 390 px: no part of the Training data view runs past the screen (page ${nar.scroll}/${nar.vw} px wide; ${nar.nOver} over: ${nar.over.join(', ')})`);
+  ok(nar.rows >= 2 && nar.perRow >= 2 && nar.perRow <= 3, `[U1] 390 px: the five tiles wrap into a ${nar.perRow}-column grid (${nar.rows} rows)`);
+  ok(nar.stacked && nar.thead === 'absolute' && nar.labels.slice(0, 6).join('|') === 'Started|Duration|Operator|Steps|Outcome|Instruction' && nar.card <= nar.vw,
+    `[U1] 390 px: each trajectory is a card of label: value lines (${nar.labels.join(', ')}); the column headers stay for screen readers only`);
+  const mRow = A.locator('#trRows tr[data-tid]').first();
+  for (const name of [/^Preview/, /^Purge/]) {
+    const b = mRow.getByRole('button', { name });
+    await b.scrollIntoViewIfNeeded();
+    const bb = await b.boundingBox();
+    ok(await b.isVisible() && bb.x >= 0 && bb.x + bb.width <= 390 && !(await rejects(b.click({ trial: true, timeout: 3000 }))), `[U1] 390 px: ${name.source.slice(1)} is on screen and clickable (${Math.round(bb.x)}–${Math.round(bb.x + bb.width)})`);
+  }
+  await mRow.getByRole('button', { name: /^Preview/ }).click();
+  await A.waitForSelector('#trScrim:not([hidden]) .tr-step');
+  await A.keyboard.press('Escape');
+  for (const q of ['#trExport', '#trPrivacy']) {
+    await A.locator(q).scrollIntoViewIfNeeded();
+    const bb = await A.locator(q).boundingBox();
+    ok(bb.x >= 0 && bb.x + bb.width <= 390 && !(await rejects(A.locator(q).click({ trial: true, timeout: 3000 }))), `[U1] 390 px: ${q} is reachable (${Math.round(bb.x)}–${Math.round(bb.x + bb.width)})`);
+  }
+  const cm = await contrast('#trainingView td, #trainingView td *, #trainingView dt, #trainingView dd, #trainingView .btn');
+  const cl = await A.evaluate((themes) => {
+    const rgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null; };
+    const over = (f, b) => [f[0] * f[3] + b[0] * (1 - f[3]), f[1] * f[3] + b[1] * (1 - f[3]), f[2] * f[3] + b[2] * (1 - f[3]), 1];
+    const bgOf = (el) => { const cs = []; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) cs.push(c); } return cs.reverse().reduce((a, c) => over(c, a), [0, 0, 0, 1]); };
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    let worst = 99;
+    for (const [pal, mode] of themes) {
+      document.documentElement.dataset.theme = mode;
+      if (pal) document.documentElement.dataset.palette = pal; else delete document.documentElement.dataset.palette;
+      for (const td of document.querySelectorAll('#trRows td[data-label]')) worst = Math.min(worst, ratio(rgb(getComputedStyle(td, '::before').color), bgOf(td)));
+    }
+    delete document.documentElement.dataset.palette; document.documentElement.dataset.theme = 'dark';
+    return Number(worst.toFixed(2));
+  }, THEMES);
+  const worstM = Math.min(...Object.values(cm.out).filter((v) => typeof v === 'number'));
+  ok(worstM >= 4.5 && cl >= 4.5, `[U1] 390 px: WCAG AA ≥ 4.5:1 for the cards, their labels and the tiles in all 10 Patina themes (worst ${worstM}, labels ${cl})`);
+  await A.locator('#trRows tr[data-tid] button').first().focus();
+  await A.keyboard.press('Tab');                                                  // keyboard focus (focus-visible) on Purge
+  const ring = await A.evaluate(() => { const el = document.activeElement, cs = getComputedStyle(el);
+    const after = getComputedStyle(el, '::after');                                // the Patina button ring: an underline (::after) on :focus-visible
+    return { purge: el.classList.contains('tr-purge'), visible: el.matches(':focus-visible'),
+      ring: (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) || (after.content !== 'none' && parseFloat(after.height) >= 2 && !/rgba\(0, 0, 0, 0\)|transparent/.test(after.backgroundColor)) }; });
+  ok(ring.purge && ring.visible && ring.ring, `[U1] 390 px: Tab moves from Preview to Purge inside a card and the focus ring shows (${JSON.stringify(ring)})`);
+  await A.screenshot({ path: path.join(OUT, 'admin-390.png'), fullPage: true });
+  await A.setViewportSize({ width: 1360, height: 900 });
+  ok(!pageErrors.length, `no page errors (${pageErrors.join(' | ')})`);
+  await cA.close(); await cB.close();
+} catch (e) {
+  fail++;
+  console.log(`FAIL  crashed: ${e.stack}`);
+} finally {
+  for (const c of cleanups.reverse()) { try { await c(); } catch { /* best effort */ } }
+  fs.rmSync(data, { recursive: true, force: true });
+}
+console.log(`${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

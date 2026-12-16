@@ -5,6 +5,7 @@
 //     web/server.mjs over HTTP, AI settings handling (publicAi, mergeAiSettings) and cleanOcr;
 // (b) unit tests for web/logger.mjs and web/config.mjs.
 // Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +20,7 @@ import { createLogger, requestContext, traceIdFrom, redact, REDACTED, LEVELS } f
 import { loadConfig, safeConfig, ConfigError, aiHostAllowed, isInternalHost, DEFAULTS } from '../../web/config.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
 import { createScreenReader, MAX_QUEUE, isTransition } from '../../web/vision.mjs';
+const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -572,11 +574,11 @@ try {
     ok(rr.status === 200 && (await rr.json()).name === 'Renamed' && (await db.get('sessions', id)).name === 'Renamed', 'DD-04: rename is saved under the session lock and survives a concurrent rebuild');
     const r404 = await ev.api(new Request('http://local/api/sessions/2020-01-01_00-00-00', { method: 'POST', body: '{"name":"x"}' }));
     ok(r404.status === 404, 'DD-04: renaming a missing session is 404');
-    const src = fs.readFileSync(path.join(ROOT, 'event-api.mjs'), 'utf8'), win = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
-    ok(/const name = await locked\(async \(\) => \{\s*const s = await db\.get\('sessions', id\);/.test(src) && /const name = await locked\(async \(\) => \{\s*const s = await sessions\.get\(sm\[1\]\);/.test(win),
-      'DD-04: event-api.mjs and sp-viewer.mjs both rename inside locked()');
-    ok(/shareable\([sf], \{ avatars: /.test(src) && /shareable\(s, \{ avatars: /.test(win) && /const base = fileBase\(s\);/.test(win) && !/withoutAvatars/.test(win.split('/api/sessions/')[0] + src),
-      'DD-05: both servers export through session-format shareable() with fileBase() names');
+    const src = fs.readFileSync(path.join(ROOT, 'event-api.mjs'), 'utf8');
+    ok(/const name = await locked\(async \(\) => \{\s*const s = await db\.get\('sessions', id\);/.test(src),
+      'DD-04: event-api.mjs renames inside locked()');
+    ok(/shareable\([sf], \{ avatars: /.test(src) && /fileBase\(/.test(src) && !/withoutAvatars/.test(src),
+      'DD-05: the export goes through session-format shareable() with fileBase() names');
   }
 
   // DD-02: Stop says a build is on its way while the recorder drains; a build running then runs again afterwards
@@ -725,55 +727,6 @@ try {
     ok(errs[0] == null && errs[2]?.error, `A1-07: only the newest 200 failed builds are remembered (oldest gone: ${JSON.stringify(errs[0])}, newest: ${errs[2]?.error ? 'error kept' : JSON.stringify(errs[2])})`);
     svc.forget('e-229');
     ok((await eng('e-229')) == null, 'A1-07: forget(id) (session deleted) drops its build state');
-  }
-
-  // A2-03 / A2-06 / A2-11 / A2-01 (Windows app helpers, sp-support.mjs)
-  {
-    const { createScreenSource, createRecorderHealth, mergeCaptures } = await import('../../sp-support.mjs');
-    // A2-03: screen text across the whole session, not its last minutes
-    const start = Date.UTC(2026, 11, 11, 0, 0), hour = 3600_000;
-    const rows = Array.from({ length: 240 }, (_, i) => ({ id: `f${i}`, kind: 'screen', time: new Date(start + i * 15_000).toISOString(), app: 'VMware', window: 'Lab', text: `t${i}` }));
-    const asked = [];
-    const feed = async ({ start: s, end: e, limit }) => { asked.push(limit); return rows.filter((x) => x.time >= s && x.time <= e).reverse().slice(0, limit); };
-    const src = createScreenSource({ feed, screenpipeFrame: async () => null, session: async () => null, savedFrame: async () => null });
-    const got = await src.screens(new Date(start).toISOString(), new Date(start + hour).toISOString(), { limit: 60 });
-    const first = Math.min(...got.map((x) => Date.parse(x.time))), last = Math.max(...got.map((x) => Date.parse(x.time)));
-    ok(got.length === 60 && first - start < 6 * 60_000 && start + hour - last < 6 * 60_000 && asked.length === 12 && got[0].time > got.at(-1).time,
-      `A2-03: Windows screen text spans the whole session in 12 slices, newest first (${got.length} rows, ${Math.round((first - start) / 60_000)}–${Math.round((last - start) / 60_000)} min)`);
-    ok((await src.screens(new Date(start).toISOString(), new Date(start + hour).toISOString(), { limit: 10 })).length === 10, 'A2-03: limit is honoured');
-    // A2-01: frames() with a session: saved JPEGs, ±30 s, just-after first, max, own screens skipped, null platform OK
-    const T = (s) => new Date(start + s * 1000).toISOString();
-    const sess = { id: '2026-12-11_00-00-00', captures: [
-      { time: T(95), app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/1', file: '1.jpg', frame: 1 },
-      { time: T(101), app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/1', file: '2.jpg', frame: 2 },
-      { time: T(100), app: 'Chrome', window: 'Activity Log', url: 'http://localhost:3040/', file: '3.jpg', frame: 3 },
-      { time: T(103), app: 'VMware', window: 'Win11-Lab - VMware Workstation', file: '4.jpg', frame: 4 },
-      { time: T(400), app: 'Chrome', window: 'Messenger | Bob', url: 'https://www.facebook.com/messages/t/1', file: '5.svg', frame: 5 },
-    ] };
-    const read = [];
-    const fsrc = createScreenSource({ feed: async () => [], screenpipeFrame: async () => null, session: async (id) => (id === sess.id ? sess : null),
-      savedFrame: async (id, file) => { read.push(file); return new Uint8Array([0xff, 0xd8, Number(file[0])]); } });
-    let f = await fsrc.frames({ platform: 'facebook.com', time: T(100), sessionId: sess.id, max: 2 });
-    ok(f.length === 2 && f[0].frame === 2 && f[1].frame === 1 && !read.includes('3.jpg'), `A2-01: Windows frames(): that platform's pictures within 30 s, just after first, max 2, own screens skipped (${f.map((x) => x.frame)})`);
-    f = await fsrc.frames({ platform: null, time: T(102), sessionId: sess.id, max: 2 });
-    ok(f.length === 2 && f.map((x) => x.frame).join() === '4,2', `A2-01: no platform (inside a VM): the nearest pictures of anything (${f.map((x) => x.frame)})`);
-    f = await fsrc.frames({ platform: 'linkedin.com', time: T(100), sessionId: sess.id, max: 2 });
-    ok(f.length === 2 && f.every((x) => x.frame !== 3), 'A2-01: platform not seen near then: the nearest non-own pictures');
-    ok(!(await fsrc.frames({ platform: 'facebook.com', time: T(400), sessionId: sess.id })).some((x) => x.frame === 5), 'A2-01: only JPEG screenshots go to the AI');
-    // A2-11: three missed health checks in a row before the recorder counts as gone
-    const h = createRecorderHealth({ downAfter: 3 });
-    ok([h.check(false), h.check(false), h.check(true), h.check(false), h.check(false), h.check(false)].join() === 'unsure,unsure,up,unsure,unsure,down',
-      'A2-11: one or two slow health checks keep the session; the third in a row ends it');
-    const win = fs.readFileSync(path.join(ROOT, 'sp-viewer.mjs'), 'utf8');
-    ok(/spUp\(3000\)/.test(win) && /createRecorderHealth\(\{ downAfter: 3 \}\)/.test(win) && /said === 'unsure'\) return/.test(win), 'A2-11: sessionTick waits 3 s per check and uses the 3-strike rule');
-    // A2-06: screenshots copied outside the lock merge into the session as it is now
-    const fresh = { id: 'x', name: 'Renamed meanwhile', people: [{ id: 'p1' }], captures: [{ time: T(5), frame: 10, file: '10.jpg' }], captures_bytes: 100, captures_until: T(10) };
-    const copy = { captures: [{ time: T(5), frame: 10, file: '10.jpg' }, { time: T(1), frame: 9, file: '9.jpg' }, { time: T(20), frame: 11, file: '11.jpg' }], captures_bytes: 300, captures_until: T(30) };
-    const m = mergeCaptures(fresh, copy);
-    ok(m.name === 'Renamed meanwhile' && m.people.length === 1 && m.captures.map((x) => x.frame).join() === '9,10,11' && m.captures_bytes === 300 && m.captures_until === T(30) && m.screenshots === true,
-      'A2-06: “Keep screenshots” on a finished session merges into the fresh copy (a rename or engagements saved meanwhile stay)');
-    ok(/const merged = await locked\(async \(\) => \{\s*const fresh = await sessions\.get\(ss\[1\]\);\s*if \(!fresh\) return null;/.test(win) && /const on = await locked\(/.test(win),
-      'A2-06: sp-viewer saves screenshots under the session lock (404 if deleted meanwhile)');
   }
 
   // VM-1: the screen reader drops a stale address on a tab/app change and passes the VM to relabel
@@ -930,11 +883,12 @@ try {
     ok(r.j?.sharing === true && r.j.recording === true, 'server: a heartbeat marks the screen as shared');
     r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.from('not a jpeg') });
     ok(r.status === 400 && /JPEG/.test(r.j?.error), 'server: a capture that isn’t a JPEG is 400');
-    const big = Buffer.alloc(6 * 1024 * 1024 + 10); big[0] = 0xff; big[1] = 0xd8;
+    // slice 4: one picture is at most 4 MB (the page sends ≤ 1920 px at JPEG 0.8), the capture body at most 5 MB
+    const big = Buffer.alloc(4 * 1024 * 1024 + 10); big[0] = 0xff; big[1] = 0xd8;
     r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: big });
-    ok(r.status === 400 && /6 MB/.test(r.j?.error), 'server: a JPEG over 6 MB is 400');
-    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.alloc(7 * 1024 * 1024 + 10) });
-    ok(r.status === 413, 'server: a capture body over 7 MB is 413');
+    ok(r.status === 400 && /4 MB/.test(r.j?.error), 'server: a JPEG over 4 MB is 400');
+    r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.alloc(5 * 1024 * 1024 + 10) }).catch((e) => ({ status: e.code === 'ECONNRESET' || e.code === 'EPIPE' ? 413 : 0 }));
+    ok(r.status === 413, 'server: a capture body over 5 MB is 413');
     r = await req(s.port, '/api/capture', { method: 'POST', headers: { ...V, 'x-al-title': title }, body: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
     ok(r.status === 200 && r.j?.ok === true && typeof r.j.text === 'number', 'server: a JPEG capture is recorded (text length returned)');
     r = await req(s.port, '/api/feed?limit=10');
@@ -1101,18 +1055,18 @@ try {
 
     // regions
     for (const r of ['east', 'central', 'west']) {
-      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy' });
+      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' });
       ok(c.region === r && c.production === true && c.ai.egress.enforce === true, `config: REGION=${r} is production`);
     }
     ok(loadConfig({ REGION: 'LOCAL' }).region === 'local', 'config: region names are case-insensitive');
     ok(throwsConfig({ REGION: 'east' })?.message.includes('production region') === true, 'config: production regions need sign-in');
-    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass' }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
+    ok(throwsConfig({ REGION: 'west', AL_PASSWORD: 'short' }) && loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' }).auth.mode === 'basic', 'config: production basic auth needs a 12+ character password');
 
     // OIDC
     const SECRET = 'S'.repeat(48);
     const oidcEnv = { OIDC_MODE: 'oidc', OIDC_ISSUER_URL: 'https://sso.corp.example.com', OIDC_CLIENT_ID: 'activity-log', OIDC_CLIENT_SECRET: 'ping-client-secret',
       OIDC_REDIRECT_URI: 'https://activity.corp.example.com/auth/callback', AL_HOSTS: 'activity.corp.example.com', AL_SESSION_SECRET: SECRET,
-      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
+      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
     const o = loadConfig(oidcEnv);
     ok(o.auth.mode === 'oidc' && o.auth.issuerUrl === 'https://sso.corp.example.com' && o.auth.clientId === 'activity-log' && o.auth.audience === 'activity-log'
       && JSON.stringify(o.auth.scopes) === '["openid","profile","email"]' && JSON.stringify(o.auth.requiredGroups) === '["SOC-Analysts","SOC-Leads"]'
@@ -1146,9 +1100,9 @@ try {
     ok(throwsConfig({ OIDC_MODE: 'none', AL_HOSTS: 'activity.example.com', AL_PASSWORD: 'x'.repeat(16) }), 'config: explicit none with remote hosts is invalid');
 
     // AI egress policy
-    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
-    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
-    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
+    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
+    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
+    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
     ok(throwsConfig({ AI_BASE_URL: 'http://10.1.2.3:4000/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: 'litellm.corp.example.com' }), 'egress: an allow-list is strict, even locally and for private IPs');
     ok(loadConfig({ AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' }).warnings.some((w) => /AI_ALLOWED_HOSTS/.test(w)), 'egress: locally, a public endpoint is only a warning (backwards compatible)');
     ok(throwsConfig({ AI_ALLOWED_HOSTS: 'not a host' }), 'egress: bad allow-list entries rejected');
