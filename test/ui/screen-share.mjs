@@ -229,13 +229,13 @@ try {
 } finally { fake.close(); }
 
 // training off (TRAINING_ENABLED=0 sends no status.training): no notice, the menu as before
-await p.route('**/api/status', async (route) => { const r = await route.fetch(); const j = await r.json(); delete j.training; await route.fulfill({ response: r, json: j }); });
+await p.route('**/api/status', async (route) => { const r = await route.fetch(); const j = await r.json(); delete j.training; await route.fulfill({ response: r, json: j }).catch(() => {}); });
 await p.evaluate(() => refreshStatus());
 await p.click('#startBtn'); await p.waitForSelector('#startMenu:not([hidden])');
 const off = await p.evaluate(() => ({ hidden: $('#trainNotice').hidden, display: getComputedStyle($('#trainNotice')).display, described: $('#startMenu [data-mode="all"]').getAttribute('aria-describedby') }));
 ok(off.hidden && off.display === 'none' && off.described === null, `no training notice when training is off (${JSON.stringify(off)})`);
 await p.keyboard.press('Escape');
-await p.unroute('**/api/status');
+await p.unrouteAll({ behavior: 'wait' });                    // let a status poll still in the handler finish first
 
 ok(!errors.length, `no page errors ${JSON.stringify(errors)}`);
 console.log(`errors ${JSON.stringify(errors)}`);

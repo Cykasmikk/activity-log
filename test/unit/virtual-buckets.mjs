@@ -11,7 +11,9 @@
 // (d) web/sqlite-db.mjs: vb column (migrated), vb chosen at creation and never moved, sharing across vbs, hydration;
 // (e) web/retention.mjs: old sessions hard-deleted through the cascade (notice + audit per vb), young/recording kept,
 //     training hook; (f) web/server.mjs end to end: /readyz keys check, startup migration, retention + live push;
-// (g) the OCR child process environment.
+// (g) the OCR child process environment; (h) [C1] start-up reads walk the layout one level at a time (never the
+//     training vb or a session's frames) after listen, /readyz 503 until hydration is done; [C2] a hard delete whose
+//     object storage delete fails is durable (session_deletes): not restored at the next start, retried, then gone.
 // Checks tagged [R1]..[R6] are the regression tests of the slice 3 review (REFINE 1): [R1] the legacy migration is
 // one-time and never takes access from a legacy object (planted-object attack), [R2] an unreadable encrypted copy is
 // never overwritten, [R3] tesseract gets no secrets, [R4] imports expire by imported_at, [R5] Stop vs a retention
@@ -631,6 +633,7 @@ try {
     lg.child = () => lg;
     const app = await startServer(await env(fs.mkdtempSync(path.join(TMP, 'srv-')), { RETENTION_SESSIONS_DAYS: '30' }), { log: lg, drainDelayMs: 0 });
     cleanups.push(() => app.shutdown('test').catch(() => {}));
+    await app.started;                                             // migration + hydration (after listen), then the first sweep
     await app.retention.idle();
     const legacyRead = await call(app.port, '/api/sessions/2026-01-02_00-00-00', { headers: H(app.port, 'alice', 'al-users') });
     ok(logs.some((l) => /legacy/.test(l.msg) && l.f?.sessions === 1) && ![...mock2.objects.keys()].some((k) => k.includes('/users/')), 'startup: legacy plaintext objects are migrated (logged with counts) and the old ones removed');
@@ -761,6 +764,129 @@ try {
         '[R3] tesseract never sees VB_MASTER_KEYS, S3 credentials, AI key, session secret, OIDC secret or password');
       await o.shutdown('test');
     }
+  }
+
+  // ====================================================================== (h) [C1] start-up at scale; [C2] durable deletes
+  {
+    const m3 = await startMockS3({ accessKey: ACCESS_KEY, secretKey: SECRET_KEY, bucket: BUCKET, pageSize: 100 });
+    cleanups.push(() => m3.close());
+    const c3 = loadConfig({ ...S3_ENV, S3_ENDPOINT: m3.endpoint });
+    const ROOT = 'activity-log/local/vb/';
+    const lists = () => m3.log.filter((x) => x.method === 'GET' && x.query.get('list-type') === '2');
+    const underTraining = (x) => (x.query.get('prefix') ?? '').startsWith(`${ROOT}training/`);
+    const s3 = createS3Store(c3, { log: capture(), sleep: async () => {}, retryBaseMs: 1 });
+    const pic = (t) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(t)]);
+    const frames = (n, tag) => new Map(Array.from({ length: n }, (_, i) => [1_800_000_000_000 + i, { blob: pic(`${tag}-${i}`) }]));
+    const sA = { id: '2026-12-14_09-00-00', name: 'Alpha work', started_at: '2026-12-14T09:00:00.000Z', ended_at: '2026-12-14T09:30:00.000Z', captures: [...frames(6, 'a').keys()].map((frame) => ({ frame })) };
+    const sB = { id: '2026-12-14_10-00-00', name: 'Bob work', started_at: '2026-12-14T10:00:00.000Z', ended_at: '2026-12-14T10:30:00.000Z', captures: [...frames(6, 'b').keys()].map((frame) => ({ frame })) };
+    await s3.saveSession('alice', sA, frames(6, 'a'), { vb: gA, ownerName: 'Alice' });
+    await s3.saveSession('bob', sB, frames(6, 'b'), { vb: PERSONAL_VB, ownerName: 'Bob' });
+    await s3.putSealed(PERSONAL_VB, s3.frameKey(PERSONAL_VB, 'carol', '2026-12-14_11-00-00', 7), pic('cut-short'));   // frames of an upload cut short: no session.alvb
+    await s3.writeMarker('legacy-migration', { started_at: iso(Date.now()), done_at: iso(Date.now()) });
+    // the training vb at scale: thousands of trajectories and frames (never read at start-up)
+    const junk = Buffer.from('ALVB-not-read');
+    for (let i = 0; i < 4000; i++) m3.objects.set(`${ROOT}training/frames/${100000 + i}.jpg.alvb`, { body: junk, contentType: 'image/jpeg', meta: {}, mtime: Date.now() });
+    for (let i = 0; i < 500; i++) m3.objects.set(`${ROOT}training/trajectories/ts-${String(i).padStart(24, '0')}.jsonl.gz.alvb`, { body: junk, contentType: 'application/gzip', meta: {}, mtime: Date.now() });
+    m3.log.length = 0;
+    const all = await s3.loadAllSessions();
+    const L = lists();
+    ok(all.map((x) => x.session.id).sort().join() === [sA.id, sB.id].join() && all.find((x) => x.session.id === sA.id)?.vb === gA, `[C1] loadAllSessions finds every session (${all.length}) with ${L.length} listings`);
+    ok(L.length > 0 && L.every((x) => x.query.get('delimiter') === '/') && !L.some(underTraining), `[C1] start-up listings go one level at a time (delimiter "/") and never under vb/training/ (${L.map((x) => x.query.get('prefix').slice(ROOT.length) || '(root)').join(' | ')})`);
+    ok(!L.some((x) => /\/frames\//.test(x.query.get('prefix') ?? '')) && L.length <= 8 && !m3.log.some((x) => x.method === 'GET' && x.path.includes('/training/')),
+      '[C1] nor any session\'s frames: a handful of small listings, whatever the training vb and the frames hold');
+    // the legacy migration's look for earlier copies also stays out of the training vb
+    const raw3 = createS3Client(c3.s3, { sleep: async () => {} });
+    await raw3.putObject(`activity-log/local/users/${ownerPrefix('erin')}/sessions/L-9/session.json`, JSON.stringify({ format: LEGACY_ENVELOPE_FORMAT, owner: 'erin', visibility: 'private', shared_groups: [], session: { id: 'L-9', name: 'old' } }));
+    m3.log.length = 0;
+    const mig = await s3.migrateLegacy({ planFor: () => null });
+    ok(mig.sessions === 1 && !lists().some(underTraining) && !lists().some((x) => x.query.get('prefix') === ROOT && !x.query.get('delimiter')),
+      `[C1] the legacy migration lists only the session's own folder in each vb, never the training vb or the whole vb tree (${lists().length} listings)`);
+    await s3.deleteSession('erin', 'L-9', [], { vb: PERSONAL_VB });
+
+    // /readyz is 503 while the start-up hydration is still running (/healthz 200 all along); an API request waits for it
+    const H3 = (port, sub, groups) => ({ host: `localhost:${port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+    const env3 = async (dir, extra = {}) => loadConfig({ AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'info', AI_VISION: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-',
+      S3_ENDPOINT: m3.endpoint, S3_BUCKET: BUCKET, S3_ACCESS_KEY_ID: ACCESS_KEY, S3_SECRET_ACCESS_KEY: SECRET_KEY, VB_MASTER_KEYS: VB_KEYS, VB_ACTIVE_KID: 'kid-1', ...extra });
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    m3.hooks.before = async (e) => { if (e.method === 'GET' && e.query.get('delimiter') === '/') await gate; };
+    m3.log.length = 0;
+    const hlog = capture();
+    const app = await startServer(await env3(fs.mkdtempSync(path.join(TMP, 'srv-slow-'))), { log: hlog, drainDelayMs: 0 });
+    cleanups.push(() => app.shutdown('test').catch(() => {}));
+    const hz = await call(app.port, '/healthz'), rz = await call(app.port, '/readyz');
+    ok(hz.status === 200 && rz.status === 503 && rz.j.checks.hydrated === false && rz.j.checks.s3 === true && rz.j.checks.db === true,
+      `[C1] server: listening before the start-up hydration is done: /healthz ${hz.status}, /readyz ${rz.status} (checks.hydrated ${rz.j?.checks?.hydrated})`);
+    let answered = false;
+    const pendingList = call(app.port, '/api/sessions', { headers: H3(app.port, 'alice', 'al-users,al-holding-alpha') }).then((r) => { answered = true; return r; });
+    await new Promise((r) => setTimeout(r, 300));
+    ok(!answered && !hlog.lines.some((l) => l.msg === 'object storage hydrated'), '[C1] server: an API request during the hydration waits for it (no half-restored session list)');
+    release();
+    await app.started;
+    const startupLists = lists();                    // what start-up listed (the retention sweep runs after it)
+    const rz2 = await call(app.port, '/readyz'), got = await pendingList;
+    const done = hlog.lines.find((l) => l.msg === 'object storage hydrated');
+    ok(rz2.status === 200 && rz2.j.checks.hydrated === true && got.status === 200 && got.j.sessions.some((x) => x.id === sA.id),
+      `[C1] server: /readyz turns 200 once hydration is done; the waiting request then lists the restored session (${rz2.status})`);
+    ok(done?.level === 'info' && done.f?.restored === 2 && Number.isFinite(done.f?.took_ms) && startupLists.length > 0 && !startupLists.some(underTraining),
+      `[C1] server: hydration completion is logged (${JSON.stringify(done?.f)}); no start-up listing under vb/training/ (${startupLists.length} listings)`);
+    m3.hooks.before = null;
+    await app.shutdown('test');
+
+    // [C2] a hard delete whose object storage delete fails is durable: not restored at the next start, retried, done
+    const dataD = fs.mkdtempSync(path.join(TMP, 'srv-del-'));
+    const dlog = capture();
+    let d1 = await startServer(await env3(dataD), { log: dlog, drainDelayMs: 0 });
+    await d1.started;
+    const AH3 = (port) => ({ ...H3(port, 'alice', 'al-users,al-holding-alpha'), 'content-type': 'application/json' });
+    const imp = await call(d1.port, '/api/sessions/import', { method: 'POST', headers: AH3(d1.port),
+      body: JSON.stringify({ format: 'activity-log-session', version: 2, name: 'To delete', started_at: iso(Date.now() - 3_600_000), ended_at: iso(Date.now() - 3_000_000), actions: [] }) });
+    const did = imp.j?.id;
+    const inS3 = () => [...m3.objects.keys()].some((k) => k.includes(`/sessions/${did}/`));
+    for (let i = 0; i < 100 && !inS3(); i++) await new Promise((r) => setTimeout(r, 30));
+    ok(imp.status === 200 && inS3(), `[C2] setup: Alice's session is in object storage (${did})`);
+    m3.hooks.before = (e) => (e.method === 'DELETE' ? 503 : undefined);           // object storage refuses deletes
+    const del = await call(d1.port, `/api/sessions/${did}`, { method: 'DELETE', headers: AH3(d1.port) });
+    await d1.shutdown('test');                                                    // flushes the (failing) delete
+    ok(del.status === 200 && inS3() && dlog.lines.some((l) => l.level === 'warn' && /object storage delete failed: kept and retried/.test(l.msg) && l.f?.session === did),
+      '[C2] the delete answers 200; object storage refused it (the copy is still there), logged as kept and retried');
+    dlog.lines.length = 0;
+    d1 = await startServer(await env3(dataD), { log: dlog, drainDelayMs: 0 });   // restart on the same volume, deletes still failing
+    cleanups.push(() => d1.shutdown('test').catch(() => {}));
+    await d1.started;
+    const after = await call(d1.port, `/api/sessions/${did}`, { headers: AH3(d1.port) });
+    const listed = (await call(d1.port, '/api/sessions', { headers: AH3(d1.port) })).j?.sessions ?? [];
+    ok(after.status === 404 && !listed.some((x) => x.id === did) && inS3() && dlog.lines.find((l) => l.msg === 'object storage hydrated')?.f?.deleted === 1,
+      `[C2] restart: the deleted session is NOT restored from object storage while its delete is pending (${after.status})`);
+    m3.hooks.before = null;                                                       // object storage is back
+    await d1.retention.idle();                                                    // the start-up sweep (deletes not due yet)
+    const sw = await d1.retention.sweep({ now: Date.now() + DAY });               // the next sweep retries it (backoff is due)
+    ok(sw.deletes?.done === 1 && sw.deletes.pending === 0 && !inS3(), `[C2] the retention sweep retries the delete and it succeeds (${JSON.stringify(sw.deletes)}); nothing left in object storage`);
+    await d1.shutdown('test');
+    d1 = await startServer(await env3(fs.mkdtempSync(path.join(TMP, 'srv-del-fresh-'))), { log: capture(), drainDelayMs: 0 });
+    await d1.started;
+    ok((await call(d1.port, `/api/sessions/${did}`, { headers: AH3(d1.port) })).status === 404, '[C2] even a fresh volume no longer finds it');
+    await d1.shutdown('test');
+
+    // [C2] the store: the row is written with the delete, blocks reuse of the id and hydration, goes once confirmed (404 = gone)
+    const sdb = openDb(path.join(TMP, 'del-store.db'), { s3, log: capture() });
+    const SA2 = sdb.forActor({ sub: 'alice', name: 'Alice', holdingGroups: ['al-holding-alpha'] });
+    const sid2 = '2026-12-14_12-00-00';
+    await SA2.put('sessions', { id: sid2, name: 'x', started_at: '2026-12-14T12:00:00.000Z', ended_at: '2026-12-14T12:10:00.000Z', actions: [] });
+    await sdb.flushS3();
+    m3.hooks.before = (e) => (e.method === 'DELETE' ? 500 : undefined);
+    await SA2.deleteSession(sid2);
+    await sdb.flushS3();
+    const r1 = await sdb.retrySessionDeletes({ all: true });
+    ok(r1.failed === 1 && r1.pending === 1 && SA2.sessionIdTaken(sid2) && (await sdb.hydrateFromS3()).deleted === 1 && !(await SA2.get('sessions', sid2)),
+      `[C2] store: a failed delete stays pending (${JSON.stringify(r1)}); its id is not handed out again and hydration skips it`);
+    ok((await sdb.retrySessionDeletes({ now: Date.now() })).done === 0, '[C2] store: backoff: a sweep right after the failure does not retry it yet');
+    m3.hooks.before = null;
+    for (const k of [...m3.objects.keys()]) if (k.includes(`/sessions/${sid2}/`)) m3.objects.delete(k);   // already gone there: a 404 counts as done
+    const r2 = await sdb.retrySessionDeletes({ now: Date.now() + DAY });
+    ok(r2.done === 1 && r2.pending === 0 && !SA2.sessionIdTaken(sid2), `[C2] store: once confirmed (a missing object counts as gone) the row goes (${JSON.stringify(r2)})`);
+    sdb.close();
   }
 } catch (e) {
   failed++;

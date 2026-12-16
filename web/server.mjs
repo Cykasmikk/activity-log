@@ -163,23 +163,12 @@ export async function startServer(cfg, {
   const training = createTrainingPipeline({ db, s3, training: trainingCfg, region: cfg.region, appVersion: APP_VERSION, log: apiLog,
     pseudonymKey: trainingCfg.pseudonymKey ?? (trainingCfg.enabled || db.training.hasAny() ? db.training.localKey() : null),
     isRecording: (who, id) => db.isRecordingSession(who, id) });     // the sweep leaves stale rows of live recordings alone
-  if (s3) {
-    if (!s3.keysReady()) log.error('the active encryption key (VB_ACTIVE_KID) is not loaded: nothing is written to object storage and /readyz stays 503');
-    try {
-      // once (a done marker in SQLite and, sealed, in object storage); S3_MIGRATE_LEGACY=1 runs it again on purpose
-      const mig = await db.migrateLegacyS3({ force: cfg.s3.migrateLegacy === true });
-      if (!mig.ran) log.debug('legacy object storage migration already done', { done_at: mig.done_at ?? undefined });
-      else if (!mig.done_at) log.warn('legacy object storage migration not finished: what failed is retried at the next start', { failed: mig.failed });
-    } catch (e) {
-      log.error('legacy object storage migration failed at startup; it is retried at the next start', { err: e?.message });
-    }
-    try {
-      const h = await db.hydrateFromS3();
-      log.info('object storage hydrated', { provider: s3.provider, bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.loaded, skipped: h.skipped });
-    } catch (e) {
-      log.warn('object storage hydration failed at startup; continuing with local SQLite', { err: e?.message });
-    }
-  }
+  if (s3 && !s3.keysReady()) log.error('the active encryption key (VB_ACTIVE_KID) is not loaded: nothing is written to object storage and /readyz stays 503');
+  // Object storage start-up work (the one-time legacy migration, deletes still pending, hydration) runs AFTER listen
+  // (startObjectStorage below): /healthz answers at once, so a big bucket or a slow object store can't trip the
+  // startupProbe; /readyz answers 503 (checks.hydrated false) until it is done. /api requests that reach the pod
+  // meanwhile (the mesh routes none to a pod that isn't ready) wait for it: nobody sees a half-restored session list.
+  let started = !s3, startup = Promise.resolve();
   let s3Probe = { at: 0, ok: false };
   const s3Ready = async () => {
     if (!s3) return true;
@@ -315,8 +304,10 @@ export async function startServer(cfg, {
       // training telemetry: every picture is recorded once for training with its OCR lines (with their boxes) and
       // size, and its image kept (TRAINING_CAPTURE_FRAMES, under its own id) whatever "Keep screenshots" says; the
       // look that reads it refers to it by `obs` (the training store's id, scoped to the recording)
+      // Only while the screen reader is reading (an AI model connected, AI_VISION on): steps come only from its looks, so
+      // without it a picture kept for training is one no step could ever refer to.
       let meta = null;
-      if (training.enabled && st.current) {
+      if (training.enabled && st.current && reader) {
         const size = jpegSize(buf), lines = ocrLines(tsv, size ?? {});
         const kept = await training.frame({ session: st.current, id: frameId, time: now, buf, ocr: lines }).catch((e) => { apiLog.warn('training frame not kept', { err: e?.message }); return null; });
         meta = { session: st.current, obs: kept?.obs ?? null, w: size?.w ?? null, h: size?.h ?? null };
@@ -383,6 +374,9 @@ export async function startServer(cfg, {
     }
   }
   const activeRuntimes = () => (multiUser ? [...tenants.values()] : [localRuntime]);
+  // the store refuses (409) to delete a session its owner's runtime is still finishing after Stop, whoever asks (the
+  // owner, an admin, the retention sweeper)
+  db.setFinishingCheck((owner, id) => !!(multiUser ? tenants.get(owner) : localRuntime)?.events.isFinishing(id));
   function runtimeFor(actor) {
     if (!multiUser) return localRuntime;
     let rt = tenants.get(actor.sub);
@@ -435,7 +429,9 @@ export async function startServer(cfg, {
   ];
   for (const t of timers) t.unref();
   pruneAll().catch((e) => log.warn('pruning old activity failed', { err: e }));
-  retention.start();                                         // now, then every ~6 h (unref'd)
+  // retention: now, then every ~6 h (unref'd); with object storage, once its start-up work is done (startObjectStorage),
+  // so the first sweep sees the restored sessions
+  if (!s3) retention.start();
 
   // ---------------------------------------------------------------- http
   const HOSTS = new Set(cfg.hosts);
@@ -469,8 +465,8 @@ export async function startServer(cfg, {
       if (url.pathname === '/healthz' || url.pathname === '/readyz') {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"error":"method not allowed"}');
         if (url.pathname === '/healthz') return send(res, 200, JSON.stringify({ ok: true, region: cfg.region }));
-        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready(), keys: s3.keysReady() } : {}), draining };
-        const ready = checks.db && checks.auth && (checks.s3 ?? true) && (checks.keys ?? true) && !draining;
+        const checks = { db: db.ping(), auth: auth.isReady(), ...(s3 ? { s3: await s3Ready(), keys: s3.keysReady(), hydrated: started } : {}), draining };
+        const ready = checks.db && checks.auth && (checks.s3 ?? true) && (checks.keys ?? true) && (checks.hydrated ?? true) && !draining;
         return send(res, ready ? 200 : 503, JSON.stringify({ ok: ready, region: cfg.region, checks }));
       }
       const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
@@ -498,6 +494,7 @@ export async function startServer(cfg, {
         seen.user = who.user.sub;
         seen.who = who.user;
       }
+      if (!started && url.pathname.startsWith('/api/')) await startup;      // object storage start-up still running
       if (url.pathname === '/api/stream') {
         if (req.method !== 'GET') return send(res, 405, '{"error":"method not allowed"}');
         if (draining) return send(res, 503, '{"error":"shutting down"}');
@@ -631,6 +628,34 @@ export async function startServer(cfg, {
     s3_bucket: cfg.s3?.bucket ?? null, ocr: OCR, screen_reader: !!cfg.ai.vision, ai_model: cfg.ai.defaults?.model || null, ai_host: cfg.ai.defaults ? (() => { try { return new URL(cfg.ai.defaults.baseUrl).host; } catch { return null; } })() : null,
     ai_egress: cfg.ai.egress.enforce ? (cfg.ai.egress.allowExternal ? 'any host' : cfg.ai.egress.allowedHosts.length ? 'allow-list' : 'internal only') : 'not enforced' });
 
+  // ---------------------------------------------------------------- object storage start-up (after listen)
+  // the legacy migration (once: a done marker in SQLite and, sealed, in object storage; S3_MIGRATE_LEGACY=1 runs it
+  // again on purpose), deletes that weren't confirmed before the restart, then hydration; each step's failure is logged
+  // and the next one still runs. /readyz turns ready when all are done.
+  async function startObjectStorage() {
+    const t0 = Date.now();
+    try {
+      const mig = await db.migrateLegacyS3({ force: cfg.s3.migrateLegacy === true });
+      if (!mig.ran) log.debug('legacy object storage migration already done', { done_at: mig.done_at ?? undefined });
+      else if (!mig.done_at) log.warn('legacy object storage migration not finished: what failed is retried at the next start', { failed: mig.failed });
+    } catch (e) {
+      log.error('legacy object storage migration failed at startup; it is retried at the next start', { err: e?.message });
+    }
+    try { await db.retrySessionDeletes({ all: true }); } catch (e) { log.warn('object storage deletes could not be retried at startup (retried at the next sweep)', { err: e?.message }); }
+    try {
+      const h = await db.hydrateFromS3();
+      log.info('object storage hydrated', { provider: s3.provider, bucket: cfg.s3.bucket, region: cfg.s3.region, restored: h.loaded, skipped: h.skipped, deleted: h.deleted, took_ms: Date.now() - t0 });
+    } catch (e) {
+      log.warn('object storage hydration failed at startup; continuing with local SQLite', { err: e?.message, took_ms: Date.now() - t0 });
+    }
+  }
+  if (s3) {
+    startup = startObjectStorage().catch((e) => log.error('object storage start-up failed', { err: e?.message })).finally(() => {
+      started = true;
+      if (!draining) retention.start();
+    });
+  }
+
   // ---------------------------------------------------------------- graceful shutdown
   let stopping = null;
   function shutdown(signal = 'shutdown') {
@@ -650,6 +675,10 @@ export async function startServer(cfg, {
       server.closeAllConnections();
       await Promise.race([closed, sleep(1000)]);
       auth.close();
+      if (!started) {                     // object storage start-up still running: give it what is left of the grace period
+        const done = await Promise.race([startup.then(() => true), sleep(Math.max(0, deadline - Date.now() - 1000)).then(() => false)]);
+        if (!done) log.warn('shutdown: object storage start-up did not finish in time (it runs again at the next start)');
+      }
       // flush every active user's screen reader and snapshot their open recording within the grace period
       const rts = activeRuntimes();
       for (const rt of rts) {
@@ -687,7 +716,9 @@ export async function startServer(cfg, {
   // runtimeOf(sub): a person's event API (single-user: the one), for tests and diagnostics; not reachable over HTTP
   // retention: the sweeper (sweep(), idle(), setTrainingHook()), for tests and the training telemetry slice
   // trainingAdmin: the training data admin (stats(): exports running, trajectories read), for tests
-  return { server, port, shutdown, auth, retention, training, trainingAdmin, isDraining: () => draining, runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
+  // started: resolves once the object storage start-up work is done (at once without object storage), for tests
+  return { server, port, shutdown, auth, retention, training, trainingAdmin, isDraining: () => draining, started: startup.then(() => undefined),
+    runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 
 // ---------------------------------------------------------------- `node web/server.mjs`

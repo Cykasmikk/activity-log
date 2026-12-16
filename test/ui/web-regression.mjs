@@ -31,7 +31,7 @@ const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'parity-session-v2.json');  
 // Every screen and dialog that is snapped. A new screen or dialog needs an entry here and a snap() below.
 const SCREENS = ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', 'side-dock', 'engagement', 'summary',
   'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu',
-  'training-view', 'training-preview', 'training-export', 'training-purge'];
+  'training-view', 'training-preview', 'training-export', 'training-purge', 'training-view-mobile'];
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
@@ -233,6 +233,12 @@ try {
   await page.waitForSelector('#trScrim:not([hidden]) .tr-privacy');
   await snap('training-purge', '#trScrim .picker');
   await page.keyboard.press('Escape');
+  // the same view on a phone (390 px): tiles in a grid, each trajectory a card (label: value) with its actions
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await mask();
+  await snap('training-view-mobile', '#trainingView');
+  await page.setViewportSize({ width: 1360, height: 900 });
 } catch (e) { driveError = e; }
 await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 5000))]);
 await stopServer();

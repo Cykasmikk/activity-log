@@ -152,6 +152,21 @@ runtime npm dependencies, zero public egress, Node 22 built-ins only.
   export reads nothing.
 - SQLite at rest: the overlays ask for an encrypted ceph-csi RBD StorageClass (LUKS, keys in the KMS).
 
+### Fixed (final review before release)
+
+- **Training redaction** also catches HTTP `Basic` credentials, `name=value` / `name: value` secrets
+  (`password=`, `DB_PASSWORD=`, `client_secret:`, `AWS_SECRET_ACCESS_KEY=`, ...) and command-line credentials
+  (`curl -u user:pass`, `--password=x`); ordinary prose ("password reset email sent") is left alone; linear time.
+- **Start-up never lists training objects**: object storage is walked one level at a time and `vb/training/` is
+  skipped, so a large training set can't stall start-up. Hydration and the legacy migration run after the port opens;
+  `/healthz` is 200 at once and `/readyz` stays 503 (`checks.hydrated: false`) until they finish.
+- **A deleted session can't come back**: object-storage deletes are recorded durably (`session_deletes`, same
+  transaction as the delete), retried at start-up and on each retention sweep, and skipped by hydration.
+- **Delete right after Stop**: refused with 409 while the session is still being finished; late screen-reader events
+  inside a deleted session's window are dropped.
+- **Training pictures** are kept only while the screen reader runs, and pictures no stored step uses are pruned.
+- **Training data on phones**: KPI tiles wrap and trajectories show as cards with reachable Preview / Purge.
+
 ### Upgrading from 0.1.0
 
 1. **New secrets** in the secret store, per region (never in git):

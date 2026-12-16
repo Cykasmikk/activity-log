@@ -23,6 +23,9 @@
 //   <prefix>/<region>/vb/<vbId>/<owner>/sessions/<sessionId>/session.alvb
 //   <prefix>/<region>/vb/<vbId>/<owner>/sessions/<sessionId>/frames/<frameId>.alvb
 // where <vbId> is personal | g-<16 hex> | training, <owner> = ownerPrefix(sub) = "<slug>-<12 hex of sha256(sub)>".
+// Start-up reads (loadAllSessions, the legacy migration's look for earlier copies) walk this layout one level at a time
+// (ListObjectsV2 with delimiter "/"): vb ids, then owners, then session folders, then each session.alvb by its key. So
+// the training vb (millions of frames and trajectories) and the sessions' frames are never listed at start-up.
 // The v0.1.0 plaintext layout (<prefix>/<region>/users/<owner>/sessions/<id>/session.json + frames/<f>.jpg) is only
 // read by migrateLegacy(), which moves it into the encrypted layout once (verified, then the old object is deleted).
 import crypto from 'node:crypto';
@@ -40,7 +43,8 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const META_KEY = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const META_VALUE = /^[\x20-\x7e]*$/;
 const EMPTY_SHA256 = crypto.createHash('sha256').update('').digest('hex');
-const SESSION_RE = /^([a-z0-9-]+)\/sessions\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/session\.alvb$/;
+const OWNER_SEG = /^[a-z0-9-]{1,64}$/;                 // ownerPrefix(); "_system" and anything else are not owners
+const COPY_FRAME_RE = /^frames\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.alvb$/;
 const LEGACY_SESSION_RE = /^([a-z0-9-]+)\/sessions\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/session\.json$/;
 const LEGACY_FRAME_RE = /\/frames\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.jpg$/;
 
@@ -252,7 +256,33 @@ export function createS3Client(cfgOrS3, { log, fetch: fetchImpl = globalThis.fet
     throw new S3Error('S3 LIST failed: too many pages');
   }
   const listObjects = async (listPrefix) => (await listEntries(listPrefix)).map((e) => e.key);
-  return Object.freeze({ headBucket, putObject, getObject, deleteObject, listObjects, listEntries, provider: providerName, label: profile.label, region });
+  // One level under a prefix (ListObjectsV2, delimiter "/"): { prefixes: ['<prefix><name>/', …] sorted, keys: [the
+  // objects right there] }. What is deeper is never listed. (A server that ignored the delimiter would still be read
+  // right: its deeper keys are folded into their first-level folder here, only less cheaply.)
+  async function listLevel(listPrefix) {
+    const prefixes = new Set(), keys = [];
+    let token;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const res = await send('GET', '', { query: { 'list-type': 2, prefix: listPrefix, delimiter: '/', 'continuation-token': token } });
+      if (!res.ok) throw await fail(res, 'LIST');
+      const xml = await res.text();
+      for (const c of xml.match(/<CommonPrefixes>[\s\S]*?<\/CommonPrefixes>/g) ?? []) {
+        const p = tag(c, 'Prefix');
+        if (p !== undefined && p.startsWith(listPrefix) && p.length > listPrefix.length && p.endsWith('/')) prefixes.add(p);
+      }
+      for (const c of xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? []) {
+        const k = tag(c, 'Key');
+        if (k === undefined || !k.startsWith(listPrefix)) continue;
+        const slash = k.indexOf('/', listPrefix.length);
+        if (slash >= 0) prefixes.add(k.slice(0, slash + 1)); else keys.push(k);
+      }
+      const truncated = tag(xml, 'IsTruncated') === 'true';
+      token = tag(xml, 'NextContinuationToken');
+      if (!truncated || !token) return { prefixes: [...prefixes].sort(), keys };
+    }
+    throw new S3Error('S3 LIST failed: too many pages');
+  }
+  return Object.freeze({ headBucket, putObject, getObject, deleteObject, listObjects, listEntries, listLevel, provider: providerName, label: profile.label, region });
 }
 
 // ---------------------------------------------------------------- the encrypted, virtual-bucket store
@@ -335,25 +365,45 @@ export function createS3Store(cfg, { keyring = cfg?.vb?.keyring, log, ...clientO
   const envelopeOk = (env, vb, ownerSeg, sid) => env?.format === ENVELOPE_FORMAT && env.vb === vb && typeof env.owner === 'string' && env.owner && env.owner.length <= 512
     && ownerPrefix(env.owner) === ownerSeg && env.session?.id === sid && ['private', 'group'].includes(env.visibility)
     && Array.isArray(env.shared_groups) && env.shared_groups.every((g) => typeof g === 'string');
+  // The vbs sessions live in (every vb id under <prefix>/<region>/vb/ but training), one listing level: nothing inside
+  // a vb is listed here.
+  async function sessionVbs() {
+    const { prefixes } = await client.listLevel(vbsRoot);
+    return prefixes.map((p) => p.slice(vbsRoot.length, -1)).filter((vb) => isVbId(vb) && vb !== TRAINING_VB);
+  }
+  // A vb's session folders [{ ownerSeg, sid, dir }]: its owner folders, then each one's sessions/ folder, one level
+  // each (a session's frames are below its folder and never listed; _system is not an owner).
+  async function sessionDirs(vb) {
+    const root = vbRoot(vb), out = [];
+    for (const ownerDir of (await client.listLevel(root)).prefixes) {
+      const ownerSeg = ownerDir.slice(root.length, -1);
+      if (!OWNER_SEG.test(ownerSeg)) continue;
+      const sessions = `${ownerDir}sessions/`;
+      for (const dir of (await client.listLevel(sessions)).prefixes) {
+        const sid = dir.slice(sessions.length, -1);
+        if (SAFE_ID.test(sid)) out.push({ ownerSeg, sid, dir });
+      }
+    }
+    return out;
+  }
   // Every session in every vb of this region: [{ vb, owner, owner_name, visibility, shared_groups, session, frameIds }].
   // Objects that don't decrypt or don't match their own key (vb, owner segment, session id) are skipped (logged).
+  // A session folder without a session.alvb (frames of an upload cut short) has nothing to restore.
   async function loadAllSessions() {
     const out = [];
-    for (const key of await client.listObjects(vbsRoot)) {
-      const rest = key.slice(vbsRoot.length), slash = rest.indexOf('/');
-      const vb = rest.slice(0, slash);
-      if (slash < 0 || !isVbId(vb) || vb === TRAINING_VB) continue;
-      const m = rest.slice(slash + 1).match(SESSION_RE);
-      if (!m) continue;
-      try {
-        const got = await getSealed(vb, key);
-        if (!got) continue;
-        const env = JSON.parse(got.body.toString('utf8'));
-        if (!envelopeOk(env, vb, m[1], m[2])) { logger.error('object storage session skipped: it does not match its key', { vb, key }); continue; }
-        const frameIds = [...new Set((env.session.captures ?? []).map((c) => c?.frame).filter((f) => f !== undefined && f !== null))];
-        out.push({ vb, owner: env.owner, owner_name: typeof env.owner_name === 'string' ? env.owner_name : '', visibility: env.visibility,
-          shared_groups: env.visibility === 'group' ? env.shared_groups : [], session: env.session, frameIds });
-      } catch (e) { logger.warn('object storage session skipped: unreadable', { vb, key, err: e.message }); }
+    for (const vb of await sessionVbs()) {
+      for (const { ownerSeg, sid, dir } of await sessionDirs(vb)) {
+        const key = `${dir}session.alvb`;
+        try {
+          const got = await getSealed(vb, key);
+          if (!got) continue;
+          const env = JSON.parse(got.body.toString('utf8'));
+          if (!envelopeOk(env, vb, ownerSeg, sid)) { logger.error('object storage session skipped: it does not match its key', { vb, key }); continue; }
+          const frameIds = [...new Set((env.session.captures ?? []).map((c) => c?.frame).filter((f) => f !== undefined && f !== null))];
+          out.push({ vb, owner: env.owner, owner_name: typeof env.owner_name === 'string' ? env.owner_name : '', visibility: env.visibility,
+            shared_groups: env.visibility === 'group' ? env.shared_groups : [], session: env.session, frameIds });
+        } catch (e) { logger.warn('object storage session skipped: unreadable', { vb, key, err: e.message }); }
+      }
     }
     return out;
   }
@@ -445,24 +495,22 @@ export function createS3Store(cfg, { keyring = cfg?.vb?.keyring, log, ...clientO
       if (back.status !== 'ok' || !back.body.equals(plaintext)) throw new S3Error('the migrated object did not read back intact');
       return true;
     };
-    // the vb an earlier (partial) run already put this owner's session in, from the encrypted copies there
-    let copies = null;
-    const COPY_RE = /^([a-z0-9-]+)\/([a-z0-9-]+)\/sessions\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(session\.alvb|frames\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.alvb)$/;
+    // the vb an earlier (partial) run already put this owner's session in, from the encrypted copies there: in each
+    // session vb (one listing level; never the training vb), only this one session's folder is listed
+    let vbs = null;
     async function vbOfCopies(ownerSeg, sid) {
-      if (!copies) {
-        copies = new Map();
-        for (const key of await client.listObjects(vbsRoot)) {
-          const m = key.slice(vbsRoot.length).match(COPY_RE);
-          if (!m || !isVbId(m[1]) || m[1] === TRAINING_VB) continue;
-          const id = `${m[2]}/${m[3]}`, byVb = copies.get(id) ?? new Map();
-          const c = byVb.get(m[1]) ?? { session: null, keys: [] };
-          if (m[4] === 'session.alvb') c.session = key; else c.keys.push(key);
-          byVb.set(m[1], c);
-          copies.set(id, byVb);
+      vbs ??= await sessionVbs();
+      const byVb = new Map();
+      for (const vb of vbs) {
+        const dir = `${vbRoot(vb)}${ownerSeg}/sessions/${sid}/`;
+        const c = { session: null, keys: [] };
+        for (const key of await client.listObjects(dir)) {
+          const rest = key.slice(dir.length);
+          if (rest === 'session.alvb') c.session = key; else if (COPY_FRAME_RE.test(rest)) c.keys.push(key);
         }
+        if (c.session || c.keys.length) byVb.set(vb, c);
       }
-      const byVb = copies.get(`${ownerSeg}/${sid}`);
-      if (!byVb) return null;
+      if (!byVb.size) return null;
       const ranked = [...byVb.entries()].sort(([va, a], [vb2, b]) => (!!b.session - !!a.session) || (b.keys.length - a.keys.length) || (va < vb2 ? -1 : 1));
       for (const [vb, c] of ranked) if ((await readSealed(vb, c.session ?? c.keys[0], { quiet: true })).status === 'ok') return vb;
       return null;                                     // only copies that don't open: nothing to follow

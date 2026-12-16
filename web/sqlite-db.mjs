@@ -12,12 +12,19 @@
 // Sessions are private to their owner until shared (updateSharing). Not readable = undefined (no existence leak).
 // deleteSession(id) is the hard delete: the session, its owner's activity and screenshots in its window (never anyone
 // else's), its Object Storage copy; audienceOf(id) (root store) says who may read a session, for the live push.
+// It is refused (409) while its owner records it or while it is still being finished after Stop (setFinishingCheck);
+// activity stamped inside a deleted recording's window that arrives afterwards (a screen reader still reading the last
+// pictures) is dropped, so nothing of it comes back.
 //
 // Hybrid storage: with { s3 } (web/s3-store.mjs) ended, finalized or shared sessions are copied, with their kept
 // frames, to S3-compatible object storage (Ceph RGW or Oracle Object Storage) in the background (flushS3() waits for
 // that), encrypted into the session's virtual bucket; deleting deletes there too; hydrateFromS3() restores sessions
 // into a fresh database on start-up (frames are fetched when first opened); migrateLegacyS3() moves the v0.1.0
 // plaintext layout into the encrypted one once.
+// An object storage delete is durable: the session_deletes row is written in the same transaction as the delete and
+// removed only once object storage confirmed it (a missing object counts as gone). One that fails is retried
+// (retrySessionDeletes: every start, and each retention sweep with backoff); meanwhile hydrateFromS3() never restores
+// it and its id is not handed out again (sessionIdTaken).
 //
 // Virtual buckets: every session row has a `vb` (personal | g-<16 hex> | training, web/vb-crypto.mjs), chosen when the
 // session is created from its owner's holding groups (VB_GROUP_PRIORITY, else the lexicographically first; none =
@@ -108,6 +115,9 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       ocr TEXT NOT NULL DEFAULT '[]', blob BLOB NOT NULL);
     CREATE INDEX IF NOT EXISTS training_frames_session ON training_frames(session);
     CREATE INDEX IF NOT EXISTS training_frames_time ON training_frames(time);
+    -- object storage deletes of hard-deleted sessions not yet confirmed (frames: ids of the session's frames, JSON)
+    CREATE TABLE IF NOT EXISTS session_deletes (id TEXT NOT NULL, owner TEXT NOT NULL, vb TEXT NOT NULL, frames TEXT NOT NULL DEFAULT '[]',
+      attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT, created_at TEXT NOT NULL, PRIMARY KEY (id, owner, vb));
   `);
   const tx = (fn) => {
     db.exec('BEGIN IMMEDIATE');
@@ -223,6 +233,16 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         ELSE COALESCE(json_extract(data, '$.ended_at'), json_extract(data, '$.saved_at'), json_extract(data, '$.started_at')) END) END) < ? ORDER BY id`),
     sfDel: q('DELETE FROM session_frames WHERE session = ?'),
     sfPut: q('INSERT OR IGNORE INTO session_frames (frame, session) VALUES (?, ?)'),
+    // durable object storage deletes (created_at tells a newer delete of the same id apart from the one that finished)
+    sdAdd: q(`INSERT INTO session_deletes (id, owner, vb, frames, attempts, next_at, created_at) VALUES (?, ?, ?, ?, 0, NULL, ?)
+      ON CONFLICT(id, owner, vb) DO UPDATE SET frames = excluded.frames, attempts = 0, next_at = NULL, created_at = excluded.created_at`),
+    sdDue: q('SELECT id, owner, vb, frames, attempts, created_at FROM session_deletes WHERE next_at IS NULL OR next_at <= ? ORDER BY created_at, id LIMIT ?'),
+    sdAll: q('SELECT id, owner, vb, frames, attempts, created_at FROM session_deletes ORDER BY created_at, id LIMIT ?'),
+    sdFail: q('UPDATE session_deletes SET attempts = attempts + 1, next_at = ? WHERE id = ? AND owner = ? AND vb = ? AND created_at = ?'),
+    sdDone: q('DELETE FROM session_deletes WHERE id = ? AND owner = ? AND vb = ? AND created_at = ?'),
+    sdOf: q('SELECT 1 AS x FROM session_deletes WHERE id = ? AND owner = ?'),
+    sdId: q('SELECT 1 AS x FROM session_deletes WHERE id = ?'),
+    sdCount: q('SELECT COUNT(*) AS n FROM session_deletes'),
     kvGet: q('SELECT v FROM kv WHERE k = ?'),
     kvPut: q('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)'),
     kvStates: q("SELECT k, v FROM kv WHERE k LIKE 'state:%'"),
@@ -360,13 +380,54 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       await s3.saveSession(row.owner, session, frames, { vb: vbOfRow(row), ownerName: row.owner_name, visibility: row.visibility, sharedGroups: parseGroups(row.shared_groups), refreshFrames: flags.refreshFrames });
     });
   }
-  function scheduleDelete(row) {
-    if (!s3) return;
-    pending.delete(row.id);
-    let frameIds = [];
-    try { frameIds = frameIdsOf(JSON.parse(row.data)); } catch { /* still delete the folder */ }
-    enqueue(row.id, () => s3.deleteSession(row.owner, row.id, frameIds, { vb: vbOfRow(row) }));
+  // The durable record of a session's object storage delete: written inside the delete's own transaction.
+  function recordDelete(row) {
+    if (!s3) return null;
+    let frames = [];
+    try { frames = frameIdsOf(JSON.parse(row.data)); } catch { /* still delete the folder */ }
+    const d = { id: row.id, owner: row.owner, vb: vbOfRow(row), frames, attempts: 0, created_at: new Date().toISOString() };
+    S.sdAdd.run(d.id, d.owner, d.vb, JSON.stringify(frames), d.created_at);
+    return d;
   }
+  // backoff for a failed delete: 1 min, 2, 4 … up to 6 h
+  const retryAt = (attempts, now = Date.now()) => new Date(now + Math.min(6 * 3600_000, 60_000 * 2 ** Math.max(0, attempts - 1))).toISOString();
+  // One object storage delete (in the session's own queue, after any copy still in flight). true once object storage
+  // confirmed it (its row goes); false when it failed (its row stays, with the next try's time). Never throws.
+  async function runDelete(d) {
+    try {
+      await s3.deleteSession(d.owner, d.id, d.frames, { vb: d.vb });
+    } catch (e) {
+      const attempts = (d.attempts ?? 0) + 1;
+      try { S.sdFail.run(retryAt(attempts), d.id, d.owner, d.vb, d.created_at); } catch { /* closed meanwhile: retried at the next start */ }
+      log.warn('object storage delete failed: kept and retried (the session stays deleted here and is never restored)', { session: d.id, attempts, err: e?.message });
+      return false;
+    }
+    try { S.sdDone.run(d.id, d.owner, d.vb, d.created_at); } catch { /* closed meanwhile: retried (a no-op) at the next start */ }
+    return true;
+  }
+  function scheduleDelete(d) {
+    if (!s3 || !d) return;
+    pending.delete(d.id);
+    enqueue(d.id, () => runDelete(d));
+  }
+  // windows of hard-deleted recordings, per owner, kept for a while (in memory: what could still write into one, the
+  // screen reader's queue, doesn't outlive the process). Activity stamped inside one, recorded after the delete, is dropped.
+  const deletedWindows = new Map();                             // owner -> [{ start, end, at }]
+  const DELETED_WINDOW_MS = 6 * 3600_000, DELETED_WINDOWS_MAX = 200;
+  function noteDeletedWindow(owner, start, end) {
+    if (typeof start !== 'string' || typeof end !== 'string') return;
+    const now = Date.now(), list = (deletedWindows.get(owner) ?? []).filter((w) => now - w.at < DELETED_WINDOW_MS);
+    list.push({ start, end, at: now });
+    deletedWindows.set(owner, list.slice(-DELETED_WINDOWS_MAX));
+  }
+  function inDeletedWindow(owner, time) {
+    const list = deletedWindows.get(owner);
+    if (!list || typeof time !== 'string') return false;
+    const now = Date.now();
+    return list.some((w) => now - w.at < DELETED_WINDOW_MS && time >= w.start && time <= w.end);
+  }
+  // who is still finishing which session after Stop (web/server.mjs: the owner's runtime), for deleteSession's 409
+  let finishingCheck = null;
   // A frame that isn't in SQLite (e.g. after hydrateFromS3), fetched from the folder of a readable session that shows it.
   // Frame ids are global but each session's frame is its OWNER's: the copy is cached under the id only when no frames
   // row has the id yet and every session that lists the id has that same owner, so another owner's session listing the
@@ -407,6 +468,7 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       // session deleted in between (by its owner, an admin or the retention sweeper) is never brought back.
       async put(name, v, { update = false } = {}) {
         if (name === 'events') {
+          if (inDeletedWindow(me, v.time)) { log.debug('activity for a deleted session dropped (it arrived after the delete)'); return; }
           if (S.evPut.run(v.id, v.time, JSON.stringify(v), me).changes === 0) throw conflict('event');
         } else if (name === 'sessions') {
           const row = S.seRow.get(v.id);                   // check and write with no await between them
@@ -457,8 +519,8 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
           const row = S.seRow.get(k);
           if (!row) return;
           if (!canWrite(row)) throw httpError(403, 'only the owner of this session can delete it');
-          tx(() => { S.seDel.run(k); S.sfDel.run(k); });
-          scheduleDelete(row);
+          const d = tx(() => { S.seDel.run(k); S.sfDel.run(k); return recordDelete(row); });
+          scheduleDelete(d);
         }
       },
       // Hard delete (owner or admin): the session, its owner's activity in its window (screen rows too: a session is
@@ -475,6 +537,7 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         const st = S.kvGet.get(row.owner === LOCAL_OWNER ? 'state' : `state:${row.owner}`);
         let cur = null; try { cur = st ? JSON.parse(st.v).current : null; } catch { /* no state */ }
         if (cur === id) throw httpError(409, 'this session is still recording');
+        if (finishingCheck && finishingCheck(row.owner, id)) throw httpError(409, 'this session is still being finished');
         let s = {}; try { s = JSON.parse(row.data); } catch { /* a broken row still goes */ }
         const start = typeof s.started_at === 'string' ? s.started_at : null;
         const end = [s.ended_at, s.saved_at, s.started_at].find((x) => typeof x === 'string') ?? null;
@@ -492,9 +555,11 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
           S.seDel.run(id); S.sfDel.run(id);
           let gone = 0;
           for (const f of frames) gone += S.frDelUnshown.run(f, row.owner).changes;
-          return { events, frames: gone };
+          return { events, frames: gone, d: recordDelete(row) };
         });
-        scheduleDelete(row);
+        if (!s.imported && start && end) noteDeletedWindow(row.owner, start, end);
+        scheduleDelete(counts.d);
+        delete counts.d;
         return { counts, audience: { owner: row.owner, visibility: row.visibility, shared_groups: parseGroups(row.shared_groups) },
           window: s.imported ? null : { start, end, owner: row.owner }, vb: vbOfRow(row) };
       },
@@ -533,7 +598,7 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       // { owner, owner_name, visibility, shared_groups, access } of a readable session, else undefined
       access(id) { const row = S.seRow.get(id); return row && canRead(row) ? annotate(row) : undefined; },
       // Is this session id used by anyone (readable or not)? For picking a fresh id only: reveals no content.
-      sessionIdTaken(id) { return !!S.seExists.get(id); },
+      sessionIdTaken(id) { return !!S.seExists.get(id) || !!S.sdId.get(id); },   // also while its object storage delete is pending
       // Share a session with security groups (empty = private again). Owner or admin only; a non-admin can only
       // share with groups they are in. undefined if the session isn't readable (404); 403 if not writable.
       async updateSharing(id, sharedGroups) {
@@ -587,10 +652,11 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     expiredSessions(cutoffIso) { return S.seExpired.all(String(cutoffIso)).map((r) => ({ id: r.id, owner: r.owner, vb: vbOfRow(r) })); },
     // Load durable sessions from object storage into SQLite (sessions already here are kept as they are).
     async hydrateFromS3() {
-      if (!s3) return { loaded: 0, skipped: 0 };
-      let loaded = 0, skipped = 0;
+      if (!s3) return { loaded: 0, skipped: 0, deleted: 0 };
+      let loaded = 0, skipped = 0, deleted = 0;
       for (const it of await s3.loadAllSessions()) {
         const id = it.session?.id, row = S.seRow.get(id);
+        if (S.sdOf.get(id, it.owner)) { deleted++; continue; }        // deleted here, its object storage delete still pending
         if (row) {
           if (row.owner !== it.owner) log.warn('object storage session not restored: its id is taken by another owner', { session: id });
           skipped++;
@@ -603,8 +669,8 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         });
         loaded++;
       }
-      if (loaded || skipped) log.info('sessions restored from object storage', { loaded, skipped });
-      return { loaded, skipped };
+      if (loaded || skipped || deleted) log.info('sessions restored from object storage', { loaded, skipped, deleted });
+      return { loaded, skipped, deleted };
     },
     // Move the v0.1.0 plaintext object layout into the encrypted virtual buckets ONCE. Anyone who can write to the
     // bucket can write a plaintext object, so nothing about access is taken from one: a session SQLite already has
@@ -790,6 +856,25 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     }),
     // wait for background object storage copies/deletes (tests, graceful shutdown)
     async flushS3() { while (queues.size) await Promise.allSettled([...queues.values()]); },
+    // Retry object storage deletes that haven't been confirmed: those due (backoff) as of `now`, or every one (all: at
+    // start-up). Stops early after 3 failures in a row (object storage is down: the rest wait for the next try).
+    // Answers { done, failed, pending } (pending: rows left).
+    async retrySessionDeletes({ now = Date.now(), all = false, limit = 500 } = {}) {
+      if (!s3) return { done: 0, failed: 0, pending: 0 };
+      const rows = all ? S.sdAll.all(limit) : S.sdDue.all(new Date(now).toISOString(), limit);
+      let done = 0, failed = 0, inRow = 0;
+      for (const r of rows) {
+        let frames = [];
+        try { frames = JSON.parse(r.frames); } catch { /* the folder is listed anyway */ }
+        const okDone = await enqueue(r.id, () => runDelete({ id: r.id, owner: r.owner, vb: r.vb, frames: Array.isArray(frames) ? frames : [], attempts: r.attempts, created_at: r.created_at }));
+        if (okDone) { done++; inRow = 0; } else { failed++; if (++inRow >= 3) break; }
+      }
+      const pending = S.sdCount.get().n;
+      if (done || failed) log.info('object storage deletes retried', { done, failed, pending });
+      return { done, failed, pending };
+    },
+    // web/server.mjs: (owner, id) => whether that session is still being finished after Stop (deleteSession answers 409)
+    setFinishingCheck(fn) { finishingCheck = typeof fn === 'function' ? fn : null; },
     s3Enabled: !!s3,
     close: () => db.close(),
   };

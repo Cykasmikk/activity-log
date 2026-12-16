@@ -20,7 +20,9 @@
 // Bounded: MAX_LOOKS looks and MAX_OBS pictures per recording (at add time), MAX_STEPS steps and MAX_BYTES serialised
 // (OCR goes first, then the oldest steps; step numbers are kept; truncated: true). gzip'd asynchronously, gunzip'd with
 // a maxOutputLength. Kept in SQLite (training_* tables) and, encrypted, in the `training` virtual bucket under the
-// trajectory id. Images get their own random ids (never the user's frame ids). A user deleting the session keeps the
+// trajectory id. Images get their own random ids (never the user's frame ids); when the trajectory is stored, images
+// none of its frame records refers to are removed (SQLite and object storage). Pictures reach training only while the
+// screen reader is on (web/server.mjs): steps come only from its looks. A user deleting the session keeps the
 // trajectory and its images (owner decision); retention (RETENTION_TRAINING_*_DAYS) removes them.
 // The real sub and session id are kept server-side on the trajectory's SQLite row only (purge by user, audited identity
 // export) and never in the trajectory or object keys. Text was redacted at capture (redact.mjs); names and e-mail
@@ -368,8 +370,21 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
     const version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, trajectoryId: tid , meta: headerMeta(t) });
     if (version === null) return null;                           // purged while it was being finished: nothing is written back
     await flush(session);                                      // this recording's frames first (never another's)
+    await pruneUnused(session, t);
     await upload(session, tid, gz, version);
     return t.header;
+  }
+  // The recording's training images that no frame record of its stored trajectory refers to (pictures no look compared,
+  // or ones the size caps cut): nothing could ever use them, so they go now, from SQLite and from object storage (a
+  // failed object delete is queued in training_deletes and retried, like a purge's).
+  async function pruneUnused(session, t) {
+    const used = new Set(t.frames.map((f) => f.image).filter((id) => Number.isSafeInteger(id)));
+    const unused = T.framesOf(session).filter((id) => !used.has(id));
+    if (!unused.length) return 0;
+    T.deleteFrames(unused);
+    for (const id of unused) await removeObject('frame', id);
+    log.debug('training telemetry: images no step refers to removed', { session, images: unused.length });
+    return unused.length;
   }
   // one finish per recording at a time; never throws
   function finalize(session, opts = {}) {

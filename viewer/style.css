@@ -1488,3 +1488,27 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .tr-identity { margin: 0 0 14px }
 .tr-warn { margin: 0; color: var(--ink); font-size: 13.5px; line-height: 1.5 }
 @media (max-width: 860px) { .tr-shots { grid-template-columns: 1fr } .tr-filters .field .select { width: 100% } }
+/* phones: the tiles wrap into a grid and each trajectory becomes a card of "label: value" lines (labels from the
+   cells' data-label; the header row stays for screen readers, the table keeps its roles); its actions are a full row */
+@media (max-width: 600px) {
+  .tr-body { padding: 12px 10px 14px }
+  .tr-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .tr-kpis .kpi { min-width: 0 }
+  .tr-kpis .kpi dd { font-size: 18px; overflow-wrap: anywhere }
+  .tr-filters .field { flex: 1 1 140px; min-width: 0 }
+  .tr-filters input[type=date] { width: 100% }
+  .tr-table-wrap { overflow: visible; border-radius: 0; box-shadow: none }
+  .tr-table, .tr-table thead, .tr-table tbody, .tr-table tr, .tr-table th, .tr-table td { display: block }
+  .tr-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  .tr-table th { padding: 0 }
+  .tr-table tbody { display: grid; gap: 10px }
+  .tr-table tbody tr { padding: 8px 12px 10px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line) }
+  .tr-table td, .tr-table tbody tr:last-child td { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 4px 0; border: 0 }
+  .tr-table td[data-label]::before { content: attr(data-label); color: var(--ink-muted); font: 600 11.5px var(--sans); letter-spacing: .02em }
+  .tr-instr { max-width: none }
+  .tr-acts { display: flex !important; flex-wrap: wrap; gap: 8px; margin-top: 4px; text-align: left; white-space: normal }
+  .tr-acts .btn { flex: 1 1 0; justify-content: center }
+  .tr-acts .btn + .btn { margin-left: 0 }
+  .tr-table td.tr-empty { display: block; padding: 24px 10px }
+  .tr-pager { flex-wrap: wrap }
+}

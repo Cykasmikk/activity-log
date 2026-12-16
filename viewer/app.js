@@ -2536,10 +2536,10 @@ function buildTraining() {
           h('button', { class: 'btn btn-sm', type: 'button', id: 'trReset', onclick: () => trResetFilters() }, 'Reset'))),
       h('p', { class: 'tr-error', id: 'trError', role: 'alert', hidden: true }),
       h('div', { class: 'tr-table-wrap' },
-        h('table', { class: 'tr-table', id: 'trTable' },
+        h('table', { class: 'tr-table', id: 'trTable', role: 'table' },          // explicit roles: the phone layout (cards) keeps table semantics
           h('caption', { class: 'sr-only' }, 'Trajectories, most recently written first'),
-          h('thead', {}, h('tr', {}, ['Started', 'Duration', 'Operator', 'Steps', 'Outcome', 'Instruction', 'Actions'].map((c) => h('th', { scope: 'col' }, c)))),
-          h('tbody', { id: 'trRows' }))),
+          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Started', 'Duration', 'Operator', 'Steps', 'Outcome', 'Instruction', 'Actions'].map((c) => h('th', { scope: 'col', role: 'columnheader' }, c)))),
+          h('tbody', { id: 'trRows', role: 'rowgroup' }))),
       h('div', { class: 'tr-pager' },
         h('span', { class: 'tr-range', id: 'trRange', 'aria-live': 'polite' }),
         h('button', { class: 'btn btn-sm', type: 'button', id: 'trPrev', disabled: true, onclick: () => trPage(-1) }, icon('chevron-left'), 'Newer'),
@@ -2599,18 +2599,18 @@ function renderTraining() {
   const ops = [...new Set([...TR.operators, ...(cur ? [cur] : [])])];
   sel.replaceChildren(h('option', { value: '' }, 'All operators'), ...ops.map((o) => h('option', { value: o }, o)));
   sel.value = cur;
-  const rows = l.trajectories.map((t) => h('tr', { 'data-tid': t.trajectory_id },
-    h('td', { class: 'tr-when' }, h('time', { datetime: t.started_at }, trUtc(t.started_at))),
-    h('td', { class: 'tr-num' }, t.duration_ms == null ? '–' : fmtDur(t.duration_ms)),
-    h('td', {}, h('code', { class: 'tr-op' }, t.operator)),
-    h('td', { class: 'tr-num' }, trNum(t.steps)),
-    h('td', {}, h('span', { class: `tr-outcome tr-o-${t.outcome}` }, TR_OUTCOMES[t.outcome] ?? t.outcome)),
-    h('td', { class: 'tr-instr', title: t.instruction || null }, t.instruction ? truncate(t.instruction, 90) : h('span', { class: 'tr-none' }, 'Not inferred')),
-    h('td', { class: 'tr-acts' },
+  const rows = l.trajectories.map((t) => h('tr', { 'data-tid': t.trajectory_id, role: 'row' },
+    h('td', { class: 'tr-when', 'data-label': 'Started', role: 'cell' }, h('time', { datetime: t.started_at }, trUtc(t.started_at))),
+    h('td', { class: 'tr-num', 'data-label': 'Duration', role: 'cell' }, t.duration_ms == null ? '–' : fmtDur(t.duration_ms)),
+    h('td', { 'data-label': 'Operator', role: 'cell' }, h('code', { class: 'tr-op' }, t.operator)),
+    h('td', { class: 'tr-num', 'data-label': 'Steps', role: 'cell' }, trNum(t.steps)),
+    h('td', { 'data-label': 'Outcome', role: 'cell' }, h('span', { class: `tr-outcome tr-o-${t.outcome}` }, TR_OUTCOMES[t.outcome] ?? t.outcome)),
+    h('td', { class: 'tr-instr', title: t.instruction || null, 'data-label': 'Instruction', role: 'cell' }, t.instruction ? truncate(t.instruction, 90) : h('span', { class: 'tr-none' }, 'Not inferred')),
+    h('td', { class: 'tr-acts', role: 'cell' },
       h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': `Preview trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPreview(t.trajectory_id, e.currentTarget) }, icon('eye'), 'Preview'),
       h('button', { class: 'btn btn-sm tr-purge', type: 'button', 'aria-label': `Purge trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPurgeDialog(t, e.currentTarget) }, icon('x'), 'Purge'))));
   $('#trRows').replaceChildren(...(rows.length ? rows
-    : [h('tr', {}, h('td', { class: 'tr-empty', colspan: '7' }, s.totals.trajectories || TR.page ? 'No trajectories on this page.' : 'No trajectories match these filters.'))]));
+    : [h('tr', { role: 'row' }, h('td', { class: 'tr-empty', colspan: '7', role: 'cell' }, s.totals.trajectories || TR.page ? 'No trajectories on this page.' : 'No trajectories match these filters.'))]));
   const from = TR.page * TR.limit;
   $('#trRange').textContent = l.total ? `${from + 1}–${from + l.trajectories.length} of ${trNum(l.total)}` : '0 trajectories';
   $('#trPrev').disabled = TR.page === 0;

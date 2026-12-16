@@ -11,6 +11,8 @@
 //     429 over the cap), session.deleted / session.changed only to readers, audit log line without content, 409 while
 //     recording, strict per-session routes (frames, /api/actions?session=, /api/feed refuses session=), Ask scope,
 //     streams closed by graceful shutdown.
+// (e) [C3] delete right after Stop: 409 "this session is still being finished" while the recorder drains (owner, admin,
+//     retention), activity recorded into a deleted window afterwards is dropped.
 // Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -25,7 +27,7 @@ import { startMockIdp } from '../lib/mock-idp.mjs';
 import { loadConfig } from '../../web/config.mjs';
 import { startServer } from '../../web/server.mjs';
 import { sessionSource, createAskAgent } from '../../ask-agent.mjs';
-import { STATE_DEFAULTS } from '../../event-api.mjs';
+import { STATE_DEFAULTS, createEventApi } from '../../event-api.mjs';
 
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
@@ -90,6 +92,22 @@ try {
     await db.flushS3();
     ok(deletes.length === 1 && deletes[0].owner === 'alice' && deletes[0].id === SA.id && deletes[0].frames.includes(9001), 'delete: the Object Storage copy is queued for deletion (owner folder, its frames)');
     ok(await a.deleteSession(SA.id) === undefined, 'delete: deleting again finds nothing (404)');
+    // [C3] activity stamped inside the deleted window that arrives afterwards (a screen reader still reading the last
+    // pictures) is dropped: nothing of the deleted session comes back. Outside the window, and other people's, is kept.
+    await a.put('events', { id: 'a-late', time: iso(T0 + 4_000), app: 'Chrome', action: 'click', element: 'read after the delete' });
+    await a.put('events', { id: 'a-next', time: iso(T0 + 61_000), app: 'Chrome', action: 'click', element: 'the next recording' });
+    await b.put('events', { id: 'b-late', time: iso(T0 + 4_000), app: 'Edge', action: 'click', element: 'bob' });
+    ok(!(await ids(a)).includes('a-late') && (await ids(a)).includes('a-next') && (await ids(b)).includes('b-late'),
+      '[C3] delete: the owner\'s activity recorded into the deleted window afterwards is dropped; after the window and other people\'s is kept');
+    await b.del('events', 'b-late'); await a.del('events', 'a-next');            // (the checks below count the rows as they were)
+    // [C3] while its owner's runtime is still finishing it after Stop, nobody can delete it (the owner, an admin, retention)
+    const SF = { format: 'activity-log-session', version: 2, id: '2026-12-01_1205', name: 'Finishing', started_at: iso(T0 + 400_000), ended_at: iso(T0 + 460_000), actions: [] };
+    await a.put('sessions', SF);
+    db.setFinishingCheck((owner, id) => owner === 'alice' && id === SF.id);
+    const fin = await rejects(adm.deleteSession(SF.id));
+    ok(fin?.status === 409 && fin.message === 'this session is still being finished' && !!(await a.get('sessions', SF.id)), '[C3] delete: 409 "still being finished" while its owner\'s runtime finishes it (even for an admin)');
+    db.setFinishingCheck(null);
+    ok((await a.deleteSession(SF.id))?.counts, '[C3] delete: once finished it deletes');
 
     // an imported session: nobody's live activity belongs to it, even inside its window
     await a.put('events', { id: 'a-live', time: iso(T0 + 200_000), app: 'Chrome', action: 'click', element: 'live' });
@@ -225,6 +243,82 @@ try {
     s.close = () => req.destroy();
   });
   const until = async (fn, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(25); } return false; };
+
+  // ---- [C3] Delete right after Stop: refused (409) while the session is still being finished
+  {
+    // event-api.mjs on the SQLite store, with a recorder whose drain (the screen reader's last pictures) takes a while
+    const store = openDb(path.join(TMP, 'finishing.sqlite'));
+    cleanups.push(() => store.close());
+    let releaseDrain;
+    const drained = new Promise((r) => { releaseDrain = r; });
+    const st = { get: async () => store.getState(STATE_DEFAULTS), set: async (x) => store.setState(STATE_DEFAULTS, x) };
+    const ev = createEventApi({ db: store, state: st, flavour: 'web', kv: store.kv, log: { debug() {}, info() {}, warn() {}, error() {} }, featureOpts: () => ({ screenReader: true }),
+      recorder: { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 't', usage: 0 }; },
+        sharing: () => true, reader: () => ({ queued: 2 }), drain: () => drained } });
+    store.setFinishingCheck((owner, id) => ev.isFinishing(id));
+    const post = (p, b) => ev.api(new Request(`http://local${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sp-viewer': '1' }, body: JSON.stringify(b) }));
+    await post('/api/recording', { action: 'start', name: 'Quick one' });
+    const fid = (await st.get()).current;
+    await store.put('events', { id: 'fin-1', time: new Date().toISOString(), app: 'Chrome', action: 'click', element: 'x' });
+    await post('/api/recording', { action: 'stop' });
+    const proc = (await (await ev.api(new Request('http://local/api/status'))).json()).processing;
+    const d1 = await ev.api(new Request(`http://local/api/sessions/${fid}`, { method: 'DELETE', headers: { 'x-sp-viewer': '1' } }));
+    const b1 = await d1.json();
+    ok(d1.status === 409 && b1.error === 'this session is still being finished' && Array.isArray(proc) && proc.some((p) => p.id === fid),
+      `[C3] DELETE right after Stop (still being finished, shown as processing) → 409 "${b1.error}"`);
+    ok(!!(await store.get('sessions', fid)) && (await store.all('events')).some((e) => e.id === 'fin-1'), '[C3] the refused delete changed nothing');
+    releaseDrain();
+    await ev.finished();
+    const d2 = await ev.api(new Request(`http://local/api/sessions/${fid}`, { method: 'DELETE', headers: { 'x-sp-viewer': '1' } }));
+    ok(d2.status === 200 && !(await store.get('sessions', fid)) && !(await store.all('events')).some((e) => e.id === 'fin-1'), '[C3] once finished, DELETE → 200 and its activity goes');
+  }
+
+  // ---- [C3] end to end: the screen reader is still reading the last pictures after Stop (a slow AI model); the owner
+  //      and an admin are both refused until it is done; then the delete leaves nothing of the session behind
+  {
+    let releaseLook;
+    const lookGate = new Promise((r) => { releaseLook = r; });
+    let looks = 0;
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      const answer = (o) => send({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
+      if (/^You watch screenshots/.test(sys)) { looks++; await lookGate; return answer({ app: 'Chrome', window: 'Late page', confidence: 0.9, actions: [{ type: 'click', target: 'Late button' }] }); }
+      answer({});
+    });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise((r) => ai.close(r)));
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'fin-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn',
+      AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model', TRAINING_ENABLED: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins' });
+    const { lg } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const as = (sub, groups) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+    const ALICE = as('alice', 'al-users'), ADMIN = as('audit-admin', 'al-users,al-admins');
+    const J = (h) => ({ ...h, 'content-type': 'application/json' });
+    const pic = (t) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(t)]);
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'start', name: 'Read slowly' }) });
+    const id = (await call(srv.port, '/api/status', { headers: ALICE })).j.session.id;
+    await call(srv.port, '/api/capture', { method: 'POST', headers: { ...ALICE, 'content-type': 'image/jpeg', 'x-al-title': 'Page' }, body: pic('P1') });
+    await call(srv.port, '/api/recording', { method: 'POST', headers: J(ALICE), body: JSON.stringify({ action: 'stop' }) });
+    ok(await until(() => looks >= 1, 5000), '[C3] e2e: after Stop the screen reader is still reading the last picture');
+    const byOwner = await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ALICE });
+    const byAdmin = await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ADMIN });
+    ok(byOwner.status === 409 && byOwner.j?.error === 'this session is still being finished' && byAdmin.status === 409 && byAdmin.j?.error === 'this session is still being finished',
+      `[C3] e2e: DELETE while it is being finished → 409 for the owner and for an admin (${byOwner.status}, ${byAdmin.status})`);
+    ok((await call(srv.port, `/api/sessions/${id}`, { headers: ALICE })).status === 200, '[C3] e2e: the session is still there');
+    releaseLook();
+    await srv.runtimeOf('alice').finished();
+    const del = await call(srv.port, `/api/sessions/${id}`, { method: 'DELETE', headers: ALICE });
+    const s0 = (await call(srv.port, '/api/sessions', { headers: ALICE })).j?.sessions ?? [];
+    const feed = (await call(srv.port, '/api/feed?start=2000-01-01T00:00:00Z&limit=500', { headers: ALICE })).j ?? [];
+    ok(del.status === 200 && !s0.some((x) => x.id === id) && !feed.some((e) => e.element === 'Late button' || e.window === 'Late page' || e.window === 'Page'),
+      `[C3] e2e: once finished the delete succeeds and none of what the reader read is left (${feed.length} events)`);
+    await srv.shutdown('test');
+  }
 
   // ---- proxy sign-in (multi-user)
   {

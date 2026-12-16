@@ -152,6 +152,55 @@ try {
     const capped = redactCap(`${'w '.repeat(70)}${jwt}`, 160);
     ok(!capped.includes(jwt.slice(0, 8)) && capped.length <= 160 && !/\[redac[^\]]*$/.test(capped), `[R7] redactCap: redacts, then caps (no fragment of the secret, no half marker) (${JSON.stringify(capped.slice(-24))})`);
     ok(redactCap('short', 100) === 'short' && redactCap(null, 5) === null, '[R7] redactCap: short text and non-strings pass through');
+    // [S1] credentials as people type or paste them: HTTP Basic, NAME=value / name: value pairs (with prefixes and
+    // camelCase), curl -u user:password, --password=x / --password x; ordinary prose around the same words is kept.
+    // Every credential below is made at run time.
+    {
+      const pw = `${rnd(6, 'abcdefghijkmnpqrstuvwxyz')}${rnd(4, '0123456789')}!`, pw2 = rnd(12, 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789~');
+      const basic = Buffer.from(`user:${pw}`).toString('base64');
+      let basicPlain = '';                                     // base64 of user:password with no digit, +, / or = in it
+      for (let i = 0; i < 5000 && !/^[A-Za-z]{8,}$/.test(basicPlain); i++) basicPlain = Buffer.from(`${rnd(3, 'abcdefghijklmnopqrstuvwxyz')}:${rnd(11, 'abcdefghijklmnopqrstuvwxyz')}`).toString('base64');
+      const s1 = [
+        [`Authorization: Basic ${basic}`, 'Authorization: Basic [redacted:basic]', 'HTTP Basic credentials (alongside Bearer)'],
+        [`curl -H "Authorization: Basic ${basic}" https://api.corp.internal`, 'curl -H "Authorization: Basic [redacted:basic]" https://api.corp.internal', 'HTTP Basic credentials inside a quoted header'],
+        [`DB_PASSWORD=${pw}`, 'DB_PASSWORD=[redacted:key_value]', 'an environment variable named like a password (DB_PASSWORD=…)'],
+        [`password=${pw}`, 'password=[redacted:key_value]', 'password=… in free text'],
+        [`client_secret: ${pw2}`, 'client_secret: [redacted:key_value]', 'client_secret: … (YAML style)'],
+        [`export AWS_SECRET_ACCESS_KEY=${pw2}/x+y`, 'export AWS_SECRET_ACCESS_KEY=[redacted:key_value]', 'AWS_SECRET_ACCESS_KEY=… (a prefixed key name)'],
+        [`{"password":"${pw}","user":"bob"}`, '{"password":"[redacted:key_value]","user":"bob"}', 'a JSON "password" value (the other fields kept)'],
+        [`password = '${pw} two'`, "password = '[redacted:key_value]'", 'a quoted value with spaces'],
+        [`apiKey: ${pw2} ok`, 'apiKey: [redacted:key_value] ok', 'a camelCase key name (apiKey)'],
+        [`Authorization: Token ${pw2}`, 'Authorization: Token [redacted:key_value]', 'Authorization: <scheme> <credential> (the scheme word kept)'],
+        [`curl -u admin:${pw} https://api.corp.internal`, 'curl -u admin:[redacted:cli_credential] https://api.corp.internal', 'curl -u user:password (the user kept)'],
+        [`wget --user=admin:${pw} x`, 'wget --user=admin:[redacted:cli_credential] x', '--user=user:password'],
+        [`mysql --password=${pw} -h db`, 'mysql --password=[redacted:cli_credential] -h db', '--password=x'],
+        [`tool --password ${pw} --verbose`, 'tool --password [redacted:cli_credential] --verbose', '--password x'],
+        [`az login --client-secret "${pw} x" -t corp`, 'az login --client-secret "[redacted:cli_credential]" -t corp', '--client-secret "quoted value"'],
+        // prose and look-alikes are kept
+        ['password reset email sent', 'password reset email sent', 'prose: "password reset email sent" is kept'],
+        ['token count 5', 'token count 5', 'prose: "token count 5" is kept'],
+        ['Basic training starts Monday', 'Basic training starts Monday', 'prose: "Basic training" is not a credential'],
+        ['Primary key: customer_id', 'Primary key: customer_id', 'a bare "key: …" is kept (only api/access/secret/… keys)'],
+        ['tokens: 1500, token_count: 5', 'tokens: 1500, token_count: 5', 'token counts are kept'],
+        ['Password: required', 'Password: required', 'a form label with a placeholder value is kept'],
+        ['git --password-file /tmp/pw.txt; docker login --password-stdin -u bob', 'git --password-file /tmp/pw.txt; docker login --password-stdin -u bob', '--password-file / --password-stdin name a file or stdin, not a password'],
+        ['Status code: 404 at 10:30', 'Status code: 404 at 10:30', 'ordinary "name: value" text is kept'],
+      ];
+      ok(/^[A-Za-z]{8,}$/.test(basicPlain) && redactText(`Basic ${basicPlain}`) === 'Basic [redacted:basic]',
+        `[S1] redact: a Basic credential without a digit, + or = is still found (it decodes to user:password) (${basicPlain.length} chars)`);
+      for (const [input, want, what] of s1) {
+        const got = redactText(input);
+        ok(got === want && redactText(got) === got, `[S1] redact: ${what}${got === want ? '' : ` (got ${JSON.stringify(got).slice(0, 160)})`}`);
+      }
+      ok(['basic', 'key_value', 'cli_credential'].every((k) => REDACTION_KINDS.includes(k)), '[S1] redact: the new kinds are listed (basic, key_value, cli_credential)');
+      // linear time on the new patterns: 200 KB built to make a backtracking pattern slow
+      const part = (unit, n = 40_000) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+      const bomb = part(`${'a'.repeat(60)}password:`) + part(' -u a:') + part(` --password "${'y'.repeat(30)}`) + part('Basic ') + part(`api_key="${'x'.repeat(40)} `);
+      redactText('warm up: password=x -u a:b --token y');
+      const t2 = performance.now(); redactText(bomb);
+      const took = performance.now() - t2;
+      ok(bomb.length === 200_000 && took < 50, `[S1] redact: 200 KB of adversarial name=value / -u / --flag / Basic input in ${took.toFixed(1)} ms (< 50 ms: linear)`);
+    }
     const shared = fs.readFileSync(new URL('../../redact.mjs', import.meta.url), 'utf8');
     ok(!/from\s*['"]node:|\bprocess\.|\bBuffer\b|require\(/.test(shared.replace(/\/\/.*$/gm, '')), 'redact.mjs is node:-free (a shared module)');
   }
@@ -463,6 +512,36 @@ try {
       'retention: the trajectory keeps its text, OCR and structure; image refs become null (SQLite and S3)');
     const sw2 = await P.sweep({ cutoffIso: iso(T0 + 800 * DAY), framesCutoffIso: iso(T0 + 800 * DAY), now: T0 + 801 * DAY });
     ok(sw2.byVb.training.trajectories >= 1 && !db.training.meta(SESSION.id) && !mock.objects.has(tk), `retention: trajectories past RETENTION_TRAINING_DAYS are deleted (SQLite and S3) (${JSON.stringify(sw2.byVb)})`);
+
+    // [C4] images no stored step refers to go when the trajectory is stored (SQLite and object storage); a failed
+    // object delete is queued and retried
+    const C4 = '2026-12-16_11-00-00', c4at = (sec) => iso(T0 + 3600_000 + sec * 1000);
+    await P.begin({ session: C4, startedAt: c4at(0), sub: 'alice@example.com' });
+    const c4img = [];
+    for (let i = 0; i < 4; i++) c4img.push((await P.frame({ session: C4, id: 500 + i, time: c4at(2 + i), buf: jpeg(24, 16, 20 + i), ocr: [] }))?.image);
+    await P.look(C4, { time: c4at(4), before: { obs: 500 }, after: { obs: 501 }, context: { app: 'Chrome', window: 'A', url: null }, look: validateLook({ app: 'Chrome', window: 'A', actions: [{ type: 'click', target: 'Go' }] }) });
+    await P.settled(C4);
+    const objBefore = c4img.filter((id) => mock.objects.has(FRAME_KEY(id))).length;
+    mock.hooks.before = (e) => (e.method === 'DELETE' && e.path.endsWith(`/frames/${c4img[3]}.jpg.alvb`) ? 503 : undefined);   // one delete fails
+    const hc4 = await P.finalize(C4, { endedAt: c4at(10), ai: null });
+    mock.hooks.before = null;
+    const st4 = await readTrajectory(db.training.trajectory(C4).gz);
+    const keptImgs = db.training.framesOf(C4);
+    ok(objBefore === 4 && hc4?.steps === 1 && st4.frames.map((x) => x.image).sort().join() === [c4img[0], c4img[1]].sort().join() && keptImgs.sort().join() === [c4img[0], c4img[1]].sort().join(),
+      `[C4] finish: only the images the stored trajectory refers to stay (${keptImgs.length} of 4; the 2 no look compared are deleted from SQLite)`);
+    ok(!mock.objects.has(FRAME_KEY(c4img[2])) && mock.objects.has(FRAME_KEY(c4img[0])) && db.training.pendingDeletes().some((d) => d.kind === 'frame' && d.id === c4img[3]),
+      '[C4] finish: their object storage copies are deleted too; one that fails is queued (training_deletes) for the next sweep');
+    const sw3 = await P.sweep({ cutoffIso: iso(T0 - DAY), framesCutoffIso: iso(T0 - DAY), now: Date.now() });
+    ok(!mock.objects.has(FRAME_KEY(c4img[3])) && !db.training.pendingDeletes().some((d) => d.id === c4img[3]), `[C4] the queued delete goes at the next sweep (${JSON.stringify(sw3.byVb)})`);
+    // a recording with pictures but no look at all (no screen reader): nothing is kept for training
+    const C5 = '2026-12-16_12-00-00';
+    await P.begin({ session: C5, startedAt: c4at(100), sub: 'alice@example.com' });
+    const c5img = [];
+    for (let i = 0; i < 3; i++) c5img.push((await P.frame({ session: C5, id: 600 + i, time: c4at(101 + i), buf: jpeg(24, 16, 30 + i), ocr: [] }))?.image);
+    await P.settled(C5);
+    const hc5 = await P.finalize(C5, { endedAt: c4at(110), ai: null });
+    ok(hc5?.steps === 0 && hc5.images === 0 && db.training.framesOf(C5).length === 0 && !c5img.some((id) => mock.objects.has(FRAME_KEY(id))),
+      '[C4] finish: a recording without looks keeps no training image (SQLite and object storage)');
     db.close();
   }
 
@@ -711,6 +790,24 @@ try {
     await off.training.settled();
     ok(!('training' in so) && !(await off.training.read(sid)) && off.training.framesOf(sid).length === 0, 'server: TRAINING_ENABLED=0 → no notice in status, no trajectory, no training frames');
     await off.shutdown('test');
+
+    // [C4] training on but no screen reader (AI_VISION=0, or no AI model): steps come only from its looks, so no
+    // picture is kept for training (it used to pile up: "Stored size 242.5 KB, Frames 0, Steps 0")
+    for (const [what, extra] of [['AI_VISION=0', { AI_VISION: '0' }], ['no AI model', { AI_BASE_URL: '', AI_MODEL: '', AI_VISION_MODEL: '' }]]) {
+      const nr = await startServer(await env(fs.mkdtempSync(path.join(TMP, 'srv-noreader-')), extra), { log: capture(), drainDelayMs: 0 });
+      cleanups.push(() => nr.shutdown('test').catch(() => {}));
+      const HN = { host: `localhost:${nr.port}`, 'x-sp-viewer': '1' };
+      await call(nr.port, '/api/recording', { method: 'POST', headers: { ...HN, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'start' }) });
+      const nsid = (await call(nr.port, '/api/status', { headers: HN })).j.session.id;
+      for (let i = 0; i < 3; i++) await call(nr.port, '/api/capture', { method: 'POST', headers: { ...HN, 'content-type': 'image/jpeg' }, body: jpeg(48, 32, 40 + i) });
+      await call(nr.port, '/api/recording', { method: 'POST', headers: { ...HN, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'stop' }) });
+      await nr.runtimeOf(null).finished();
+      await nr.training.settled();
+      const ntj = await nr.training.read(nsid);
+      ok(nr.training.enabled && ntj?.header.steps === 0 && ntj.header.images === 0 && nr.training.framesOf(nsid).length === 0,
+        `[C4] server, training on, ${what}: the trajectory is written (0 steps) and no picture is kept for training (${nr.training.framesOf(nsid).length})`);
+      await nr.shutdown('test');
+    }
   }
 } catch (e) {
   failed++;

@@ -3,6 +3,9 @@
 // x-amz-content-sha256, requires every x-amz-meta-* header to be signed and refuses x-amz-tagging like Oracle does.
 //   const mock = await startMockS3({ accessKey, secretKey, bucket, pageSize, provider: 'oracle' | 'ceph' });
 //   mock.objects (key -> { body, contentType, meta, mtime }), mock.log (every request), mock.faults (statuses to answer next)
+//   mock.hooks.before = async (entry) => status | undefined: called for every request before anything else (after it is
+//   logged); it may wait (hold a start-up listing) or answer with an error status (fail every DELETE, say). null = none.
+// ListObjectsV2 honours prefix, continuation-token and delimiter (CommonPrefixes count towards a page, as on S3).
 // mtime (ms) is set on PUT and answered as <LastModified> in listings; tests may change it to back- or forward-date an object.
 // provider 'oracle' answers user metadata as opc-meta-* (as OCI does); 'ceph' answers x-amz-meta-* (as RGW does).
 import http from 'node:http';
@@ -14,6 +17,7 @@ export function startMockS3({ accessKey, secretKey, bucket, pageSize = 2, provid
   const objects = new Map();                       // key -> { body, contentType, meta, mtime }
   const log = [];                                  // { method, path, query, status, signed, region, meta }
   const faults = [];                               // statuses to answer next, before checking anything
+  const hooks = { before: null };                  // async (entry) => status | undefined
   const xmlErr = (res, status, code) => { res.writeHead(status, { 'content-type': 'application/xml' }); res.end(`<?xml version="1.0"?><Error><Code>${code}</Code></Error>`); return status; };
   const verify = (req, body) => {
     if (req.headers['x-amz-tagging'] !== undefined) return 'NotImplemented';                 // Oracle: no object tagging
@@ -50,10 +54,14 @@ export function startMockS3({ accessKey, secretKey, bucket, pageSize = 2, provid
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
       const body = Buffer.concat(chunks);
       const entry = { method: req.method, path: req.url.split('?')[0], query: new URLSearchParams(req.url.split('?')[1] ?? ''), headers: req.headers };
       log.push(entry);
+      if (hooks.before) {
+        const st = await hooks.before(entry);
+        if (typeof st === 'number') { entry.status = xmlErr(res, st, st === 404 ? 'NoSuchKey' : st === 403 ? 'AccessDenied' : 'ServiceUnavailable'); return; }
+      }
       if (faults.length) {
         const st = faults.shift();
         res.setHeader('retry-after', st === 429 ? '1' : '0');
@@ -70,13 +78,22 @@ export function startMockS3({ accessKey, secretKey, bucket, pageSize = 2, provid
       if (!key) {
         if (req.method === 'HEAD') { entry.status = 200; res.writeHead(200); res.end(); return; }
         if (req.method === 'GET' && entry.query.get('list-type') === '2') {
-          const pre = entry.query.get('prefix') ?? '', all = [...objects.keys()].filter((x) => x.startsWith(pre)).sort();
+          const pre = entry.query.get('prefix') ?? '', delim = entry.query.get('delimiter') ?? '';
+          // keys, or (with a delimiter) the first-level folders they are in, each once, in key order
+          const all = [];
+          for (const x of [...objects.keys()].filter((k) => k.startsWith(pre)).sort()) {
+            const cut = delim ? x.indexOf(delim, pre.length) : -1;
+            const item = cut >= 0 ? { prefix: x.slice(0, cut + delim.length) } : { key: x };
+            if (item.prefix && all.at(-1)?.prefix === item.prefix) continue;
+            all.push(item);
+          }
           const start = Number(entry.query.get('continuation-token')?.replace(/^tok-/, '') ?? 0);
           const page = all.slice(start, start + pageSize), more = start + pageSize < all.length;
           const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           res.writeHead(200, { 'content-type': 'application/xml' });
-          res.end(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>${bucket}</Name><Prefix>${esc(pre)}</Prefix><KeyCount>${page.length}</KeyCount>`
-            + page.map((x) => `<Contents><Key>${esc(x)}</Key><LastModified>${new Date(objects.get(x).mtime ?? Date.now()).toISOString()}</LastModified><Size>${objects.get(x).body.length}</Size></Contents>`).join('')
+          res.end(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>${bucket}</Name><Prefix>${esc(pre)}</Prefix>${delim ? `<Delimiter>${esc(delim)}</Delimiter>` : ''}<KeyCount>${page.length}</KeyCount>`
+            + page.map((it) => (it.prefix ? `<CommonPrefixes><Prefix>${esc(it.prefix)}</Prefix></CommonPrefixes>`
+              : `<Contents><Key>${esc(it.key)}</Key><LastModified>${new Date(objects.get(it.key).mtime ?? Date.now()).toISOString()}</LastModified><Size>${objects.get(it.key).body.length}</Size></Contents>`)).join('')
             + `<IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>tok-${start + pageSize}</NextContinuationToken>` : ''}</ListBucketResult>`);
           entry.status = 200;
           return;
@@ -102,6 +119,6 @@ export function startMockS3({ accessKey, secretKey, bucket, pageSize = 2, provid
     });
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
-    endpoint: `http://127.0.0.1:${server.address().port}`, objects, log, faults, close: () => new Promise((r) => server.close(r)),
+    endpoint: `http://127.0.0.1:${server.address().port}`, objects, log, faults, hooks, close: () => new Promise((r) => server.close(r)),
   })));
 }

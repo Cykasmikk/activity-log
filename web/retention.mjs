@@ -7,7 +7,9 @@
 // Sessions: with RETENTION_SESSIONS_DAYS > 0, every session whose window ended (ended_at, else saved_at, else
 // started_at) before the cutoff is hard-deleted through the SAME cascade as a person deleting it
 // (store.deleteSession: SQLite rows, Object Storage copy in its virtual bucket), and notify('deleted', id, answer)
-// pushes session.deleted to whoever could read it (web/live.mjs). A session its owner is still recording is skipped.
+// pushes session.deleted to whoever could read it (web/live.mjs). A session its owner is still recording (or still
+// finishing after Stop) is skipped. Every sweep also retries the Object Storage deletes not yet confirmed (any delete,
+// a person's or the sweeper's: store.retrySessionDeletes, with backoff), so a deleted session's copy really goes.
 // Training telemetry: a pluggable hook (setTrainingHook / the `training` option) gets { cutoffIso, framesCutoffIso, now }
 // from RETENTION_TRAINING_DAYS / RETENTION_TRAINING_FRAMES_DAYS and answers { byVb: { <vbId>: { <what>: count } } }.
 // Every deletion writes an audit line ({ event: 'audit', action, session, vb, counts }) and each sweep a summary with
@@ -74,8 +76,12 @@ export function createRetentionSweeper({ db, retention, log = SILENT, notify = n
       const nowMs = Number.isFinite(at) ? at : now();
       let sessions = { deleted: 0, skipped: 0, failed: 0, byVb: {} };
       try { sessions = await sweepSessions(nowMs); } catch (e) { log.warn('retention: the session sweep failed (retried at the next sweep)', { err: e?.message }); }
+      let deletes = null;
+      if (typeof db.retrySessionDeletes === 'function') {
+        try { deletes = await db.retrySessionDeletes({ now: nowMs }); } catch (e) { log.warn('retention: retrying object storage deletes failed (retried at the next sweep)', { err: e?.message }); }
+      }
       const trainingResult = await sweepTraining(nowMs);
-      return { sessions, training: trainingResult };
+      return { sessions, deletes, training: trainingResult };
     })().finally(() => { running = null; });
     return running;
   }

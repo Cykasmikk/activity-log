@@ -472,6 +472,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       const id = sg[1], st = await getState();
       if (method === 'DELETE') {
         if (id === st.current) return json(409, { error: 'this session is still recording' });
+        // after Stop the recorder may still be reading its last pictures into it: deleting now would leave them behind
+        if (finishingNow.has(id)) return json(409, { error: 'this session is still being finished' });
         if (db.access && (await accessOf(id)) && !(await canWrite(id))) return readOnly();
         const counts = await removeSession(id);
         return counts ? json(200, { ok: true, deleted: counts }) : json(404, { error: 'no such session' });
@@ -509,5 +511,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
 
   return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames,
     // the web container's per-user runtimes: Settings › AI model changed by another user; nothing left to finish
-    reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length };
+    reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length,
+    // is this session still being finished after Stop (the host's store refuses to delete it meanwhile, 409)
+    isFinishing: (id) => finishingNow.has(id) };
 }

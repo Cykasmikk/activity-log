@@ -409,7 +409,8 @@ try {
       return { status: r.status, j, text, headers: r.headers };
     };
 
-    // /readyz checks Oracle S3 headBucket()
+    // /readyz checks Oracle S3 headBucket() (and turns ready once the start-up hydration is done)
+    await srv1.started;
     let r = await call(srv1.port, '/readyz');
     ok(r.status === 200 && r.j?.ok === true && r.j?.checks?.s3 === true, 'e2e /readyz: 200 with checks.s3 === true');
 

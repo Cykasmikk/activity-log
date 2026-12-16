@@ -3,7 +3,8 @@
 // have no Training data DOM and get 404s; a training admin sees the view, filters, pages, previews a trajectory
 // (screenshots with the action point marked), exports chat lines (the download is parsed), purges one trajectory
 // with a confirmation (it disappears in a second admin tab through the live stream), and a privacy purge that needs
-// a reason and a typed confirmation; a keyboard-only path; WCAG AA contrast in all 10 Patina themes.
+// a reason and a typed confirmation; a keyboard-only path; WCAG AA contrast in all 10 Patina themes; [U1] on a 390 px
+// phone nothing runs past the screen, the tiles wrap, rows become cards with Preview/Purge in reach.
 //   node test/ui/training-admin.mjs
 // Every key here is a throwaway value generated at run time.
 import { chromium } from 'playwright-core';
@@ -32,6 +33,7 @@ const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
+const rejects = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const cleanups = [];
 const iso = (ms) => new Date(ms).toISOString();
 const DAY = 864e5;
@@ -291,6 +293,70 @@ try {
   ok(/operator must be an operator pseudonym/.test(await A.locator('#trPErr').textContent()), 'privacy purge: a refused request shows the reason in the dialog (role=alert)');
   await A.keyboard.press('Escape');
   await A.screenshot({ path: path.join(OUT, 'admin.png'), fullPage: true });
+
+  // ---- [U1] a phone (390 px): the tiles wrap into a grid, the rows become cards (label: value) with their actions in
+  // reach, Export and Privacy purge stay reachable; nothing of the view runs past the screen; AA contrast kept
+  await A.setViewportSize({ width: 390, height: 844 });
+  await A.waitForTimeout(300);
+  const nar = await A.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    const view = document.querySelector('#trainingView');
+    const over = [...view.querySelectorAll('*')].filter((el) => !el.closest('.sr-only') && el.getClientRects().length).map((el) => [el, el.getBoundingClientRect()])
+      .filter(([, b]) => b.width && b.height && (b.right > vw + 0.5 || b.left < -0.5)).map(([el, b]) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${[...el.classList].join('.')} ${Math.round(b.left)}–${Math.round(b.right)}`);
+    const kp = [...document.querySelectorAll('#trainingView .tr-kpis .kpi')].map((k) => k.getBoundingClientRect());
+    const tops = [...new Set(kp.map((b) => Math.round(b.top)))];
+    const row = document.querySelector('#trRows tr[data-tid]'), cells = [...row.querySelectorAll('td')];
+    const label = (td) => getComputedStyle(td, '::before').content.replace(/^"|"$/g, '');
+    return { vw, scroll: document.documentElement.scrollWidth, over: over.slice(0, 6), nOver: over.length, rows: tops.length, perRow: Math.max(...tops.map((t) => kp.filter((b) => Math.round(b.top) === t).length)),
+      thead: getComputedStyle(document.querySelector('#trTable thead')).position, labels: cells.map(label),
+      card: row.getBoundingClientRect().width, stacked: new Set(cells.slice(0, 6).map((td) => Math.round(td.getBoundingClientRect().left))).size === 1 };
+  });
+  ok(nar.scroll <= nar.vw && nar.nOver === 0, `[U1] 390 px: no part of the Training data view runs past the screen (page ${nar.scroll}/${nar.vw} px wide; ${nar.nOver} over: ${nar.over.join(', ')})`);
+  ok(nar.rows >= 2 && nar.perRow >= 2 && nar.perRow <= 3, `[U1] 390 px: the five tiles wrap into a ${nar.perRow}-column grid (${nar.rows} rows)`);
+  ok(nar.stacked && nar.thead === 'absolute' && nar.labels.slice(0, 6).join('|') === 'Started|Duration|Operator|Steps|Outcome|Instruction' && nar.card <= nar.vw,
+    `[U1] 390 px: each trajectory is a card of label: value lines (${nar.labels.join(', ')}); the column headers stay for screen readers only`);
+  const mRow = A.locator('#trRows tr[data-tid]').first();
+  for (const name of [/^Preview/, /^Purge/]) {
+    const b = mRow.getByRole('button', { name });
+    await b.scrollIntoViewIfNeeded();
+    const bb = await b.boundingBox();
+    ok(await b.isVisible() && bb.x >= 0 && bb.x + bb.width <= 390 && !(await rejects(b.click({ trial: true, timeout: 3000 }))), `[U1] 390 px: ${name.source.slice(1)} is on screen and clickable (${Math.round(bb.x)}–${Math.round(bb.x + bb.width)})`);
+  }
+  await mRow.getByRole('button', { name: /^Preview/ }).click();
+  await A.waitForSelector('#trScrim:not([hidden]) .tr-step');
+  await A.keyboard.press('Escape');
+  for (const q of ['#trExport', '#trPrivacy']) {
+    await A.locator(q).scrollIntoViewIfNeeded();
+    const bb = await A.locator(q).boundingBox();
+    ok(bb.x >= 0 && bb.x + bb.width <= 390 && !(await rejects(A.locator(q).click({ trial: true, timeout: 3000 }))), `[U1] 390 px: ${q} is reachable (${Math.round(bb.x)}–${Math.round(bb.x + bb.width)})`);
+  }
+  const cm = await contrast('#trainingView td, #trainingView td *, #trainingView dt, #trainingView dd, #trainingView .btn');
+  const cl = await A.evaluate((themes) => {
+    const rgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null; };
+    const over = (f, b) => [f[0] * f[3] + b[0] * (1 - f[3]), f[1] * f[3] + b[1] * (1 - f[3]), f[2] * f[3] + b[2] * (1 - f[3]), 1];
+    const bgOf = (el) => { const cs = []; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) cs.push(c); } return cs.reverse().reduce((a, c) => over(c, a), [0, 0, 0, 1]); };
+    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    let worst = 99;
+    for (const [pal, mode] of themes) {
+      document.documentElement.dataset.theme = mode;
+      if (pal) document.documentElement.dataset.palette = pal; else delete document.documentElement.dataset.palette;
+      for (const td of document.querySelectorAll('#trRows td[data-label]')) worst = Math.min(worst, ratio(rgb(getComputedStyle(td, '::before').color), bgOf(td)));
+    }
+    delete document.documentElement.dataset.palette; document.documentElement.dataset.theme = 'dark';
+    return Number(worst.toFixed(2));
+  }, THEMES);
+  const worstM = Math.min(...Object.values(cm.out).filter((v) => typeof v === 'number'));
+  ok(worstM >= 4.5 && cl >= 4.5, `[U1] 390 px: WCAG AA ≥ 4.5:1 for the cards, their labels and the tiles in all 10 Patina themes (worst ${worstM}, labels ${cl})`);
+  await A.locator('#trRows tr[data-tid] button').first().focus();
+  await A.keyboard.press('Tab');                                                  // keyboard focus (focus-visible) on Purge
+  const ring = await A.evaluate(() => { const el = document.activeElement, cs = getComputedStyle(el);
+    const after = getComputedStyle(el, '::after');                                // the Patina button ring: an underline (::after) on :focus-visible
+    return { purge: el.classList.contains('tr-purge'), visible: el.matches(':focus-visible'),
+      ring: (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) || (after.content !== 'none' && parseFloat(after.height) >= 2 && !/rgba\(0, 0, 0, 0\)|transparent/.test(after.backgroundColor)) }; });
+  ok(ring.purge && ring.visible && ring.ring, `[U1] 390 px: Tab moves from Preview to Purge inside a card and the focus ring shows (${JSON.stringify(ring)})`);
+  await A.screenshot({ path: path.join(OUT, 'admin-390.png'), fullPage: true });
+  await A.setViewportSize({ width: 1360, height: 900 });
   ok(!pageErrors.length, `no page errors (${pageErrors.join(' | ')})`);
   await cA.close(); await cB.close();
 } catch (e) {
