@@ -534,6 +534,53 @@ try {
     ok(errors.length + consoleErrors.length === before, `11. no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
   }
 
+  // ======================================================================= 12. two-way engagements (what came in, AI assistants)
+  // Minimal viewer support (the visual design is a later slice): inbound kinds read as words (never "undefined"), a group
+  // message that came in names its sender, AI assistants sit apart from People and can't be joined with a person.
+  {
+    const before = errors.length + consoleErrors.length;
+    const at = (m) => new Date(Date.parse(FX.started_at) + m * 60_000).toISOString();
+    const two = { ...FX, name: 'Two way',
+      people: [...FX.people, { id: 'pai', name: 'ChatGPT', type: 'ai_agent', identities: [{ platform: 'chatgpt.com', display_name: 'ChatGPT' }], merged_by: null, suggested_matches: [] },
+        { id: 'pcar', name: 'Carol King', identities: [{ platform: 'slack.com', display_name: 'Carol King' }], merged_by: null, suggested_matches: [] }],
+      platforms: [...FX.platforms, { key: 'slack.com', name: 'Slack', social: true, source: 'ai' }, { key: 'chatgpt.com', name: 'ChatGPT', social: false, source: 'ai' }],
+      engagements: [...FX.engagements,
+        { id: 'i1', time: at(14), platform: 'slack.com', platform_kind: 'work_chat', kind: 'message_received', direction: 'in', person: 'pcar', chat_type: 'group', group: 'Ops Team', thread: 'Ops Team', participants: ['Carol King'], text: 'Is the fix out?', source: 'ai_final' },
+        { id: 'i2', time: at(15), platform: 'chatgpt.com', platform_kind: 'other', kind: 'message_sent', direction: 'out', person: 'pai', chat_type: 'direct', text: 'summarise CASE-48213', source: 'ai_final' },
+        { id: 'i3', time: at(16), platform: 'chatgpt.com', platform_kind: 'other', kind: 'message_received', direction: 'in', person: 'pai', chat_type: 'direct', text: 'CASE-48213 is a benign login.', source: 'ai_final' },
+        { id: 'i4', time: at(17), platform: 'linkedin.com', platform_kind: 'social', kind: 'mention', direction: 'in', person: FX.people[0].id, text: '@you see this', source: 'ai_final' },
+        { id: 'i5', time: at(18), platform: 'linkedin.com', platform_kind: 'social', kind: 'reaction_received', direction: 'in', person: FX.people[0].id, source: 'ai_final' },
+      ].sort((a, b) => (a.time < b.time ? -1 : 1)) };
+    const r = await post('/api/sessions/import', two);
+    ok(r.status === 200, `12. setup: a session with inbound engagements and an AI assistant imports (${r.status})`);
+    await openFromSessions('Two way');
+    await view('engagement');
+    await p.waitForSelector('#engBody .eng-sec[aria-label="AI assistants"]', { timeout: 10000 });
+    const ui = await p.evaluate(() => {
+      const sec = (n) => [...document.querySelectorAll('#engBody .eng-sec')].find((x) => x.querySelector('.label').textContent === n);
+      return { secs: [...document.querySelectorAll('#engBody .eng-sec')].map((x) => x.querySelector('.label').textContent),
+        people: [...(sec('People')?.querySelectorAll('.person .person-name') ?? [])].map((x) => x.textContent),
+        agents: [...(sec('AI assistants')?.querySelectorAll('.person .person-name') ?? [])].map((x) => x.textContent),
+        agentRows: [...(sec('AI assistants')?.querySelectorAll('.eng-list li .k') ?? [])].map((x) => x.textContent),
+        agentJoin: [...(sec('AI assistants')?.querySelectorAll('select option') ?? [])].map((o) => o.textContent),
+        peopleJoin: [...(sec('People')?.querySelectorAll('select option') ?? [])].map((o) => o.textContent),
+        kinds: [...document.querySelectorAll('#engBody .eng-list li .k')].map((x) => x.textContent),
+        group: [...document.querySelectorAll('#engBody .person.is-group .eng-list li .x')].map((x) => x.textContent),
+        text: $('#engBody').textContent, count: $('#engCount').textContent };
+    });
+    ok(ui.secs.includes('AI assistants') && JSON.stringify(ui.agents) === '["ChatGPT"]' && !ui.people.includes('ChatGPT')
+      && ui.agentRows.join() === 'Message,Message received', `12. AI assistants: ChatGPT apart from People, its prompt and answer (${ui.secs.join(', ')} | ${ui.agentRows.join()})`);
+    ok(['Message received', 'Mention', 'Reaction received'].every((k) => ui.kinds.includes(k)) && !/undefined/.test(ui.text) && !ui.kinds.some((k) => /_/.test(k)),
+      `12. inbound kinds read as words, never “undefined” (${[...new Set(ui.kinds)].join(', ')})`);
+    ok(ui.group.some((x) => /^Carol King: “Is the fix out\?”/.test(x)), `12. a message that came in in a group chat names its sender (${ui.group.join(' | ')})`);
+    ok(!ui.agentJoin.some((o) => o !== 'Same person as…') && !ui.peopleJoin.includes('ChatGPT'), '12. a person and an AI assistant are never offered to be joined');
+    ok(/1 AI assistant · /.test(ui.count), `12. count names the AI assistants apart: “${ui.count}”`);
+    await view('sessions');
+    await row('Two way').getByRole('button', { name: /^Delete Two way/ }).click();
+    await until(async () => !(await sessions()).some((x) => x.name === 'Two way'));
+    ok(errors.length + consoleErrors.length === before, `12. no page or console errors (${[...errors, ...consoleErrors].slice(before).join(' | ')})`);
+  }
+
   ok(!errors.length, `no page errors over every journey (${errors.join(' | ')})`);
   ok(!consoleErrors.length, `no console errors over every journey (${consoleErrors.join(' | ')})`);
 } catch (e) {

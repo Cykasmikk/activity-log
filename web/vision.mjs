@@ -182,8 +182,9 @@ function action(a) {
 // The model's whole answer, validated: { app, window, url, vm, confidence, actions }. Garbage gives an empty look.
 // ---- what came in for the user (incoming) and what else was on screen (seen)
 // Incoming text is kept VERBATIM in the user's own events (owner decision: their record of what was said to them): it is
-// type-checked, stripped of control characters and length-capped, never redacted here. It never reaches the training
-// trajectory from here (the reader hands the trainer a look without it). Seen notes are screen content, redacted like OCR.
+// type-checked, stripped of control characters and length-capped, never redacted here. The reader hands the trainer
+// what was logged in that look (incoming verbatim, plus the seen note); web/trajectory.mjs trainingLook() redacts both
+// (redactCap) before anything is stored for training (rule 29). Seen notes are screen content, redacted here like OCR.
 export const INCOMING_FROM = RECEIVED_FROM, INCOMING_KINDS = MESSAGE_KINDS;
 export { INCOMING_CAPS, SEEN_CAPS, normText };
 const FROM_ALIAS = { assistant: 'ai', bot: 'ai', chatbot: 'ai', human: 'person', contact: 'person', notification: 'system', dialog: 'system', terminal: 'system', app: 'system', os: 'system' };

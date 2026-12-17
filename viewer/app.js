@@ -2132,7 +2132,11 @@ function renderCapabilities() {
 // recording, else the newest. Everything in them is found by the AI, so it's marked as such.
 const EG = { data: null, id: null, req: 0, pick: null, sig: null };
 const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
-  connect: 'Connection request', profile_view: 'Viewed profile' };
+  connect: 'Connection request', profile_view: 'Viewed profile', message_received: 'Message received', reply_received: 'Reply received',
+  comment_received: 'Comment received', mention: 'Mention', reaction_received: 'Reaction received' };
+// a kind this viewer doesn't know yet still reads as words, never "undefined"
+const kindLabel = (k) => KIND_LABEL[k] ?? (String(k ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) || 'Activity');
+const isAgent = (p) => p?.type === 'ai_agent';
 async function engSessionId() {
   if (S.openSession) return S.openSession;
   if (S.status?.session?.id) return S.status.session.id;
@@ -2192,11 +2196,14 @@ function jumpTo(time) {
   S.jumpTo = Date.parse(time);
   setView('actions');
 }
-function engRow(d, e, showPlatform = true) {
+function engRow(d, e, showPlatform = true, { inGroupCard = false } = {}) {
+  // a message that came in in a group chat: on the group's card, who wrote it; on the writer's card, which group
+  const sender = inGroupCard && isGroupChat(e) && e.person ? d.people?.find((p) => p.id === e.person)?.name : null;
+  const where = !inGroupCard && isGroupChat(e) && e.person ? `in ${e.group || e.thread || 'a group chat'}: ` : '';
   return h('li', {},
     h('button', { class: 't', type: 'button', title: 'Show in Actions', onclick: () => jumpTo(e.time) }, fmtTime(Date.parse(e.time))),
-    h('span', { class: 'k' }, KIND_LABEL[e.kind] ?? e.kind),
-    h('span', { class: 'x' }, e.text ? `“${e.text}”` : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : '',
+    h('span', { class: 'k' }, kindLabel(e.kind)),
+    h('span', { class: 'x' }, sender ? `${sender}: ` : where, e.text ? `“${e.text}”` : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : '',
       e.chat_type === 'direct' ? h('span', { class: 'chat-tag', title: 'A private conversation with one person' }, '1-on-1') : ''),
     h('span', { class: 'p' }, showPlatform ? platName(d, e.platform) : ''));
 }
@@ -2206,10 +2213,10 @@ function roNotice(d) {
   return h('p', { class: 'ro-notice' }, icon('lock'), `Shared read-only${d.owner_name ? ` by ${d.owner_name}` : ''}${via} — only the owner can edit or rebuild.`);
 }
 function personCard(d, p, ro = false) {
-  const evs = d.engagements.filter((e) => e.person === p.id && !isGroupChat(e));
+  const evs = d.engagements.filter((e) => e.person === p.id);
   const main = p.identities.find((i) => i.avatar)?.avatar ?? null;
   const open = !ro && EG.pick === p.id;
-  const others = d.people.filter((x) => x.id !== p.id);
+  const others = d.people.filter((x) => x.id !== p.id && isAgent(x) === isAgent(p));
   const cands = p.identities.flatMap((i, ii) => (i.avatar_candidates ?? []).map((c, ci) => ({ c, ii, ci, on: i.avatar?.jpeg_base64 === c.jpeg_base64 })));
   return h('article', { class: 'person' },
     h('div', { class: 'person-head' },
@@ -2261,7 +2268,7 @@ function groupCard(d, g) {
         h('div', { class: 'person-sub' }, `${plat} · ${n} engagement${n === 1 ? '' : 's'}${g.participants.length ? ` · ${g.participants.length} member${g.participants.length === 1 ? '' : 's'} seen` : ''}`))),
     g.participants.length ? h('div', { class: 'chips group-members', role: 'list', 'aria-label': `Members of ${g.name}` },
       ...g.participants.map((m) => h('span', { class: 'chip', role: 'listitem' }, m))) : '',
-    h('ol', { class: 'eng-list' }, ...g.list.map((e) => engRow(d, e, false))));
+    h('ol', { class: 'eng-list' }, ...g.list.map((e) => engRow(d, e, false, { inGroupCard: true }))));
 }
 function renderEngagement() {
   if (S.view !== 'engagement') return;
@@ -2272,12 +2279,13 @@ function renderEngagement() {
   if (d.error) { body.replaceChildren(engNotice('Couldn’t load engagements', d.error, retryEngBtn())); return; }
   if (!d.ai && !d.engagements?.length) { body.replaceChildren(engNotice('Connect an AI model', T('no_ai', 'The AI finds who you talked to and what you posted. Connect a model in Settings › AI model.'), settingsBtn())); return; }
   if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Start recording. Messages, posts and profiles you look at show up here, grouped by person.')); return; }
-  const people = d.people ?? [], posts = (d.engagements ?? []).filter((e) => !e.person && !isGroupChat(e)), groups = groupChats(d);
-  $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${groups.length ? `${groups.length} group chat${groups.length === 1 ? '' : 's'} · ` : ''}${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
+  const people = (d.people ?? []).filter((p) => !isAgent(p)), agents = (d.people ?? []).filter(isAgent);
+  const posts = (d.engagements ?? []).filter((e) => !e.person && !isGroupChat(e)), groups = groupChats(d);
+  $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${agents.length ? `${agents.length} AI assistant${agents.length === 1 ? '' : 's'} · ` : ''}${groups.length ? `${groups.length} group chat${groups.length === 1 ? '' : 's'} · ` : ''}${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
   if (EG.said !== $('#engCount').textContent) { if (EG.said != null) announce(`Engagement updated: ${$('#engCount').textContent}`); EG.said = $('#engCount').textContent; }
   const built = d.version > 0 || d.summary, ro = d.access === 'shared';
   if (d.ai && !d.recording && !d.building && !ro) { $('#engBuild').hidden = false; $('#engBuild').lastChild.textContent = built ? 'Look again' : 'Build summary and engagements'; }
-  if (!people.length && !posts.length && !groups.length) {
+  if (!people.length && !agents.length && !posts.length && !groups.length) {
     body.replaceChildren(roNotice(d), d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, ro ? '' : buildBtn())
       : d.building ? engNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
       : d.recording ? engNotice('Nothing yet', 'Engagements appear here every couple of minutes while you record.')
@@ -2305,6 +2313,8 @@ function renderEngagement() {
     sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
     people.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'People'),
       h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p, ro)))) : '',
+    agents.length ? h('section', { class: 'eng-sec', 'aria-label': 'AI assistants' }, h('span', { class: 'label' }, 'AI assistants'),
+      h('div', { class: 'eng-people' }, ...[...agents].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p, ro)))) : '',
     groups.length ? h('section', { class: 'eng-sec', 'aria-label': 'Group chats' }, h('span', { class: 'label' }, 'Group chats'),
       h('div', { class: 'eng-people' }, ...groups.map((g) => groupCard(d, g)))) : '',
     byPlat.size ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Your posts and comments'),

@@ -8,7 +8,8 @@ export function fakeAnswer(system, user) {
   if (/^Classify each app or website/.test(system)) {
     const keys = [...text.matchAll(/key: (\S+)/g)].map((m) => m[1]);
     return { platforms: keys.map((k) => ({ key: k, name: k.replace(/^(app|title):/, '').replace(/\.(com|com\.au|net|org)$/, '').replace(/^./, (c) => c.toUpperCase()),
-      social: /facebook|linkedin|outlook/.test(k), kind: /outlook/.test(k) ? 'email' : /facebook|linkedin/.test(k) ? 'social' : 'other' })) };
+      social: /facebook|linkedin|outlook|messenger|slack|reddit/.test(k),
+      kind: /outlook/.test(k) ? 'email' : /messenger/.test(k) ? 'messaging' : /slack/.test(k) ? 'work_chat' : /reddit/.test(k) ? 'forum' : /facebook|linkedin/.test(k) ? 'social' : 'other' })) };
   }
   if (/^You read an analyst's activity log/.test(system)) {
     const out = [];

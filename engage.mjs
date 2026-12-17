@@ -11,9 +11,10 @@
 // be tested without a model. The state lives in the session (format 2):
 //   { people, engagements, platforms, summary, engage: { cursor, keep_apart, dismissed } }
 import { appName, cleanUrl } from './actions.mjs';
-import { conversationLines, BACKGROUND_LABEL } from './session-format.mjs';
+import { conversationLines, BACKGROUND_LABEL, OUT_KINDS, IN_KINDS, ENGAGEMENT_KINDS, PARTICIPANT_TYPES, directionOf, participantType } from './session-format.mjs';
 
-export const KINDS = ['message_sent', 'post', 'comment', 'reply', 'reaction', 'follow', 'connect', 'profile_view'];
+export const KINDS = ENGAGEMENT_KINDS;                  // what the user did (OUT_KINDS) and what was aimed at them (IN_KINDS)
+export { OUT_KINDS, IN_KINDS, PARTICIPANT_TYPES, directionOf, participantType };
 export const PLATFORM_KINDS = ['social', 'messaging', 'work_chat', 'email', 'forum', 'other'];
 const BROWSERS = /^(chrome|edge|microsoft edge|firefox|brave|opera|chromium|safari|vivaldi|arc)$/i;
 const MAX_LINES = 150;             // actions per model call
@@ -84,9 +85,12 @@ export function stateOf(s) {
 
 // Find or create the person for an identity: same platform + handle (or display name) first, then
 // the same display name on any platform (automatic merge) unless the analyst split them.
+// A person and an AI assistant (type 'ai_agent') are never the same participant, whatever their names.
 export function resolvePerson(st, ident) {
+  const type = ident.type === 'ai_agent' ? 'ai_agent' : 'person';
   const k = idKey(ident);
   for (const p of st.people) {
+    if (participantType(p) !== type) continue;
     const i = p.identities.find((x) => idKey(x) === k);
     if (i) { // fill in what we learnt
       if (!i.handle && ident.handle) i.handle = ident.handle;
@@ -96,11 +100,11 @@ export function resolvePerson(st, ident) {
   }
   const apart = new Set(st.engage.keep_apart.flat());
   const name = norm(ident.display_name);
-  const same = name && !apart.has(k) && st.people.find((p) => norm(p.name) === name && !p.identities.some((x) => apart.has(idKey(x))));
+  const same = name && !apart.has(k) && st.people.find((p) => participantType(p) === type && norm(p.name) === name && !p.identities.some((x) => apart.has(idKey(x))));
   const clean = { platform: ident.platform, display_name: ident.display_name, ...(ident.handle ? { handle: ident.handle } : {}), ...(ident.profile_url ? { profile_url: ident.profile_url } : {}) };
   if (same) { same.identities.push(clean); same.merged_by ??= 'name'; return same; }
   if (st.people.length >= MAX_PEOPLE) return null;
-  const p = { id: newId('p'), name: ident.display_name, identities: [clean], merged_by: null, suggested_matches: [] };
+  const p = { id: newId('p'), name: ident.display_name, identities: [clean], merged_by: null, suggested_matches: [], ...(type === 'ai_agent' ? { type } : {}) };
   st.people.push(p);
   return p;
 }
@@ -110,7 +114,7 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
   let added = 0;
   for (const f of Array.isArray(found?.engagements) ? found.engagements : []) {
     const kind = String(f.kind ?? '').toLowerCase();
-    if (!KINDS.includes(kind) || !f.time || Number.isNaN(Date.parse(f.time))) continue;
+    if (!OUT_KINDS.includes(kind) || !f.time || Number.isNaN(Date.parse(f.time))) continue;   // inbound: applyReceived, never the model
     const platform = String(f.platform ?? '').trim().toLowerCase().slice(0, 100);
     if (!platform) continue;
     const raw = typeof f.person === 'string' ? f.person.trim().slice(0, 120) : '';
@@ -120,7 +124,7 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
     const person = name && !chat.group ? resolvePerson(st, { platform, display_name: name, handle: str(f.handle, 120), profile_url: httpUrl(f.profile_url) }) : null;
     const chatType = chat.group ? 'group' : person && (kind === 'message_sent' || f.chat_type === 'direct') ? 'direct' : null;
     const e = { id: newId('e'), time: new Date(f.time).toISOString(), platform, platform_kind: kindOf(platform),
-      kind, ...(person ? { person: person.id } : {}), ...(str(f.text, 2000) ? { text: str(f.text, 2000) } : {}),
+      kind, direction: 'out', ...(person ? { person: person.id } : {}), ...(str(f.text, 2000) ? { text: str(f.text, 2000) } : {}),
       ...(httpUrl(f.url) ? { url: httpUrl(f.url) } : {}), ...(str(f.thread, 160) ? { thread: str(f.thread, 160) } : {}),
       ...(chatType ? { chat_type: chatType } : {}), ...(chat.group ? { group: chat.name } : {}), ...(chat.group && chat.participants.length ? { participants: chat.participants } : {}),
       source, confidence: typeof f.confidence === 'number' ? Math.max(0, Math.min(1, f.confidence)) : null };
@@ -199,6 +203,145 @@ function upgrade(dup, e) {
   return changed;
 }
 
+// ---------------------------------------------------------------- what came in for the user (two-way engagements)
+// Received messages (session-format.mjs receivedOf: from person | ai | system, speaker, text, channel, message_kind, where)
+// become inbound engagements deterministically, never by asking the model:
+//   messaging / work_chat / email: message_received (the sender is the person; email: thread = subject)
+//   forum / social / other: only what is evidently aimed at the user, by the item's kind hint: reply → reply_received,
+//     comment → comment_received, mention → mention, reaction → reaction_received, message (a direct message) →
+//     message_received; no hint: none (others' feed posts are background, "seen")
+//   ai: message_received from the assistant, an `ai_agent` participant; the user's prompt to it is message_sent to it
+//   system: never
+const IN_OF = { reply: 'reply_received', comment: 'comment_received', mention: 'mention', reaction: 'reaction_received', message: 'message_received' };
+const CHAT_PLATFORMS = ['messaging', 'work_chat', 'email'];
+const PROMPT_MS = 5 * 60_000;                         // a prompt the user sent this long before an AI answer is to that assistant
+const NOT_A_SENDER = /^(me|you|myself|i|the user|user|analyst|unknown|null|none)$/i;
+export function receivedKind(r, platformKind) {
+  if (r?.from === 'ai') return 'message_received';
+  if (r?.from !== 'person') return null;
+  if (CHAT_PLATFORMS.includes(platformKind)) return 'message_received';
+  return IN_OF[r.message_kind] ?? null;
+}
+// the site or app a received message came in on (the same keys as the user's actions)
+export const receivedKey = (r) => (r && typeof r === 'object' ? platformKeys([{ app: r.app, url: r.url, window: r.window }])[0] ?? null : null);
+const isoTime = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+const related = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x.startsWith(y) || y.startsWith(x)); };
+
+// received: a session's received list (oldest first is not required). kindOf(key) / socialOf(key): the platform's
+// remembered kind and social flag (undefined when unknown). actions: the user's actions, for prompts to AI assistants.
+// Safe to run again on the same list (each received event is one engagement; a grown AI answer updates its engagement).
+export function applyReceived(st, received, { source = 'ai_live', actions = [], kindOf = () => undefined, socialOf = () => undefined } = {}) {
+  let added = 0;
+  const typeOf = (id) => participantType(st.people.find((p) => p.id === id));
+  const list = (Array.isArray(received) ? received : []).filter((r) => r && typeof r === 'object' && !Array.isArray(r) && isoTime(r.time))
+    .map((r) => ({ r, time: isoTime(r.first_seen) ?? isoTime(r.time) })).sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  const senderOf = (r) => { const n = str(r.speaker, 120); return n && !NOT_A_SENDER.test(n) ? n : null; };
+  // who wrote in each conversation (several senders: a group chat), from this list and what is kept already
+  const senders = new Map();
+  const chanKey = (platform, ch) => `${platform}\u0000${norm(ch)}`;
+  const noteSender = (platform, ch, name) => {
+    if (!platform || !ch || !name) return;
+    const k = chanKey(platform, ch);
+    if (!senders.has(k)) senders.set(k, new Map());
+    senders.get(k).set(norm(name), name);
+  };
+  for (const e of st.engagements) if (directionOf(e) === 'in' && e.thread && e.person && typeOf(e.person) === 'person') noteSender(e.platform, e.thread, st.people.find((p) => p.id === e.person)?.name);
+  for (const { r } of list) if (r.from === 'person') noteSender(receivedKey(r), str(r.channel, 160), senderOf(r));
+  // several senders in one conversation make it a group, unless it is named after one of them (a 1-on-1 chat's header)
+  const manySenders = (platform, ch) => { const m = senders.get(chanKey(platform, ch)); return !!m && m.size >= 2 && !m.has(norm(ch)); };
+  const membersOf = (platform, ch) => cleanParticipants([...(senders.get(chanKey(platform, ch))?.values() ?? [])]);
+
+  for (const { r, time } of list) {
+    const platform = receivedKey(r);
+    if (!platform) continue;
+    const pk = kindOf(platform);
+    if (r.from === 'person' && socialOf(platform) === false) continue;           // marked not social (the analyst or the model)
+    const kind = receivedKind(r, pk);
+    if (!kind) continue;
+    const type = r.from === 'ai' ? 'ai_agent' : 'person';
+    const name = senderOf(r) ?? (type === 'ai_agent' ? str(r.app, 120) ?? keyName(platform) : null);
+    if (!name) continue;
+    const thread = str(r.channel, 160);
+    const chatty = type === 'person' && kind === 'message_received' && pk !== 'email';
+    const group = chatty && !!thread && (chatOf({}, thread).group || manySenders(platform, thread));
+    const person = resolvePerson(st, { platform, display_name: name, type });
+    if (!person) continue;
+    const text = str(r.text, 2000);
+    const e = { id: newId('e'), time, platform, platform_kind: PLATFORM_KINDS.includes(pk) ? pk : 'other', kind, direction: 'in', person: person.id,
+      ...(text ? { text } : {}), ...(thread ? { thread } : {}),
+      ...(group ? { chat_type: 'group', group: thread, participants: membersOf(platform, thread) } : chatty || type === 'ai_agent' ? { chat_type: 'direct' } : {}),
+      ...(typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id) ? { received_id: r.id } : {}), source, confidence: null };
+    // the same event again, or the message it grew from (an AI answer re-inserted with a new id: `replaces`, same first_seen)
+    const dup = st.engagements.find((x) => x.received_id && (x.received_id === e.received_id || (r.replaces && x.received_id === r.replaces)))
+      ?? st.engagements.find((x) => directionOf(x) === 'in' && x.kind === kind && x.platform === platform && x.person === person.id && x.time === time
+        && norm(x.thread) === norm(thread) && related(x.text, text));
+    if (dup) {
+      let changed = false;
+      if (text && text !== dup.text) { dup.text = text; changed = true; }
+      if (e.received_id && dup.received_id !== e.received_id) dup.received_id = e.received_id;
+      if (changed) added++;
+      continue;
+    }
+    if (st.engagements.length >= MAX_ENGAGEMENTS) break;
+    st.engagements.push(e); added++;
+  }
+  // a conversation found to be a group later (a second sender in a later pass): its earlier 1-on-1 guesses join the group
+  for (const e of st.engagements) {
+    if (directionOf(e) !== 'in' || e.chat_type !== 'direct' || !e.thread || typeOf(e.person) !== 'person' || !manySenders(e.platform, e.thread)) continue;
+    e.chat_type = 'group'; e.group = e.thread; e.participants = membersOf(e.platform, e.thread); added++;
+  }
+  for (const e of st.engagements) if (e.chat_type === 'group' && directionOf(e) === 'in' && e.thread && senders.has(chanKey(e.platform, e.thread))) {
+    const merged = cleanParticipants(e.participants, membersOf(e.platform, e.thread));
+    if (merged.length > (e.participants?.length ?? 0)) e.participants = merged;
+  }
+  // the user's prompts to an AI assistant: a message they sent in the same place shortly before one of its answers
+  const answers = st.engagements.filter((e) => e.kind === 'message_received' && typeOf(e.person) === 'ai_agent').map((e) => ({ e, t: Date.parse(e.time) }));
+  if (answers.length && Array.isArray(actions) && actions.length) {
+    const keys = platformKeys(actions);
+    actions.forEach((a, i) => {
+      const text = a?.action === 'sent_message' || (a?.action === 'typed' && a.entered) ? str(a.text, 2000) : undefined;
+      const t = Date.parse(a?.time);
+      if (!text || text === '[redacted]' || !keys[i] || Number.isNaN(t)) return;
+      const ans = answers.filter((x) => x.e.platform === keys[i] && x.t >= t && x.t - t <= PROMPT_MS).sort((x, y) => x.t - y.t)[0];
+      if (!ans) return;
+      const e = { id: newId('e'), time: new Date(t).toISOString(), platform: keys[i], platform_kind: ans.e.platform_kind, kind: 'message_sent', direction: 'out',
+        person: ans.e.person, text, ...(ans.e.thread ? { thread: ans.e.thread } : {}), chat_type: 'direct', source, confidence: null };
+      const dup = findDuplicate(st.engagements, e);
+      if (dup) { if (upgrade(dup, e)) added++; return; }
+      if (st.engagements.length >= MAX_ENGAGEMENTS) return;
+      st.engagements.push(e); added++;
+    });
+  }
+  st.engagements.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  return added;
+}
+
+// What GET /api/engagement shows: every engagement with its direction, every participant with its type and in/out
+// counts, and the conversations (threads) with theirs. type: 'person' | 'ai_agent' keeps only those participants and
+// their engagements (posts and group messages the user sent count as the person side).
+export function engagementView(st, { type = null } = {}) {
+  const byId = new Map(st.people.map((p) => [p.id, p]));
+  const typeOfE = (e) => (e.person && byId.has(e.person) ? participantType(byId.get(e.person)) : 'person');
+  const engagements = st.engagements.filter((e) => !type || typeOfE(e) === type).map((e) => ({ ...e, direction: directionOf(e) }));
+  const counts = { in: 0, out: 0 }, per = new Map(), threads = new Map();
+  for (const e of engagements) {
+    counts[e.direction]++;
+    if (e.person) { const c = per.get(e.person) ?? { in: 0, out: 0 }; c[e.direction]++; per.set(e.person, c); }
+    if (['profile_view', 'follow', 'connect'].includes(e.kind)) continue;         // not a conversation
+    const name = isGroup(e) ? (e.group || e.thread || 'Group chat') : e.platform_kind === 'email' && e.thread ? e.thread : e.person ? byId.get(e.person)?.name : e.thread;
+    if (!name) continue;
+    const k = isGroup(e) ? `${e.platform}|group|${norm(name)}` : e.platform_kind === 'email' && e.thread ? `${e.platform}|thread|${norm(name)}`
+      : e.person ? `${e.platform}|person|${e.person}` : `${e.platform}|thread|${norm(name)}`;
+    if (!threads.has(k)) threads.set(k, { platform: e.platform, name, chat_type: isGroup(e) ? 'group' : e.chat_type === 'direct' ? 'direct' : null, people: [], in: 0, out: 0, last: e.time });
+    const t = threads.get(k);
+    t[e.direction]++;
+    if (e.time > t.last) t.last = e.time;
+    if (e.person && !t.people.includes(e.person)) t.people.push(e.person);
+  }
+  const people = st.people.filter((p) => !type || participantType(p) === type).map((p) => ({ ...p, type: participantType(p), counts: per.get(p.id) ?? { in: 0, out: 0 } }));
+  return { people, engagements, threads: [...threads.values()].sort((a, b) => (a.last < b.last ? 1 : -1)), counts };
+}
+
 // Could these two plausibly be one person, by name or handle? ("Bob S." ~ "Bob Smith", "A. Nguyen" ~ "Alice Nguyen",
 // "@bsmith" ~ "Bob Smith"). Guards the model's suggestions; it never merges anything by itself.
 export function namesCompatible(p, q) {
@@ -228,6 +371,7 @@ export function keptApart(st, p, q) {
 export function mergePeople(st, keepId, otherId) {
   const keep = st.people.find((p) => p.id === keepId), other = st.people.find((p) => p.id === otherId);
   if (!keep || !other || keep === other) throw Object.assign(new Error('no such people'), { status: 404 });
+  if (participantType(keep) !== participantType(other)) throw Object.assign(new Error('A person and an AI assistant can’t be joined.'), { status: 400 });
   keep.identities.push(...other.identities);
   keep.merged_by = 'analyst';
   for (const e of st.engagements) if (e.person === otherId) e.person = keepId;
@@ -242,7 +386,7 @@ export function splitPerson(st, personId, index) {
   const p = st.people.find((x) => x.id === personId);
   if (!p || !p.identities[index] || p.identities.length < 2) throw Object.assign(new Error('nothing to split'), { status: 400 });
   const [ident] = p.identities.splice(index, 1);
-  const q = { id: newId('p'), name: ident.display_name, identities: [ident], merged_by: null, suggested_matches: [] };
+  const q = { id: newId('p'), name: ident.display_name, identities: [ident], merged_by: null, suggested_matches: [], ...(p.type === 'ai_agent' ? { type: p.type } : {}) };
   st.people.push(q);
   for (const i of p.identities) st.engage.keep_apart.push([idKey(i), idKey(ident)]);
   // engagements on that platform under that identity move with it
@@ -281,8 +425,9 @@ An engagement is something the USER did towards other people:
 - follow: they followed someone; connect: "Connect", "Add friend", a connection or friend request
 - profile_view: they opened a specific person's profile page (not a feed, not a group). Opening a profile and then acting on it
   (e.g. connecting) are TWO engagements: a profile_view and the action.
-NOT engagements: messages they received or read (use them only to understand who a conversation is with), scrolling a feed,
-searching, logging in, talking to AI assistants.
+NEVER list what came in for the user: messages they received, replies, comments, mentions or reactions aimed at them, and anything
+to or from an AI assistant are recorded separately (automatically) — use received messages only to understand who a conversation is
+with. Also NOT engagements: scrolling a feed, searching, logging in.
 For each engagement give the PERSON it was with (the other party's display name as shown: from the chat or window title, the
 conversation header, the email recipient or the profile), or null for public posts. Use names exactly as they appear; never invent.
 Say whether each conversation was 1-on-1 or a group: chat_type "direct" for a private chat or DM with ONE other person; chat_type
@@ -375,15 +520,20 @@ export function createEngager(host) {
   }
 
   // One pass over actions (oldest first) after the state's cursor. Returns engagements added.
-  async function pass(st, actions, { source, final = false, rescan = false, range = null, sessionId = null } = {}) {
+  // received: what came in for the user (session-format.mjs received list), turned into inbound engagements without the
+  // model (applyReceived); the model only reads the user's own actions.
+  async function pass(st, actions, { source, final = false, rescan = false, range = null, sessionId = null, received = [] } = {}) {
     if (!host.ai) return 0;
     const keys = platformKeys(actions);
+    const incoming = (Array.isArray(received) ? received : []).filter((r) => r?.from === 'person' || r?.from === 'ai');
+    const rkeys = incoming.map(receivedKey);
     const samples = new Map();
     actions.forEach((a, i) => { if (keys[i] && !samples.has(keys[i])) samples.set(keys[i], `${a.app ?? ''} ${a.target ?? a.window ?? ''}`.trim().slice(0, 120)); });
-    await classify(keys, samples);
+    incoming.forEach((r, i) => { if (rkeys[i] && !samples.has(rkeys[i])) samples.set(rkeys[i], `${r.app ?? ''} ${r.window ?? r.channel ?? ''}`.trim().slice(0, 120)); });
+    await classify([...keys, ...rkeys], samples);
     const cursor = st.engage.cursor;
     const todo = actions.map((a, i) => ({ a, key: keys[i] })).filter(({ a, key }) => key && host.platforms.get(key)?.social && (!cursor || a.time > cursor));
-    const seenKeys = new Set(keys.filter(Boolean));
+    const seenKeys = new Set([...keys, ...rkeys].filter(Boolean));
     st.platforms = [...seenKeys].map((k) => host.platforms.get(k)).filter(Boolean).map(({ key, name, social, source: s }) => ({ key, name, social, source: s }));
     let added = 0;
     for (let i = 0; i < todo.length; i += MAX_LINES) {
@@ -401,6 +551,7 @@ export function createEngager(host) {
       st.engage.cursor = end;
     }
     if (!todo.length && actions.length) st.engage.cursor = actions[actions.length - 1].time;
+    added += applyReceived(st, incoming, { source, actions, kindOf: (k) => host.platforms.get(k)?.kind, socialOf: (k) => host.platforms.get(k)?.social });
     // nothing social in the actions, or part of the session was inside a VM (its chats exist only on screen)
     if ((final || rescan) && (!todo.length || actions.some(isVmAction))) added += await fromScreens(st, range, { source, sessionId }).catch((e) => { log.warn(`engagements: reading screen text failed: ${e.message}`); return 0; });
     if (final) await suggest(st).catch((e) => log.warn(`engagements: matching people failed: ${e.message}`));
@@ -489,7 +640,7 @@ export function createEngager(host) {
   async function suggest(st) {
     if (!host.ai || st.people.length < 2) return;
     const did = (id) => st.engagements.filter((e) => e.person === id).slice(-4).map((e) => `${e.kind.replace(/_/g, ' ')}${e.text ? ` “${e.text.slice(0, 120)}”` : ''}${e.thread ? ` [${e.thread}]` : ''}`).join('; ');
-    const list = st.people.map((p) => `${p.id}: ${p.name} — ${p.identities.map((i) => `${i.platform}${i.handle ? ' ' + i.handle : ''}${i.profile_url ? ' ' + i.profile_url : ''}`).join('; ')} — did: ${did(p.id) || 'nothing recorded'}`);
+    const list = st.people.filter((p) => participantType(p) === 'person').map((p) => `${p.id}: ${p.name} — ${p.identities.map((i) => `${i.platform}${i.handle ? ' ' + i.handle : ''}${i.profile_url ? ' ' + i.profile_url : ''}`).join('; ')} — did: ${did(p.id) || 'nothing recorded'}`);
     const j = await host.ai.json(MATCH_PROMPT, list.join('\n'), { timeoutMs: 120_000 });
     const ids = new Set(st.people.map((p) => p.id));
     const dismissed = new Set(st.engage.dismissed.map(([a, b]) => `${a}|${b}`));
@@ -497,6 +648,7 @@ export function createEngager(host) {
       if (!ids.has(m.a) || !ids.has(m.b) || m.a === m.b || dismissed.has(`${m.a}|${m.b}`) || dismissed.has(`${m.b}|${m.a}`)) continue;
       const p = st.people.find((x) => x.id === m.a), q = st.people.find((x) => x.id === m.b);
       if (keptApart(st, p, q)) continue;                      // the analyst split them: never suggest them again
+      if (participantType(p) !== participantType(q)) continue; // a person is never an AI assistant
       if (!namesCompatible(p, q)) continue;                    // the model's guess must at least share a name, initial or handle
       p.suggested_matches = (p.suggested_matches ?? []).filter((x) => x.person !== m.b);
       p.suggested_matches.push({ person: m.b, reason: str(m.reason, 200) ?? '', confidence: typeof m.confidence === 'number' ? m.confidence : null });
@@ -508,6 +660,7 @@ export function createEngager(host) {
     if (!host.ai || !host.frames || !host.crop) return;
     const want = [];
     for (const p of st.people) for (const i of p.identities) {
+      if (participantType(p) === 'ai_agent') break;            // an AI assistant has no profile picture to find
       const k = idKey(i), tries = st.engage.avatar_tries[k] ?? 0;
       if (!i.avatar && !i.avatar_removed && tries < 3) want.push({ p, i, k });
     }
@@ -574,7 +727,8 @@ export function createEngager(host) {
 
 // "Bob Smith: messaged on Facebook, connected on LinkedIn; Alice Nguyen: viewed profile on LinkedIn; posted once on LinkedIn"
 const VERB = { message_sent: 'messaged', comment: 'commented', reply: 'replied', reaction: 'reacted', follow: 'followed', connect: 'connected',
-  profile_view: 'viewed profile', post: 'posted' };
+  profile_view: 'viewed profile', post: 'posted', message_received: 'messaged you', reply_received: 'replied to you',
+  comment_received: 'commented on your post', mention: 'mentioned you', reaction_received: 'reacted to your post' };
 // Group chats are listed apart: 'Group "Ops Team" on Slack: messaged (2×)'.
 export function engagementLine(st) {
   const name = (k) => st.platforms.find((p) => p.key === k)?.name ?? k.replace(/^(app|title):/, '');
@@ -583,13 +737,14 @@ export function engagementLine(st) {
     if (isGroup(e)) {
       const g = `Group "${e.group || e.thread || 'group chat'}" on ${name(e.platform)}`;
       if (!groups.has(g)) groups.set(g, new Map());
-      const m = groups.get(g), k = VERB[e.kind];
+      const m = groups.get(g), k = VERB[e.kind] ?? e.kind.replace(/_/g, ' ');
       m.set(k, (m.get(k) ?? 0) + 1);
     } else if (e.person) {
       const p = st.people.find((x) => x.id === e.person);
       if (!p) continue;
-      if (!byPerson.has(p.name)) byPerson.set(p.name, new Map());
-      const m = byPerson.get(p.name), k = `${VERB[e.kind]} on ${name(e.platform)}`;
+      const who = participantType(p) === 'ai_agent' ? `${p.name} (AI assistant)` : p.name;
+      if (!byPerson.has(who)) byPerson.set(who, new Map());
+      const m = byPerson.get(who), k = `${VERB[e.kind] ?? e.kind.replace(/_/g, ' ')} on ${name(e.platform)}`;
       m.set(k, (m.get(k) ?? 0) + 1);
     } else if (e.kind === 'post' || e.kind === 'comment' || e.kind === 'reply') posts.set(name(e.platform), (posts.get(name(e.platform)) ?? 0) + 1);
   }

@@ -11,6 +11,14 @@ const MAX_ACTIONS = 50_000;
 // control characters and capped; training redacts it (web/trajectory.mjs).
 export const RECEIVED_FROM = Object.freeze(['person', 'ai', 'system']);
 export const MESSAGE_KINDS = Object.freeze(['message', 'reply', 'comment', 'mention', 'reaction']);
+// Engagements go both ways: what the user did (out) and what was aimed at them (in, from received messages).
+// Old sessions have no `direction` (it is derived from the kind) and no participant `type` (a person).
+export const OUT_KINDS = Object.freeze(['message_sent', 'post', 'comment', 'reply', 'reaction', 'follow', 'connect', 'profile_view']);
+export const IN_KINDS = Object.freeze(['message_received', 'reply_received', 'comment_received', 'mention', 'reaction_received']);
+export const ENGAGEMENT_KINDS = Object.freeze([...OUT_KINDS, ...IN_KINDS]);
+export const PARTICIPANT_TYPES = Object.freeze(['person', 'ai_agent']);
+export const directionOf = (e) => (IN_KINDS.includes(e?.kind) ? 'in' : 'out');
+export const participantType = (p) => (p?.type === 'ai_agent' ? 'ai_agent' : 'person');
 export const INCOMING_CAPS = Object.freeze({ items: 20, text: 4000, speaker: 120, channel: 200 });
 export const SEEN_CAPS = Object.freeze({ gist: 600, items: 10, item: 240, total: 1500 });
 const MAX_RECEIVED = 20_000, MAX_SEEN = 5_000;
@@ -231,7 +239,8 @@ function sanitizeTwoSided(raw) {
   return { ...(received.length ? { received } : {}), ...(seen.length ? { seen } : {}) };
 }
 
-const KINDS = new Set(['message_sent', 'post', 'comment', 'reply', 'reaction', 'follow', 'connect', 'profile_view']);
+const KINDS = new Set(ENGAGEMENT_KINDS);
+const EVENT_ID = /^[\w-]{1,40}$/;
 const httpOk = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v) ? v.slice(0, 1000) : undefined);
 const num01 = (v) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : undefined);
 const b64 = (v) => (typeof v === 'string' && v.length < 60_000 && /^[A-Za-z0-9+/=]+$/.test(v) && v.startsWith('/9j/') ? v : undefined);   // JPEG only
@@ -257,14 +266,15 @@ function sanitizeEngagement(raw) {
         platform: i.platform.slice(0, 100), display_name: i.display_name.slice(0, 120), handle: str(i.handle, 120), profile_url: httpOk(i.profile_url),
         avatar: avatarOf(i.avatar), avatar_candidates: list(i.avatar_candidates, 4).map(avatarOf).filter(Boolean),
         avatar_removed: i.avatar_removed === true || undefined })),
-      merged_by: ['name', 'analyst'].includes(p.merged_by) ? p.merged_by : null,
+      merged_by: ['name', 'analyst'].includes(p.merged_by) ? p.merged_by : null, type: PARTICIPANT_TYPES.includes(p.type) ? p.type : undefined,
       suggested_matches: list(p.suggested_matches, 10).filter((m) => m && str(m.person, 40)).map((m) => clean({ person: m.person.slice(0, 40), reason: str(m.reason, 200) ?? '', confidence: num01(m.confidence) })) });
   });
   for (const p of people) p.suggested_matches = p.suggested_matches.filter((m) => ids.has(m.person));
   const engagements = list(raw.engagements, 5000).filter((e) => e && isoOk(e.time) && KINDS.has(e.kind) && str(e.platform, 100)).map((e) => clean({
     id: str(e.id, 40), time: new Date(e.time).toISOString(), platform: e.platform.slice(0, 100),
     platform_kind: ['social', 'messaging', 'work_chat', 'email', 'forum', 'other'].includes(e.platform_kind) ? e.platform_kind : undefined,
-    kind: e.kind, person: ids.has(e.person) ? e.person : undefined, text: str(e.text, 2000), url: httpOk(e.url), thread: str(e.thread, 160), ...chatFields(e),
+    kind: e.kind, direction: e.direction === directionOf(e) ? e.direction : undefined, person: ids.has(e.person) ? e.person : undefined, text: str(e.text, 2000), url: httpOk(e.url), thread: str(e.thread, 160), ...chatFields(e),
+    received_id: typeof e.received_id === 'string' && EVENT_ID.test(e.received_id) ? e.received_id : undefined,
     source: ['ai_live', 'ai_final', 'analyst'].includes(e.source) ? e.source : undefined, confidence: num01(e.confidence),
     actions: Array.isArray(e.actions) ? e.actions.filter(Number.isInteger).slice(0, 5) : undefined, frame: Number.isFinite(e.frame) ? e.frame : undefined }));
   const platforms = list(raw.platforms, 500).filter((p) => p && str(p.key, 100)).map((p) => clean({ key: p.key.slice(0, 100), name: str(p.name, 60) ?? p.key.slice(0, 60),

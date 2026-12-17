@@ -10,6 +10,7 @@
 //   (e) session-format.mjs: received / seen in the session, its JSON and text exports and imports (round trip, legacy
 //       files unchanged, hostile files cleaned)
 //   (f) Ask AI and the AI summary see the conversation two-sided, in time order, with the background apart, trimmed first
+//   (g) two-way engagements end to end: inbound kinds, ai_agent participants, ?type filter, in/out counts, isolation
 //   node test/unit/two-sided.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -356,6 +357,75 @@ const feedOf = async (port, H) => (await call(port, '/api/feed?start=2000-01-01T
   await createEngager(host).summarise(emptyState(), actions, { received, seen, budget: mainSize + 5 });   // room for every message, not for the note
   ok(!/BACKGROUND/.test(calls[0].content) && ['Can you send', 'Sure, attached', 'Here is the summary', 'Threat blocked', 'zzzz'].every((x) => calls[0].content.includes(x)),
     'summary: a tight budget drops the background before any received message or action');
+}
+
+// ====================================================================== (g) two-way engagements, end to end
+// The fake vision model scripts a Messenger chat (the user writes, Bob answers), a ChatGPT pane (a prompt, an answer that
+// grows over two looks), a feed post on a forum not aimed at the user, and a system toast. After Stop the build turns
+// what came in into inbound engagements (no model), the agent into an ai_agent participant; ?type filters; Bob (another
+// user) never sees Alice's engagements or people.
+{
+  const FB = { app: 'Chrome', window: 'Messenger | Bob Smith', url: 'https://www.facebook.com/messages/t/1' };   // social: needs the kind hint
+  const GPT = { app: 'Chrome', window: 'ChatGPT', url: 'https://chatgpt.com/c/1' };
+  const RED = { app: 'Chrome', window: 'r/netsec', url: 'https://www.reddit.com/r/netsec/' };
+  const ANSWER = 'The plan has three goals: hiring, SIEM tuning and budget.';
+  const looks = (n) => [
+    { ...FB, confidence: 0.9, actions: [{ type: 'type', target: 'Message', text: 'hi Bob, got a minute?', entered: true }] },
+    { ...FB, confidence: 0.9, actions: [], incoming: [{ from: 'person', speaker: 'Bob Smith', text: 'sure, what is up?', channel: 'Bob Smith', kind: 'message' }] },
+    { ...GPT, confidence: 0.9, actions: [{ type: 'type', target: 'Message ChatGPT', text: 'summarise the Q3 plan', entered: true }],
+      incoming: [{ from: 'ai', speaker: 'ChatGPT', text: ANSWER.slice(0, 20), channel: 'Q3 plan' }] },
+    { ...GPT, confidence: 0.9, actions: [], incoming: [{ from: 'ai', speaker: 'ChatGPT', text: ANSWER, channel: 'Q3 plan' }] },
+    { ...RED, confidence: 0.9, actions: [], incoming: [{ from: 'person', speaker: 'u/kim', text: 'My take on EDR', channel: 'r/netsec' }],
+      seen: { gist: 'A forum feed.', items: ['u/kim: My take on EDR'] } },
+    { app: 'Windows Security', window: 'Windows Security', confidence: 0.9, actions: [], incoming: [{ from: 'system', speaker: 'Windows Security', text: 'Threat blocked' }] },
+  ][n - 1] ?? { app: 'Chrome', window: 'Idle', confidence: 0.9, actions: [] };
+  const fake = await startFakeAi(0, { look: looks });
+  cleanups.push(() => fake.close());
+  const dir = fs.mkdtempSync(path.join(TMP, 'eng-'));
+  const cfg = loadConfig({ AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'error', OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users',
+    SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins', AI_BASE_URL: fake.url, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-vision' });
+  const app = await startServer(cfg, { log: quiet, drainDelayMs: 0 });
+  cleanups.push(() => app.shutdown('test').catch(() => {}));
+  const as = (sub, groups) => ({ host: `localhost:${app.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+  const A = as('alice', 'al-users,al-holding-alpha'), B = as('bob', 'al-users,al-holding-alpha');
+  const post = (H, p, b) => call(app.port, p, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  await post(A, '/api/recording', { action: 'start', name: 'Two-way' });
+  const sess = (await call(app.port, '/api/status', { headers: A })).j.session;
+  await captureLooks(app.port, A, 6);
+  await post(A, '/api/recording', { action: 'stop' });
+  await app.runtimeOf('alice')?.finished?.();
+  const E = (q = '', H = A) => call(app.port, `/api/engagement?session=${encodeURIComponent(sess.id)}${q}`, { headers: H });
+  const built = await until(async () => { const r = await E(); return r.j && r.j.version > 0 && !r.j.building && r.j.people?.length ? r.j : null; }, 30000);
+  const d = built ?? (await E()).j ?? {};
+  const bobP = d.people?.find((p) => p.name === 'Bob Smith'), gptP = d.people?.find((p) => p.name === 'ChatGPT');
+  ok(bobP?.type === 'person' && bobP.counts?.in === 1 && bobP.counts?.out === 1,
+    `engagements e2e: Bob Smith is a person, 1 in / 1 out (${JSON.stringify(d.people?.map((p) => [p.name, p.type, p.counts]))})`);
+  ok(gptP?.type === 'ai_agent' && gptP.counts?.in === 1 && gptP.counts?.out === 1
+    && d.engagements.filter((e) => e.person === gptP.id && e.kind === 'message_received').map((e) => e.text).join() === ANSWER,
+    `engagements e2e: ChatGPT is an ai_agent; the prompt is message_sent to it, the grown answer one message_received (${JSON.stringify(d.engagements?.filter((e) => e.person === gptP?.id).map((e) => [e.kind, e.text]))})`);
+  ok(d.engagements?.length > 0 && d.engagements.every((e) => e.direction === (/_received$|^mention$/.test(e.kind) ? 'in' : 'out'))
+    && !d.people.some((p) => p.name === 'u/kim' || p.name === 'Windows Security') && !d.engagements.some((e) => /Threat blocked|EDR/.test(e.text ?? '')),
+    'engagements e2e: every engagement has its direction; a feed post not aimed at the user and a system toast are none');
+  ok(d.counts?.in === 2 && d.counts?.out === 2 && d.threads?.some((t) => t.name === 'Bob Smith' && t.in === 1 && t.out === 1),
+    `engagements e2e: in/out counts overall and per thread (${JSON.stringify(d.counts)} ${JSON.stringify(d.threads?.map((t) => [t.name, t.in, t.out]))})`);
+  const hum = (await E('&type=person')).j, bots = (await E('&type=ai_agent')).j, bad = await E('&type=robot'), bad2 = await E('&type=');
+  ok(hum?.people?.length === 1 && hum.people[0].name === 'Bob Smith' && !hum.engagements.some((e) => e.person === gptP?.id)
+    && bots?.people?.length === 1 && bots.people[0].name === 'ChatGPT' && bots.engagements.length === 2 && bad.status === 400 && bad2.status === 200,
+    `engagements e2e: ?type=person / ?type=ai_agent filter; an unknown type is 400 (${bad.status})`);
+  // another user: nothing of Alice's, with or without a type
+  const bobGet = await E('', B), bobType = await E('&type=ai_agent', B), bobCur = (await call(app.port, '/api/engagement', { headers: B })).j;
+  ok(bobGet.status === 404 && bobType.status === 404 && !bobGet.text.includes('ChatGPT') && !bobType.text.includes('Bob Smith')
+    && (bobCur?.people ?? []).length === 0 && (bobCur?.engagements ?? []).length === 0,
+    `engagements e2e: Bob gets 404 for Alice's engagements (any type) and none of her people (${bobGet.status}, ${bobType.status})`);
+  // shared read-only: Bob sees them (with directions and types) but cannot edit
+  await post(A, `/api/sessions/${sess.id}/sharing`, { shared_groups: ['al-holding-alpha'] });
+  const shared = await E('', B);
+  const edit = await post(B, `/api/sessions/${sess.id}/engagement`, { op: 'merge', keep: bobP?.id, other: gptP?.id });
+  ok(shared.status === 200 && shared.j.access === 'shared' && shared.j.people.some((p) => p.type === 'ai_agent') && edit.status === 403,
+    `engagements e2e: shared read-only, Bob sees the types and cannot edit (${shared.status}, ${edit.status})`);
+  const join = await post(A, `/api/sessions/${sess.id}/engagement`, { op: 'merge', keep: bobP?.id, other: gptP?.id });
+  ok(join.status === 400, `engagements e2e: the owner can't join a person with an AI assistant (${join.status})`);
+  await app.shutdown('test');
 }
 
 for (const c of cleanups.reverse()) await Promise.resolve().then(c).catch(() => {});

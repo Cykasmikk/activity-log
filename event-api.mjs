@@ -328,6 +328,11 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (s.id !== (st ?? await getState()).current) return s.actions ?? [];
     return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
   }
+  // what came in for the user in a session: saved, or for the one recording, fresh from its received events so far
+  async function svcReceivedOf(s) {
+    if (s.id !== (await getState()).current) return s.received ?? [];
+    return twoSidedOf((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000, filter: (e) => e.kind === 'received' })).list).received ?? [];
+  }
   const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
   // a deleted session's pictures still in memory go too
   const forgetRecent = (start, end) => { for (let i = recent.length - 1; i >= 0; i--) if (recent[i].time >= start && recent[i].time <= end) recent.splice(i, 1); };
@@ -345,6 +350,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       ...(db.access ? { canWrite, isOwn, access: accessOf } : {}),
     },
     actionsOf: (s) => svcActionsOf(s),
+    receivedOf: (s) => svcReceivedOf(s),
     screens: async (start, end, { limit = 60 } = {}) => (await db.range(start, end, { limit: Math.min(Math.max(1, Number(limit) || 60), 400), filter: (e) => e.kind === 'screen' && !!e.text })).list,
     frames,
     askSource: () => dbSource(db, { engagementsNow: (start) => svc.engagementsSince(start) }),

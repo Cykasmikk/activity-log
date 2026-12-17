@@ -472,6 +472,26 @@ try {
     ok((await call(srv1.port, `/api/sessions/${aliceId}`, { headers: CHARLIE_H })).status === 404 && (await call(srv1.port, `/api/frame/${aliceFrame}`, { headers: CHARLIE_H })).status === 404,
       'e2e cross-holding isolation: Charlie gets 404 on Alice\'s session and frame');
 
+    // Two-way engagements (people with type, inbound kinds) stay Alice's: Bob and Charlie get 404 with or without ?type
+    {
+      const T0 = '2026-12-12T03:00:00.000Z', T1 = '2026-12-12T03:01:00.000Z';
+      const imp = await call(srv1.port, '/api/sessions/import', { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({
+        format: 'activity-log-session', version: 2, started_at: T0, ended_at: T1, actions: [],
+        people: [{ id: 'p1', name: 'Dana Secret', identities: [{ platform: 'slack.com', display_name: 'Dana Secret' }] },
+          { id: 'p2', name: 'ChatGPT', type: 'ai_agent', identities: [{ platform: 'chatgpt.com', display_name: 'ChatGPT' }] }],
+        engagements: [{ time: T0, platform: 'slack.com', kind: 'message_received', direction: 'in', person: 'p1', text: 'the merger closes Friday' },
+          { time: T1, platform: 'chatgpt.com', kind: 'message_sent', direction: 'out', person: 'p2', text: 'draft the memo' }] }) });
+      const eid = imp.j?.id;
+      const engOf = (H, q = '') => call(srv1.port, `/api/engagement?session=${encodeURIComponent(eid)}${q}`, { headers: H });
+      const mine = await engOf(ALICE_H), mineAi = await engOf(ALICE_H, '&type=ai_agent');
+      ok(imp.status === 200 && mine.status === 200 && mine.j.people.find((p) => p.name === 'Dana Secret')?.counts?.in === 1 && mineAi.j?.people?.length === 1 && mineAi.j.people[0].type === 'ai_agent',
+        `e2e engagements: Alice sees her two-way engagements, types and in/out counts (${imp.status}, ${mine.status})`);
+      const leaks = [await engOf(BOB_H), await engOf(BOB_H, '&type=person'), await engOf(BOB_H, '&type=ai_agent'), await engOf(CHARLIE_H), await engOf(CHARLIE_H, '&type=ai_agent')];
+      ok(leaks.every((r) => r.status === 404 && !r.text.includes('Dana Secret') && !r.text.includes('merger')),
+        `e2e engagements: Bob and Charlie get 404 for Alice's engagements and people, any ?type (${leaks.map((r) => r.status).join(',')})`);
+      ok((await engOf(BOB_H, '&type=x')).status === 400, 'e2e engagements: a bad ?type is refused at the boundary (400) before any lookup');
+    }
+
     // Admin override & admin-only AI settings guard
     ok((await call(srv1.port, '/api/ai', { method: 'POST', headers: { ...ALICE_H, 'content-type': 'application/json' }, body: JSON.stringify({ baseUrl: '' }) })).status === 403,
       'e2e admin guard: non-admin cannot change deployment AI settings (403)');

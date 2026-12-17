@@ -20,13 +20,14 @@
 //             access(id) → { owner, owner_name, visibility, shared_groups, access } added to GET /api/engagement
 //             isOwn(id) → is it this user's own session; a rebuild of someone else's (an admin's) then uses only what
 //                         the session saved, never this user's own screen text or recent pictures
+//   receivedOf?(s) → received messages (session-format.mjs) fresh for the recording session, else s.received
 //   actionsOf(s) → actions                              fresh actions (for the recording session) or s.actions
 //   screens?(start, end), frames?({platform, thread, names, time}), crop?(buf, box)
 //   askSource(ai) → ask-agent source
 // }
 import { createAiClient, publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from './ai-client.mjs';
 import { createAskAgent, sessionSource } from './ask-agent.mjs';
-import { createEngager, stateOf, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, engagementLine } from './engage.mjs';
+import { createEngager, stateOf, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, engagementLine, engagementView, PARTICIPANT_TYPES } from './engage.mjs';
 import { featuresFor } from './features.mjs';
 
 const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -143,13 +144,15 @@ export function createAiService(host) {
   // Live: every couple of minutes while recording, new actions on social sites only.
   // the session's time span, so the engager can read its screen text when actions are thin
   const spanOf = (s) => ({ start: s.started_at, end: s.ended_at ?? new Date().toISOString() });
+  // what came in for the user: fresh for the session recording (host.receivedOf), else what the session saved
+  const receivedOf = async (s) => (host.receivedOf ? await host.receivedOf(s) : s.received) ?? [];
   async function live() {
     const id = await host.sessions.currentId();
     if (!id || !(await ai())) return;
     if (building.has(id)) return;
     await queue(id, () => withState(id, async (st, s) => {
       const e = await engager();
-      await e.pass(st, await host.actionsOf(s), { source: 'ai_live', range: spanOf(s) });
+      await e.pass(st, await host.actionsOf(s), { source: 'ai_live', range: spanOf(s), received: await receivedOf(s) });
     })).catch((e) => log.warn(`engagements (live): ${e.message}`));
   }
   // After recording stops (or on demand): the rest of the session, matches, then the summary.
@@ -169,7 +172,7 @@ export function createAiService(host) {
           const e = await engager(await isOwn(id), s);
           const acts = await host.actionsOf(s);
           if (rescan) st.engage.cursor = null;
-          if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true, rescan, range: spanOf(s), sessionId: s.id });
+          if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true, rescan, range: spanOf(s), sessionId: s.id, received: await receivedOf(s) });
           await e.summarise(st, acts, { range: spanOf(s), received: s.received ?? [], seen: s.seen ?? [] });
         });
         building.delete(id);
@@ -234,13 +237,16 @@ export function createAiService(host) {
       return json(200, { platforms: platforms.all().sort((a, b) => a.name.localeCompare(b.name)) });
     }
     if (p === '/api/engagement') {
+      // ?type=person | ai_agent: only those participants and their engagements (default: everyone, each with its type)
+      const type = url.searchParams.get('type') || null;
+      if (type !== null && !PARTICIPANT_TYPES.includes(type)) return json(400, { error: 'type must be person or ai_agent' });
       const id = url.searchParams.get('session') || await host.sessions.currentId();
-      if (!id) return json(200, { session: null, ...stateOf({}), building: null, ai: !!(await ai()) });
+      if (!id) return json(200, { session: null, ...stateOf({}), threads: [], counts: { in: 0, out: 0 }, building: null, ai: !!(await ai()) });
       const s = await host.sessions.get(id);
       if (!s) return json(404, { error: 'no such session' });
       const st = stateOf(s);
       const acc = host.sessions.access ? await host.sessions.access(id) : null;
-      return json(200, { session: id, recording: id === await host.sessions.currentId(), ended: !!s.ended_at, ...st,
+      return json(200, { session: id, recording: id === await host.sessions.currentId(), ended: !!s.ended_at, ...st, ...engagementView(st, { type }),
         line: engagementLine(st), building: buildingOf(id), ai: !!(await ai()), version: s.engagement_version ?? 0,
         ...(acc ? { access: acc.access, owner_name: acc.owner_name, visibility: acc.visibility, shared_groups: acc.shared_groups } : {}) });
     }

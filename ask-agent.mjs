@@ -40,7 +40,7 @@ export function engagementLines({ people = [], engagements = [] }, person = '') 
   const tag = (e) => (e.chat_type === 'group' ? ` [group: ${e.group || e.thread || 'group chat'}${e.participants?.length ? ` (${e.participants.join(', ')})` : ''}]`
     : e.chat_type === 'direct' ? ' [1-on-1]' : '');
   return {
-    people: people.filter((p) => !want || p.name.toLowerCase().includes(want)).map((p) => `${p.name} (${[...new Set(p.identities.map((i) => i.platform))].join(', ')})`),
+    people: people.filter((p) => !want || p.name.toLowerCase().includes(want)).map((p) => `${p.name}${p.type === 'ai_agent' ? ' [AI assistant]' : ''} (${[...new Set(p.identities.map((i) => i.platform))].join(', ')})`),
     engagements: list.slice(-150).map((e) => `${fmtTime(e.time)} ${e.platform}: ${e.kind.replace(/_/g, ' ')}${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${tag(e)}${e.text ? `: “${e.text.slice(0, 200)}”` : ''}${e.thread && e.thread !== e.group ? ` [${e.thread}]` : ''}`),
   };
 }
@@ -118,7 +118,9 @@ const TOOL_DEFS = [
       limit: { type: 'integer', description: 'Max hits, 1-30 (default 15).' } }, required: ['query'] } } },
   { type: 'function', function: { name: 'my_engagements',
     description: 'People the user engaged with on social media, messaging, work chat, email and forums, and what they did: ' +
-      'messages sent, posts and comments, reactions, follows, profiles viewed. Each line is tagged [1-on-1] for a private ' +
+      'messages sent, posts and comments, reactions, follows, profiles viewed, and what came back to them (message received, ' +
+      'reply received, comment received, mention, reaction received). AI assistants are listed as [AI assistant], not people. ' +
+      'Each line is tagged [1-on-1] for a private ' +
       'conversation or [group: <name> (<members>)] for a group chat or channel: never report a group message as a 1-on-1. ' +
       'Best source for "who did I talk to / message", "what did I post", "did I contact X", "which group chats".',
     parameters: { type: 'object', properties: {

@@ -548,3 +548,157 @@ try {
   ok(ops.engagements.length === 1 && hank.engagements.length === 1 && /deploying now/.test(hank.engagements[0]) && bobL.engagements.length === 1 && /\[1-on-1\]/.test(bobL.engagements[0]),
     `GRP: Ask AI's filter matches a group's name and members as well as a person (${ops.engagements.length}, ${hank.engagements.length}, ${bobL.engagements.length})`);
 }
+
+// ---------------------------------------------------------------- two-way engagements (slice 4)
+// What came in for the user (received events from the screen reader) becomes engagements deterministically: no model.
+// messaging / work_chat / email: message_received; forum / social: only what is aimed at the user (reply / comment /
+// mention / reaction / a direct message); AI assistants become ai_agent participants; system never.
+{
+  const { applyReceived, receivedKind, engagementView, directionOf, participantType, IN_KINDS, OUT_KINDS } = await import('../../engage.mjs');
+  const T = (m, s = 0) => new Date(Date.UTC(2026, 11, 12, 3, m, s)).toISOString();
+  const KIND = { 'messenger.com': 'messaging', 'app:slack': 'work_chat', 'app:outlook': 'email', 'reddit.com': 'forum', 'linkedin.com': 'social', 'chatgpt.com': 'other', 'app:jira': 'other' };
+  const SOCIAL = { 'messenger.com': true, 'app:slack': true, 'app:outlook': true, 'reddit.com': true, 'linkedin.com': true, 'chatgpt.com': false, 'app:jira': false };
+  const opts = { source: 'ai_live', kindOf: (k) => KIND[k], socialOf: (k) => SOCIAL[k] };
+  const R = (id, m, x) => ({ id, time: T(m), ...x });
+  const msgr = { app: 'Chrome', url: 'https://www.messenger.com/t/1', window: 'Messenger | Bob Smith' };
+  const slack = { app: 'Slack', window: 'Ops Team | Slack' };
+  const gpt = { app: 'Chrome', url: 'https://chatgpt.com/c/1', window: 'ChatGPT' };
+
+  ok(IN_KINDS.join() === 'message_received,reply_received,comment_received,mention,reaction_received' && OUT_KINDS.includes('message_sent') && !OUT_KINDS.includes('mention'),
+    '2WAY: the inbound kinds are message_received, reply_received, comment_received, mention, reaction_received');
+  ok(directionOf({ kind: 'message_sent' }) === 'out' && directionOf({ kind: 'mention' }) === 'in' && directionOf({ kind: 'post', direction: 'in' }) === 'out'
+    && participantType({}) === 'person' && participantType({ type: 'ai_agent' }) === 'ai_agent' && participantType({ type: 'robot' }) === 'person',
+    '2WAY: direction is derived from the kind (old data has none); participant type defaults to person');
+  ok(receivedKind({ from: 'person' }, 'messaging') === 'message_received' && receivedKind({ from: 'person', message_kind: 'mention' }, 'work_chat') === 'message_received'
+    && receivedKind({ from: 'person' }, 'email') === 'message_received' && receivedKind({ from: 'person', message_kind: 'reply' }, 'forum') === 'reply_received'
+    && receivedKind({ from: 'person', message_kind: 'comment' }, 'social') === 'comment_received' && receivedKind({ from: 'person', message_kind: 'mention' }, 'social') === 'mention'
+    && receivedKind({ from: 'person', message_kind: 'reaction' }, 'social') === 'reaction_received' && receivedKind({ from: 'person', message_kind: 'message' }, 'social') === 'message_received'
+    && receivedKind({ from: 'person' }, 'social') === null && receivedKind({ from: 'person' }, 'forum') === null && receivedKind({ from: 'system' }, 'messaging') === null
+    && receivedKind({ from: 'ai' }, 'other') === 'message_received',
+    '2WAY: platform-aware mapping (chat/email always; forum/social only with a reply/comment/mention/reaction/message hint; system never)');
+
+  // 1-on-1, two-way: what the user sent (model) and what Bob sent back (deterministic) are one person, one thread
+  const st = emptyState();
+  applyExtraction(st, { engagements: [{ time: T(1), platform: 'messenger.com', kind: 'message_sent', person: 'Bob Smith', text: 'hi Bob, got a minute?', chat_type: 'direct' }] }, { source: 'ai_live', kindOf: (k) => KIND[k] });
+  let n = applyReceived(st, [R('r1', 2, { from: 'person', speaker: 'Bob Smith', text: 'sure, what is up?', channel: 'Bob Smith', ...msgr }),
+    R('r2', 3, { from: 'person', speaker: 'Bob Smith', text: 'call me', channel: 'Bob Smith', ...msgr })], opts);
+  let v = engagementView(st);
+  const bob = v.people.find((p) => p.name === 'Bob Smith');
+  ok(n === 2 && v.people.length === 1 && bob.type === 'person' && bob.counts.in === 2 && bob.counts.out === 1,
+    `2WAY 1:1: one person, counts in 2 / out 1 (${JSON.stringify(v.people.map((p) => [p.name, p.counts]))})`);
+  const inn = st.engagements.filter((e) => e.kind === 'message_received');
+  ok(inn.length === 2 && inn.every((e) => e.direction === 'in' && e.person === bob.id && e.chat_type === 'direct' && e.received_id && e.platform_kind === 'messaging')
+    && st.engagements.find((e) => e.kind === 'message_sent').direction === 'out' && inn[0].text === 'sure, what is up?',
+    '2WAY 1:1: received messages are message_received, direction in, 1-on-1, the sender as the person, text verbatim');
+  const t1 = v.threads.filter((t) => t.platform === 'messenger.com');
+  ok(t1.length === 1 && t1[0].in === 2 && t1[0].out === 1 && t1[0].chat_type === 'direct' && v.counts.in === 2 && v.counts.out === 1,
+    `2WAY 1:1: one thread with in/out counts (${JSON.stringify(v.threads)})`);
+  ok(applyReceived(st, [R('r1', 2, { from: 'person', speaker: 'Bob Smith', text: 'sure, what is up?', channel: 'Bob Smith', ...msgr })], opts) === 0 && st.engagements.length === 3,
+    '2WAY: one engagement per received event (the next pass adds nothing)');
+  ok(/Bob Smith: messaged on messenger\.com, messaged you on messenger\.com \(2×\)/.test(engagementLine(st)), `2WAY: the summary line says both ways (${engagementLine(st)})`);
+
+  // group chat: three senders in one channel → three people, one group thread (learnt across passes)
+  const g = emptyState();
+  applyReceived(g, [R('g1', 1, { from: 'person', speaker: 'Alice Nguyen', text: 'deploy at 3?', channel: 'Ops Team', ...slack })], opts);
+  applyReceived(g, [R('g2', 2, { from: 'person', speaker: 'Carol King', text: 'fine by me', channel: 'Ops Team', ...slack }),
+    R('g3', 3, { from: 'person', speaker: 'Hank Hill', text: 'go', channel: 'Ops Team', ...slack })], opts);
+  v = engagementView(g);
+  const gt = v.threads.filter((t) => t.chat_type === 'group');
+  ok(v.people.length === 3 && g.engagements.length === 3 && g.engagements.every((e) => e.chat_type === 'group' && e.group === 'Ops Team' && e.thread === 'Ops Team' && e.person)
+    && gt.length === 1 && gt[0].in === 3 && gt[0].people.length === 3 && g.engagements[0].participants?.length === 3,
+    `2WAY group: three senders → three people, one group thread, each message keeps its sender (${JSON.stringify(g.engagements.map((e) => [e.chat_type, e.group, e.participants]))})`);
+  const gh = emptyState();
+  applyReceived(gh, [R('h1', 1, { from: 'person', speaker: 'Alice Nguyen', text: 'hello all', channel: '#incident-42', ...slack })], opts);
+  ok(gh.engagements[0].chat_type === 'group' && gh.engagements[0].group === '#incident-42', '2WAY group: a #channel is a group from its first message');
+
+  // email: the sender is the person, the subject the thread (no chat type)
+  const em = emptyState();
+  applyReceived(em, [R('e1', 1, { from: 'person', speaker: 'Dana Lee', text: 'Can you review the Q3 plan?', channel: 'Q3 plan', app: 'Outlook', window: 'Q3 plan - Outlook' }),
+    R('e2', 2, { from: 'person', speaker: 'Evan Park', text: 'Adding my notes.', channel: 'Q3 plan', app: 'Outlook', window: 'Q3 plan - Outlook' })], opts);
+  ok(em.engagements.length === 2 && em.engagements.every((e) => e.kind === 'message_received' && e.platform === 'app:outlook' && e.thread === 'Q3 plan' && !e.chat_type && e.platform_kind === 'email')
+    && em.people.map((p) => p.name).sort().join() === 'Dana Lee,Evan Park', '2WAY email: message_received, the sender as the person, thread = subject');
+
+  // forum / social: only what is aimed at the user
+  const fo = emptyState();
+  const red = { app: 'Chrome', url: 'https://www.reddit.com/r/netsec/comments/1', window: 'r/netsec' }, li = { app: 'Chrome', url: 'https://www.linkedin.com/feed/', window: 'LinkedIn' };
+  applyReceived(fo, [R('f1', 1, { from: 'person', speaker: 'u/sam', text: 'Good point, but what about DNS?', channel: 'Your post: SIEM tuning', message_kind: 'reply', ...red }),
+    R('f2', 2, { from: 'person', speaker: 'u/kim', text: 'Unrelated feed post', channel: 'r/netsec', ...red }),
+    R('f3', 3, { from: 'person', speaker: 'Ann Lee', text: '@you can you join the panel?', channel: 'Post by Ann Lee', message_kind: 'mention', ...li }),
+    R('f4', 4, { from: 'person', speaker: 'Raj Patel', text: 'liked your post', channel: 'Your post', message_kind: 'reaction', ...li }),
+    R('f5', 5, { from: 'person', speaker: 'Mia Chen', text: 'Congrats on the launch!', channel: 'Your post', message_kind: 'comment', ...li })], opts);
+  const fk = fo.engagements.map((e) => e.kind).join();
+  ok(fk === 'reply_received,mention,reaction_received,comment_received' && !fo.people.some((p) => p.name === 'u/kim') && fo.engagements.every((e) => e.direction === 'in' && !e.chat_type),
+    `2WAY forum/social: reply_received, mention, reaction_received, comment_received; another person's feed post is no engagement (${fk})`);
+
+  // AI assistant pane: the agent is an ai_agent participant; the user's prompt is message_sent to it
+  const ai = emptyState();
+  const acts = [{ time: T(1), app: 'Chrome', url: 'https://chatgpt.com/c/1', action: 'navigated', target: 'chatgpt.com', summary: 'Navigated to chatgpt.com' },
+    { time: T(1, 20), app: 'Chrome', url: 'https://chatgpt.com/c/1', window: 'ChatGPT', action: 'typed', text: 'summarise the Q3 plan', entered: true, summary: "Typed 'summarise the Q3 plan' and pressed Enter" }];
+  applyExtraction(ai, { engagements: [{ time: T(1), platform: 'messenger.com', kind: 'message_sent', person: 'Bob Smith', text: 'hi' }] }, { source: 'ai_live', kindOf: (k) => KIND[k] });
+  applyReceived(ai, [R('a1', 2, { from: 'ai', speaker: 'ChatGPT', text: 'The Q3 plan', channel: 'Q3 summary', ...gpt })], { ...opts, actions: acts });
+  // the answer grows (the reader re-inserts it with a new id that replaces the old one): the engagement is updated, not added
+  applyReceived(ai, [R('a2', 3, { from: 'ai', speaker: 'ChatGPT', text: 'The Q3 plan has three goals: hiring, SIEM, budget.', channel: 'Q3 summary', replaces: 'a1', first_seen: T(2), ...gpt })], { ...opts, actions: acts });
+  const agent = ai.people.find((p) => p.name === 'ChatGPT');
+  const agentE = ai.engagements.filter((e) => e.person === agent?.id);
+  ok(agent?.type === 'ai_agent' && agentE.length === 2 && agentE.some((e) => e.kind === 'message_sent' && e.direction === 'out' && e.text === 'summarise the Q3 plan')
+    && agentE.filter((e) => e.kind === 'message_received').length === 1 && agentE.find((e) => e.kind === 'message_received').text.endsWith('budget.')
+    && agentE.every((e) => e.platform === 'chatgpt.com' && e.platform_kind === 'other' && e.chat_type === 'direct'),
+    `2WAY AI: ChatGPT is an ai_agent, prompt sent + one answer received (grown answer updated) (${JSON.stringify(agentE.map((e) => [e.kind, e.text]))})`);
+  // a later pass that only sees the last growth (the middle one was replaced before it ran) still updates the one engagement
+  applyReceived(ai, [R('a3', 4, { from: 'ai', speaker: 'ChatGPT', text: 'The Q3 plan has three goals: hiring, SIEM, budget. Want a table?', channel: 'Q3 summary', replaces: 'a9', first_seen: T(2), ...gpt })], { ...opts, actions: acts });
+  ok(ai.engagements.filter((e) => e.kind === 'message_received').length === 1 && ai.engagements.find((e) => e.kind === 'message_received').text.endsWith('table?'),
+    '2WAY AI: a grown answer whose previous id was never seen still updates the one engagement (same first_seen, text grew)');
+  // a re-rendered answer (not a longer prefix) that names what it replaces still updates the same engagement
+  applyReceived(ai, [R('a4', 5, { from: 'ai', speaker: 'ChatGPT', text: 'Q3 plan, in short: hiring, SIEM and budget.', channel: 'Q3 summary', replaces: 'a3', first_seen: T(2, 30), ...gpt })], { ...opts, actions: acts });
+  ok(ai.engagements.filter((e) => e.kind === 'message_received' && e.person === agent.id).length === 1 && ai.engagements.find((e) => e.received_id === 'a4')?.text.startsWith('Q3 plan, in short'),
+    '2WAY AI: an answer re-rendered under a new id (replaces) updates its engagement, even when the text is not a longer prefix');
+  // the same name on the agent's own platform, said by the model to be a person, is not the agent
+  applyExtraction(ai, { engagements: [{ time: T(6), platform: 'chatgpt.com', kind: 'message_sent', person: 'ChatGPT', text: 'x' }] }, { source: 'ai_live', kindOf: (k) => KIND[k] });
+  ok(ai.people.filter((p) => p.name === 'ChatGPT').length === 2 && ai.engagements.filter((e) => e.person === agent.id).length === 2,
+    '2WAY AI: a person found by the model never lands on the AI assistant\'s card (same platform, same name)');
+  ai.people = ai.people.filter((p) => !(p.name === 'ChatGPT' && p.type !== 'ai_agent'));
+  ai.engagements = ai.engagements.filter((e) => e.time !== T(6));
+  const hum = engagementView(ai, { type: 'person' }), bots = engagementView(ai, { type: 'ai_agent' }), all = engagementView(ai);
+  ok(hum.people.every((p) => p.type === 'person') && !hum.people.some((p) => p.name === 'ChatGPT') && !hum.engagements.some((e) => e.person === agent.id)
+    && bots.people.length === 1 && bots.people[0].name === 'ChatGPT' && bots.people[0].counts.in === 1 && bots.people[0].counts.out === 1 && bots.engagements.length === 2
+    && all.people.length === 2, '2WAY AI: ?type=person leaves the agent out; ?type=ai_agent is only the agent, with in/out counts');
+  ok(/ChatGPT \(AI assistant\)/.test(engagementLine(ai)), `2WAY AI: the summary line marks the agent (${engagementLine(ai)})`);
+  // a human called the same as an agent is never merged with it; nor can the analyst join them
+  const human = resolvePersonOf(ai, 'ChatGPT');
+  ok(human && human.id !== agent.id && participantType(human) === 'person', '2WAY AI: a person with the agent\'s name is a different participant');
+  let threw = null; try { mergePeople(ai, agent.id, human.id); } catch (e) { threw = e; }
+  ok(threw?.status === 400 && ai.people.some((p) => p.id === human.id), '2WAY AI: joining a person with an AI assistant is refused (400)');
+
+  // system never; not-social places (the analyst's override) never for people, AI still counts
+  const sy = emptyState();
+  applyReceived(sy, [R('s1', 1, { from: 'system', speaker: 'Windows Security', text: 'Threat blocked', app: 'Windows Security' }),
+    R('s2', 2, { from: 'person', speaker: 'Zed', text: 'assigned you a ticket', channel: 'OPS-1', message_kind: 'mention', app: 'Jira' }),
+    R('s3', 3, { from: 'person', speaker: 'you', text: 'my own', channel: 'Bob Smith', ...msgr }),
+    R('s4', 4, { from: 'person', text: 'no sender', channel: 'Bob Smith', ...msgr }), { id: 'bad', time: 'nope', from: 'person', speaker: 'X', text: 'y', ...msgr }, null, 7], opts);
+  ok(sy.engagements.length === 0 && sy.people.length === 0, `2WAY: system messages, not-social places, self, no sender and junk make no engagement (${sy.engagements.length})`);
+
+  // the model never adds inbound kinds itself (they are deterministic; no double counting)
+  const mo = emptyState();
+  applyExtraction(mo, { engagements: [{ time: T(1), platform: 'messenger.com', kind: 'message_received', person: 'Bob Smith', text: 'x' }, { time: T(1), platform: 'messenger.com', kind: 'mention', person: 'Bob Smith' }] }, { source: 'ai_live', kindOf: (k) => KIND[k] });
+  ok(mo.engagements.length === 0, '2WAY: the extraction model cannot add inbound kinds');
+
+  // session file: new kinds, direction and participant type kept; legacy unchanged; hostile values dropped
+  const file = sanitize({ format: 'activity-log-session', started_at: T(0), actions: [], people: [...ai.people, { id: 'px', name: 'Bot X', identities: [{ platform: 'p', display_name: 'Bot X' }], type: 'robot' }],
+    engagements: [...ai.engagements, { time: T(9), platform: 'p', kind: 'message_received', direction: 'out', person: 'px', received_id: '../../etc', text: 'inconsistent' },
+      { time: T(9), platform: 'p', kind: 'reply_received', direction: 'sideways', text: 'hostile direction' }, { time: T(9), platform: 'p', kind: 'telepathy', text: 'bad kind' }] });
+  const fa = file.people.find((p) => p.name === 'ChatGPT'), fx = file.people.find((p) => p.id === 'px');
+  const inc = file.engagements.find((e) => e.text === 'inconsistent'), hos = file.engagements.find((e) => e.text === 'hostile direction');
+  ok(fa?.type === 'ai_agent' && !('type' in fx) && file.engagements.some((e) => e.kind === 'message_received' && e.direction === 'in' && e.received_id)
+    && !('direction' in inc) && !('received_id' in inc) && !('direction' in hos) && !file.engagements.some((e) => e.kind === 'telepathy'),
+    '2WAY file: new kinds, direction, received_id and ai_agent kept; an unknown type, a direction that contradicts the kind, a bad id and an unknown kind dropped');
+  const legacyRaw = JSON.parse(fs.readFileSync(path.join(HERE, '../fixtures/parity-session-v2.json'), 'utf8'));
+  const legacy = sanitize(legacyRaw);
+  const lv = engagementView(stateOf(legacy));
+  ok(legacy.engagements.every((e) => !('direction' in e)) && legacy.people.every((p) => !('type' in p)) && lv.engagements.every((e) => e.direction === 'out')
+    && lv.people.every((p) => p.type === 'person' && p.counts.in === 0), '2WAY legacy: a session without direction or type loads unchanged; the view derives out / person');
+  ok(/message received — ChatGPT/.test(toText({ ...file, actions: [] })), '2WAY file: the text export names the inbound kind');
+}
+function resolvePersonOf(st, name) {
+  applyExtraction(st, { engagements: [{ time: '2026-12-12T03:09:00.000Z', platform: 'messenger.com', kind: 'message_sent', person: name, text: 'hello' }] }, { source: 'ai_live', kindOf: () => 'messaging' });
+  return st.people.find((p) => p.name === name && p.type !== 'ai_agent');
+}
