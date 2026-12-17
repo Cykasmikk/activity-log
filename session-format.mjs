@@ -5,6 +5,73 @@ const ID_RE = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d{1,3})?$/;
 const ACTIONS = new Set(['opened_app', 'switched_app', 'switched_away', 'sent_message', 'ai_reply', 'navigated', 'viewed', 'clicked', 'scrolled', 'typed', 'copied', 'pasted', 'said']);
 const MAX_ACTIONS = 50_000;
 
+// ---- two-sided capture: what came in for the user (received) and what else was on screen (seen)
+// The same caps as the screen reader's look (web/vision.mjs validateLook imports them from here). Received text is the
+// user's own record of what was said to them: kept verbatim (owner decision 2026-12-18), only type-checked, stripped of
+// control characters and capped; training redacts it (web/trajectory.mjs).
+export const RECEIVED_FROM = Object.freeze(['person', 'ai', 'system']);
+export const MESSAGE_KINDS = Object.freeze(['message', 'reply', 'comment', 'mention', 'reaction']);
+export const INCOMING_CAPS = Object.freeze({ items: 20, text: 4000, speaker: 120, channel: 200 });
+export const SEEN_CAPS = Object.freeze({ gist: 600, items: 10, item: 240, total: 1500 });
+const MAX_RECEIVED = 20_000, MAX_SEEN = 5_000;
+const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;   // keeps \t \n \r
+const NULLISH = /^(null|none|n\/a|unknown)$/i;
+// verbatim: control characters out, outer blank lines trimmed, capped (tail: the newest part, for terminal output)
+export function verbatim(v, n, { tail = false } = {}) {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/^\s*\n|\s+$/g, '').replace(/^[ \t]+(?=\S)/, (m) => (tail ? m : ''));
+  if (!t.trim() || NULLISH.test(t.trim())) return null;
+  if (t.length <= n) return t;
+  return tail ? t.slice(-n) : t.slice(0, n);
+}
+export const oneLine = (v, n) => { const t = verbatim(v, n * 2); return t ? t.replace(/\s+/g, ' ').trim().slice(0, n) || null : null; };
+export const normText = (t) => String(t ?? '').toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/[\s.…▌▍█|_]+$/u, '').trim();
+const isoOf = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : undefined);
+const where = (e) => ({ app: oneLine(e.app, 80) ?? undefined, window: oneLine(e.window, 300) ?? undefined,
+  url: typeof e.url === 'string' && /^https?:\/\/\S+$/i.test(e.url) ? e.url.slice(0, 1000) : undefined, in_vm: oneLine(e.in_vm, 80) ?? undefined });
+const tidy = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === null) delete o[k]; return o; };
+// One received message (a stored event or a session file's entry) as kept in a session, or null.
+export function receivedOf(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  const time = isoOf(e.time), from = RECEIVED_FROM.includes(e.from) ? e.from : null;
+  const text = from ? verbatim(e.text, INCOMING_CAPS.text, { tail: from === 'system' }) : null;
+  if (!time || !text) return null;
+  return tidy({ time, from, speaker: oneLine(e.speaker, INCOMING_CAPS.speaker), text, channel: oneLine(e.channel, INCOMING_CAPS.channel),
+    message_kind: MESSAGE_KINDS.includes(e.message_kind) ? e.message_kind : undefined, first_seen: isoOf(e.first_seen),
+    id: typeof e.id === 'string' && /^[\w-]{1,40}$/.test(e.id) ? e.id : undefined,
+    replaces: typeof e.replaces === 'string' && /^[\w-]{1,40}$/.test(e.replaces) ? e.replaces : undefined, ...where(e) });
+}
+// One seen note (gist + items) as kept in a session, or null.
+export function seenOf(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  const time = isoOf(e.time);
+  if (!time) return null;
+  const gist = oneLine(e.gist, SEEN_CAPS.gist);
+  let left = SEEN_CAPS.total - (gist?.length ?? 0);
+  const items = [];
+  for (const x of Array.isArray(e.items) ? e.items.slice(0, SEEN_CAPS.items * 3) : []) {
+    if (items.length >= SEEN_CAPS.items || left <= 0) break;
+    const t = oneLine(x, Math.min(SEEN_CAPS.item, left));
+    if (t) { items.push(t); left -= t.length; }
+  }
+  return gist || items.length ? tidy({ time, gist, items, ...where(e) }) : null;
+}
+// A session's received messages and seen notes from its events (or a file), in time order, capped. A message that
+// grew (an AI answer, terminal output) is kept once: what it replaced is left out.
+const byTime = (a, b) => Date.parse(a.time) - Date.parse(b.time);
+export function receivedList(list) {
+  const all = Array.isArray(list) ? list.slice(-MAX_RECEIVED * 2) : [];
+  const replaced = new Set(all.map((e) => e?.replaces).filter((x) => typeof x === 'string'));
+  return all.filter((e) => e && !(typeof e.id === 'string' && replaced.has(e.id))).map(receivedOf).filter(Boolean).sort(byTime).slice(-MAX_RECEIVED);
+}
+export const seenList = (list) => (Array.isArray(list) ? list.slice(-MAX_SEEN * 2) : []).map(seenOf).filter(Boolean).sort(byTime).slice(-MAX_SEEN);
+// The two lists of a session from its stored events (kind 'received' / 'seen'); empty lists are left out (old shape).
+export function twoSidedOf(events) {
+  const ev = Array.isArray(events) ? events : [];
+  const received = receivedList(ev.filter((e) => e?.kind === 'received')), seen = seenList(ev.filter((e) => e?.kind === 'seen'));
+  return { ...(received.length ? { received } : {}), ...(seen.length ? { seen } : {}) };
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 export const idFor = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 export const validId = (id) => typeof id === 'string' && ID_RE.test(id);
@@ -25,7 +92,7 @@ export function toText(s) {
     `Ended:    ${s.ended_at ? fmtDate(s.ended_at) : 'still recording'}`,
     `Recorded: ${scopeText(s)}${s.typing ? ' · typed text included' : ''}`,
     ...(s.imported ? [`Imported: ${fmtDate(s.imported_at)}`] : []),
-    `Actions:  ${s.actions.length}`,
+    `Actions:  ${s.actions.length}${s.received?.length ? ` · received ${s.received.length}` : ''}`,
     '-'.repeat(72),
   ];
   if (s.summary?.text) {
@@ -43,15 +110,62 @@ export function toText(s) {
   }
   let day = null;
   const lines = [];
-  for (const a of s.actions) {
-    const d = new Date(a.time).toDateString();
-    if (d !== day) { if (day) lines.push(''); lines.push(`# ${new Date(a.time).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`); day = d; }
-    lines.push(`${fmtTime(a.time)}  ${(a.app ?? '').padEnd(14).slice(0, 14)}  ${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}`);
+  // the user's actions and what came in for them, in time order (a message after the actions of the same moment)
+  const rows = [...s.actions.map((a) => ({ t: Date.parse(a.time), o: 0, a })), ...(s.received ?? []).map((r) => ({ t: Date.parse(r.time), o: 1, r }))]
+    .sort((x, y) => (x.t - y.t) || (x.o - y.o));
+  for (const { a, r } of rows) {
+    const time = (a ?? r).time;
+    const d = new Date(time).toDateString();
+    if (d !== day) { if (day) lines.push(''); lines.push(`# ${new Date(time).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`); day = d; }
+    if (a) lines.push(`${fmtTime(a.time)}  ${(a.app ?? '').padEnd(14).slice(0, 14)}  ${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}`);
+    else lines.push(`${fmtTime(r.time)}  ${(r.app ?? '').padEnd(14).slice(0, 14)}  ${receivedHead(r)}: “${r.text.replace(/\s+/g, ' ').slice(0, 2000)}”`);
+  }
+  if (s.seen?.length) {
+    lines.push('', 'BACKGROUND (seen on screen, not aimed at you)');
+    for (const x of s.seen) lines.push(`${fmtTime(x.time)}  ${[x.gist, ...(x.items ?? [])].filter(Boolean).join(' · ').slice(0, 1600)}`);
   }
   return [...head, ...lines, ''].join('\r\n');
 }
 
 // " [group: Ops Team (Alice, Bob)]" for a group chat, " [1-on-1]" for a direct message, nothing when it isn't known
+// "Bob Smith → you (Bob Smith)", "ChatGPT (ai) → you", "system (Windows Security)"
+export function receivedHead(r) {
+  const ch = r.channel && r.channel !== r.speaker ? ` (${r.channel})` : '';
+  if (r.from === 'system') return `system (${r.speaker || r.app || 'notification'})${r.channel && r.channel !== r.speaker ? ` in ${r.channel}` : ''}`;
+  return `${r.speaker || (r.from === 'ai' ? 'AI assistant' : 'someone')}${r.from === 'ai' ? ' (ai)' : ''} → you${ch}`;
+}
+// The conversation for a model, two-sided and in time order, within a character budget:
+//   main: the user's actions ("you (App): …") and what came in ("Bob Smith → you (channel): …", "ChatGPT (ai) → you: …",
+//         "system (Windows Security): …"), newest kept when it doesn't all fit (at most maxLines);
+//   background: the seen notes, in their own block, given only what the main lines leave (trimmed first).
+// One message can't evict the rest: each is cut to perMessage characters. time(t) formats a time; action(a) an action.
+export const BACKGROUND_LABEL = 'Background (seen on screen, not aimed at the user)';
+export function conversationLines({ actions = [], received = [], seen = [] } = {}, { time = (t) => t, action = (a) => `${a.app ?? ''}: ${a.summary}`,
+  budget = 24_000, maxLines = 400, perMessage = 600, backgroundShare = 0.25 } = {}) {
+  const cut = (t, n) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+  const rows = [
+    ...(Array.isArray(actions) ? actions : []).filter((a) => a && a.time).map((a) => ({ t: Date.parse(a.time), o: 0, line: `${time(a.time)} you${a.app ? ` (${a.app})` : ''}: ${cut(action(a), perMessage * 2)}` })),
+    ...(Array.isArray(received) ? received : []).filter((r) => r && r.time && r.text).map((r) => ({ t: Date.parse(r.time), o: 1, line: `${time(r.time)} ${receivedHead(r)}: “${cut(r.text, perMessage)}”` })),
+  ].filter((r) => Number.isFinite(r.t)).sort((x, y) => (x.t - y.t) || (x.o - y.o));
+  const main = [];
+  let used = 0;
+  for (let i = rows.length - 1; i >= 0 && main.length < maxLines; i--) {             // newest first, then back in order
+    const n = rows[i].line.length + 1;
+    if (used + n > budget) break;
+    main.push(rows[i].line); used += n;
+  }
+  main.reverse();
+  const background = [];
+  let room = Math.min(budget - used, Math.floor(budget * backgroundShare));
+  const notes = (Array.isArray(seen) ? seen : []).filter((x) => x && x.time);
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const line = `${time(notes[i].time)} ${cut([notes[i].gist, ...(notes[i].items ?? [])].filter(Boolean).join(' · '), perMessage)}`;
+    if (line.length + 1 > room) break;
+    background.push(line); room -= line.length + 1;
+  }
+  background.reverse();
+  return { main, background, dropped: rows.length - main.length, droppedBackground: notes.length - background.length };
+}
 const chatTag = (e) => (e.chat_type === 'group' ? ` [group: ${e.group || e.thread || 'group chat'}${e.participants?.length ? ` (${e.participants.join(', ')})` : ''}]`
   : e.chat_type === 'direct' ? ' [1-on-1]' : '');
 const wrap = (t, w = 72) => t.replace(/\s+/g, ' ').replace(new RegExp(`(.{1,${w}})(\\s|$)`, 'g'), '$1\n').trim().split('\n').join('\r\n');
@@ -105,11 +219,18 @@ export function sanitize(raw) {
     format: FORMAT, version: 2, name: cleanName(raw.name),
     started_at: new Date(raw.started_at).toISOString(), ended_at: isoOk(raw.ended_at) ? new Date(raw.ended_at).toISOString() : null,
     scope: only.length ? { only_apps: only } : 'all apps', typing: raw.typing === true, actions,
+    ...sanitizeTwoSided(raw),
     ...sanitizeEngagement(raw),
   };
 }
 
 // Format 2: people, engagements, platforms, summary (see docs/engagement-plan.md).
+// received / seen of a session file (old files have neither: nothing is added)
+function sanitizeTwoSided(raw) {
+  const received = receivedList(raw.received), seen = seenList(raw.seen);
+  return { ...(received.length ? { received } : {}), ...(seen.length ? { seen } : {}) };
+}
+
 const KINDS = new Set(['message_sent', 'post', 'comment', 'reply', 'reaction', 'follow', 'connect', 'profile_view']);
 const httpOk = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v) ? v.slice(0, 1000) : undefined);
 const num01 = (v) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : undefined);

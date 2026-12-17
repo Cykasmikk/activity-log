@@ -40,7 +40,7 @@ export const LOADS_AT_ONCE = 2;
 // a browser's own requests say where they come from: only the viewer's page (same-origin) or an address typed in or
 // bookmarked (none) may use a cookie-signed training route; a link, image or form on another site may not
 const FETCH_SITES_OK = new Set(['same-origin', 'none']);
-const MAX_OCR_LINES = 60, MAX_OCR_CHARS = 4000, MAX_BODY = 4096, MAX_EXPORT_LIMIT = 100_000, FLUSH_EVERY = 256 * 1024;
+const MAX_OCR_LINES = 60, MAX_OCR_CHARS = 4000, MAX_IN_CHARS = 1500, MAX_BODY = 4096, MAX_EXPORT_LIMIT = 100_000, FLUSH_EVERY = 256 * 1024;
 const TID = /^ts-[0-9a-f]{24}$/, OPERATOR = /^op-[0-9a-f]{16}$/, SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, CURSOR = /^\d{1,15}$/;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -172,8 +172,13 @@ export function* chatLines(t, { frames = 'none', identity = null, imageOf = () =
     const before = o.frame_before != null ? fr.get(o.frame_before) : null;
     let ocr = '';
     for (const l of (before?.ocr ?? []).slice(0, MAX_OCR_LINES)) { if (ocr.length + l.text.length > MAX_OCR_CHARS) break; ocr += `${l.text}\n`; }
+    // what came in for the operator since the previous step (already redacted in the trajectory), and the background note
+    const came = (Array.isArray(o.incoming) ? o.incoming : []).filter((x) => x && typeof x.text === 'string')
+      .map((x) => `- ${x.from === 'system' ? `system (${x.speaker ?? 'notification'})` : `${x.speaker ?? (x.from === 'ai' ? 'AI assistant' : 'someone')}${x.from === 'ai' ? ' (ai)' : ''} → operator`}${x.channel && x.channel !== x.speaker ? ` [${x.channel}]` : ''}: ${x.text.slice(0, MAX_IN_CHARS)}`);
     const text = [`Task: ${task}`, `Recent actions (oldest first):\n${hist.length ? hist.join('\n') : '- none yet'}`,
-      `Screen: ${screen || 'unknown'}${o.w && o.h ? ` (${o.w}x${o.h})` : ''}`, ...(ocr ? [`Screen text:\n${ocr.trimEnd()}`] : [])].join('\n');
+      ...(came.length ? [`Received since the last action:\n${came.join('\n')}`] : []),
+      `Screen: ${screen || 'unknown'}${o.w && o.h ? ` (${o.w}x${o.h})` : ''}`, ...(ocr ? [`Screen text:\n${ocr.trimEnd()}`] : []),
+      ...(typeof o.seen === 'string' && o.seen ? [`Background (seen, not aimed at the operator): ${o.seen}`] : [])].join('\n');
     const content = [{ type: 'text', text }];
     if (frames !== 'none' && before && before.image !== null && before.image !== undefined && imageOf(before.frame) !== null) {
       content.push({ type: 'image_url', image_url: { url: IMG(nonce, before.frame) } });

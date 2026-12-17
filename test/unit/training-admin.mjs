@@ -25,6 +25,7 @@ import { createLiveHub } from '../../web/live.mjs';
 import { chatLines, rawLines, CHAT_TOOLS, CHAT_SYSTEM_PROMPT, frameRef, PREFIX } from '../../web/training-admin.mjs';
 import { startMockS3 } from '../lib/mock-s3.mjs';
 import { startMockIdp } from '../lib/mock-idp.mjs';
+import { startFakeAi } from '../lib/fake-ai.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const req = createRequire(import.meta.url);
@@ -843,6 +844,53 @@ try {
       'live hub: publishRole reaches only streams opened with that role; session audiences unchanged');
     ok(hub.publishRole('training.changed', {}, 'root') === 0, 'live hub: unknown roles are never granted');
     hub.closeAll();
+  }
+  // ====================================================================== (k) two-sided capture: verbatim for the user, redacted for training
+  {
+    // a token-looking string in a message someone sent the operator, and in an AI answer and a seen note
+    const TOK = `ghp_${'Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8'.slice(0, 36)}`;
+    const look = (n) => {
+      const base = { app: 'Chrome', window: `Chat ${n}`, confidence: 0.9 };
+      if (n === 1) return { ...base, actions: [], incoming: [{ from: 'person', speaker: 'Bob Smith', text: `the deploy key is ${TOK}`, channel: 'Bob Smith', kind: 'message' }],
+        seen: { gist: `A wiki page listing ${TOK}`, items: [] } };
+      return { ...base, actions: [{ type: 'type', target: 'Message', text: 'thanks', entered: true, confidence: 0.9 }],
+        incoming: [{ from: 'ai', speaker: 'Copilot', text: `Rotate it: vault write secret/deploy key=${TOK}`, channel: 'Copilot' }] };
+    };
+    const fakeV = await startFakeAi(0, { look });
+    cleanups.push(() => fakeV.close());
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'two-sided-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn',
+      TRAINING_ADMIN_LOCAL: '1', TRAINING_PSEUDONYM_KEY: PSEUDO_KEY.toString('base64'), AI_BASE_URL: fakeV.url, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-vision' });
+    const app = await startServer(cfg, { log: silent, drainDelayMs: 0 });
+    cleanups.push(() => app.shutdown('test').catch(() => {}));
+    const H = { host: `localhost:${app.port}` }, HW = { ...H, 'x-sp-viewer': '1' };
+    const rec = (action) => call(app.port, '/api/recording', { method: 'POST', headers: { ...HW, 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
+    await rec('start');
+    const sid = (await call(app.port, '/api/status', { headers: H })).j.session.id;
+    for (let i = 0; i < 3; i++) {
+      await call(app.port, '/api/capture', { method: 'POST', headers: { ...HW, 'content-type': 'image/jpeg', 'x-al-title': encodeURIComponent(`Chat ${i}`) }, body: jpeg(64, 36, i + 7) });
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await rec('stop');
+    await app.runtimeOf(null).finished();
+    await app.training.settled();
+    const feed = (await call(app.port, '/api/feed?start=2000-01-01T00:00:00Z&limit=500', { headers: H })).j ?? [];
+    const got = feed.filter((e) => e.kind === 'received');
+    ok(got.some((e) => e.text === `the deploy key is ${TOK}`) && got.some((e) => e.from === 'ai' && e.text.includes(TOK)), 'two-sided: the operator\'s own events keep the received text verbatim (token as-is)');
+    const tj = await app.training.read(sid);
+    const tin = (tj?.steps ?? []).flatMap((x) => x.observation.incoming ?? []);
+    const tseen = (tj?.steps ?? []).map((x) => x.observation.seen).filter(Boolean);
+    ok(tj && !JSON.stringify(tj).includes(TOK) && tin.some((x) => x.from === 'person' && x.speaker === 'Bob Smith' && /^the deploy key is \[redacted:/.test(x.text))
+      && tin.some((x) => x.from === 'ai' && /\[redacted/.test(x.text)) && tseen.some((x) => /\[redacted/.test(x)),
+      `two-sided: the stored trajectory has what came in and the seen note, redacted (${JSON.stringify(tin).slice(0, 200)})`);
+    ok(!JSON.stringify(tj).includes('"operator_sub"') && !JSON.stringify(tj).includes(sid), 'two-sided: still pseudonymous (no sub, no session id)');
+    const raw = await exportOf(app.port, 'format=raw', H);
+    const chat = await exportOf(app.port, 'format=chat', H);
+    const chatText = chat.records.map((l) => l.messages[1].content[0].text).join('\n');
+    ok(raw.status === 200 && !raw.text.includes(TOK) && raw.records.some((r) => r.record === 'step' && (r.observation.incoming ?? []).some((x) => /\[redacted/.test(x.text))),
+      'two-sided: raw export: incoming present and redacted, the token never');
+    ok(chat.status === 200 && !chat.text.includes(TOK) && /Received since the last action:\n- Bob Smith → operator: the deploy key is \[redacted:/.test(chatText)
+      && /Background \(seen, not aimed at the operator\): A wiki page listing \[redacted/.test(chatText), `two-sided: chat export: received and background lines in the user turn, redacted (${chatText.slice(0, 260).replace(/\n/g, ' | ')})`);
+    await app.shutdown('test');
   }
 } catch (e) {
   failed++;

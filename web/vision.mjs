@@ -14,6 +14,7 @@
 // before and never carry the training-only fields; the whole validated look goes to onLook (the trainer).
 import { redactCap } from '../redact.mjs';
 import { newEventId } from '../event-api.mjs';
+import { RECEIVED_FROM, MESSAGE_KINDS, INCOMING_CAPS, SEEN_CAPS, normText, verbatim, oneLine } from '../session-format.mjs';
 
 const SETTLE_MS = 3000;          // screen unchanged this long = a step finished
 const MAX_WAIT_MS = 20_000;      // constantly changing (video, scrolling): look anyway
@@ -183,23 +184,11 @@ function action(a) {
 // Incoming text is kept VERBATIM in the user's own events (owner decision: their record of what was said to them): it is
 // type-checked, stripped of control characters and length-capped, never redacted here. It never reaches the training
 // trajectory from here (the reader hands the trainer a look without it). Seen notes are screen content, redacted like OCR.
-export const INCOMING_FROM = Object.freeze(['person', 'ai', 'system']);
-export const INCOMING_KINDS = Object.freeze(['message', 'reply', 'comment', 'mention', 'reaction']);
+export const INCOMING_FROM = RECEIVED_FROM, INCOMING_KINDS = MESSAGE_KINDS;
+export { INCOMING_CAPS, SEEN_CAPS, normText };
 const FROM_ALIAS = { assistant: 'ai', bot: 'ai', chatbot: 'ai', human: 'person', contact: 'person', notification: 'system', dialog: 'system', terminal: 'system', app: 'system', os: 'system' };
-export const INCOMING_CAPS = Object.freeze({ items: 20, text: 4000, speaker: 120, channel: 200 });
-export const SEEN_CAPS = Object.freeze({ gist: 600, items: 10, item: 240, total: 1500 });
 const SELF = /^(you|me|myself|me \(you\)|you \(me\)|i|user|the user|analyst)$/i;
-const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;   // keeps \t \n \r
-// verbatim: control characters out, outer blank lines trimmed, capped (tail: the newest part of terminal output)
-function verbatim(v, n, { tail = false } = {}) {
-  if (typeof v !== 'string') return null;
-  const t = v.replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/^\s*\n|\s+$/g, '').replace(/^[ \t]+(?=\S)/, (m) => (tail ? m : ''));
-  if (!t.trim() || NULLISH.test(t.trim())) return null;
-  if (t.length <= n) return t;
-  return tail ? t.slice(-n) : t.slice(0, n);
-}
-const label = (v, n) => { const t = verbatim(v, n * 2); return t ? t.replace(/\s+/g, ' ').trim().slice(0, n) || null : null; };
-export const normText = (t) => String(t ?? '').toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/[\s.…▌▍█|_]+$/u, '').trim();
+const label = oneLine;
 function incomingItem(x) {
   if (!plain(x)) return null;
   const rawFrom = String(x.from ?? '').trim().toLowerCase();
@@ -412,8 +401,9 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
         if (d.confidence !== null && d.confidence < 0.3) continue;
         const evs = toEvents(d, after.time, after.title);
         for (const e of evs) { if (g !== gen) break; await record({ id: newId(), ...e }); }   // (ids ascend: actions, then what came in)
+        const heardNow = g === gen ? heardEvents(d, after.time) : [];
         if (g === gen) {
-          for (const { ev, update } of heardEvents(d, after.time)) {
+          for (const { ev, update } of heardNow) {
             if (g !== gen) break;
             await record(ev);                          // (the store drops it if its session's window was deleted meanwhile)
             if (update && drop) await drop(ev.replaces);
@@ -424,8 +414,13 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
         stats.actions += evs.filter((e) => e.action === 'text' || e.action === 'click').length;
         if (g === gen && onLook) {
           try {
-            // the trainer gets the user's actions only: incoming and seen stay out of the trajectory (redacted in slice 3)
-            const { incoming: _in, seen: _seen, ...look } = d;
+            // the trainer gets what came in during this look as it was logged (once; an AI answer or terminal output that
+            // grew: its whole text, continues: true) and the look's new seen note. VERBATIM here: the trainer redacts
+            // every text before it keeps anything (web/trajectory.mjs, rule 29)
+            const look = { ...d,
+              incoming: heardNow.filter((x) => x.ev.kind === 'received').map(({ ev, update }) => ({ from: ev.from, text: ev.text, ...(ev.speaker ? { speaker: ev.speaker } : {}),
+                ...(ev.channel ? { channel: ev.channel } : {}), ...(ev.message_kind ? { kind: ev.message_kind } : {}), ...(update ? { continues: true } : {}) })),
+              seen: heardNow.some((x) => x.ev.kind === 'seen') ? d.seen : null };
             await onLook({ time: after.time, before: before?.meta ?? null, after: after.meta ?? null, look,
               context: { app: current.app, window: current.window, url: current.url, vm: current.vm } });
           } catch (e) { log.warn('screen reader: the training look could not be kept', { err: e?.name }); }

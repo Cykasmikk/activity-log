@@ -31,7 +31,7 @@ import { redactText, redactCap, luhnValid, REDACTION_KINDS } from '../../redact.
 import { validateLook, ACTION_TYPES, createScreenReader } from '../../web/vision.mjs';
 import {
   SCHEMA, IDLE_GAP_MS, OUTCOMES, pseudonym, trajectoryId, operatorGroups, jpegSize, ocrLines, buildTrajectory, toJsonl, gzipTrajectory, readTrajectory,
-  inferenceText, validateInference, INFERENCE_PROMPT, createTrainingPipeline,
+  inferenceText, validateInference, INFERENCE_PROMPT, createTrainingPipeline, trainingLook,
 } from '../../web/trajectory.mjs';
 import { loadConfig, safeConfig, ConfigError } from '../../web/config.mjs';
 import { groupVbId, createKeyring } from '../../web/vb-crypto.mjs';
@@ -355,6 +355,7 @@ try {
     { time: at(30), before: ob(103), after: ob(104), look: validateLook({ app: 'Chrome', window: 'Inbox', actions: [{ type: 'hotkey', keys: ['Ctrl', 'Enter'], target: 'Send' }], confidence: 0.6 }), context: { app: 'Chrome', window: 'Inbox', url: null } },
   ];
   const SESSION = { id: '2026-12-16_09-00-00', started_at: iso(T0), ended_at: at(40) };
+  let TOKX = null;                                        // a token-looking string (set below; the pipeline reuses it)
   {
     const op = pseudonym(PSEUDO_KEY, 'alice@example.com');
     ok(/^op-[0-9a-f]{16}$/.test(op) && op === pseudonym(PSEUDO_KEY, 'alice@example.com') && op !== pseudonym(PSEUDO_KEY, 'bob') && op !== pseudonym(crypto.randomBytes(32), 'alice@example.com'),
@@ -398,6 +399,26 @@ try {
     ok(gz[0] === 0x1f && gz[1] === 0x8b && zlib.gunzipSync(gz).toString('utf8') === jsonl && JSON.stringify(await readTrajectory(gz)) === JSON.stringify(t), 'trajectory: gzip round-trips');
     ok(buildTrajectory({ session: SESSION, looks: [], frames: OBS, meta, inference: null }).steps.length === 0, 'trajectory: no looks → no steps (vision off)');
 
+    // two-sided capture (rule 29): what came in is redacted for training; the user's own events keep it verbatim
+    TOKX = `ghp_${'Qw3Er4Ty5Ui6Op7As8Df9Gh0Jk1Lz2Xc3Vb4'.slice(0, 36)}`;
+    const tl = trainingLook({ actions: [], incoming: [{ from: 'person', speaker: 'Bob Smith', text: `key ${TOKX}`, channel: 'Bob Smith', kind: 'message', extra: 'x' },
+      { from: 'ai', speaker: 'Copilot', text: 'z'.repeat(9000), continues: true }, { from: 'alien', text: 'x' }, { from: 'person', text: '   ' }],
+      seen: { gist: `wiki lists ${TOKX}`, items: ['a', 3] } });
+    ok(tl.incoming.length === 2 && tl.incoming[0].text === 'key [redacted:api_token]' && tl.incoming[0].kind === 'message' && !('extra' in tl.incoming[0])
+      && tl.incoming[1].text.length <= 4000 && tl.incoming[1].continues === true && tl.seen === 'wiki lists [redacted:api_token] · a' && JSON.stringify(trainingLook(tl)) === JSON.stringify(tl),
+      `trainingLook: incoming and seen redacted then capped, junk dropped, idempotent (${JSON.stringify(tl).slice(0, 160)})`);
+    const { incoming: _i, seen: _s, ...plainLook } = LOOKS[1].look;
+    ok(JSON.stringify(trainingLook(LOOKS[1].look)) === JSON.stringify(plainLook), 'trainingLook: a look with nothing that came in keeps its actions and no incoming / seen key');
+    const L2 = LOOKS.map((l, i) => (i === 0 ? { ...l, look: { ...l.look, incoming: [{ from: 'person', speaker: 'Bob Smith', text: `ping ${TOKX}` }], seen: 'Inbox, 3 unread' } }
+      : i === 3 ? { ...l, look: { ...l.look, incoming: [{ from: 'system', speaker: 'Outlook', text: 'Message sent' }] } } : l));
+    const t2s = buildTrajectory({ session: SESSION, looks: L2, frames: OBS, meta, inference: null });
+    const firstStep = t2s.steps[0], hotkey = t2s.steps.find((x) => x.action.type === 'hotkey');
+    ok(firstStep.observation.incoming?.[0]?.text === 'ping [redacted:api_token]' && firstStep.observation.seen === 'Inbox, 3 unread' && !('incoming' in t2s.steps[1].observation)
+      && hotkey.observation.incoming?.[0]?.text === 'Message sent' && !JSON.stringify(t2s).includes(TOKX) && t2s.steps.length === t.steps.length,
+      'trajectory: what came in (a look without actions too) goes on the next step\'s observation, once, redacted; the steps are the same');
+    const late = buildTrajectory({ session: { ...SESSION, ended_at: at(31) }, looks: [...LOOKS, { time: at(31), before: ob(104), after: ob(104), look: { actions: [], incoming: [{ from: 'ai', speaker: 'Copilot', text: 'Done.' }] }, context: null }], frames: OBS, meta, inference: null });
+    ok(late.steps.at(-1).action.type === 'wait' && late.steps.at(-1).observation.incoming?.[0]?.text === 'Done.', 'trajectory: what came in after the last action closes the trajectory with a wait step carrying it');
+
     // stop-time inference: strictly validated
     const good = validateInference({ instruction: 'Send Bob the report', episodes: [{ start_step: 0, end_step: 2, instruction: 'Write the mail' }, { start_step: 3, end_step: 4, instruction: 'Send it' }], outcome: 'done' }, 5);
     ok(good.instruction === 'Send Bob the report' && good.instruction_source === 'inferred' && good.episodes.length === 2 && good.outcome === 'done', 'inference: a valid answer is kept');
@@ -440,7 +461,9 @@ try {
     const r1 = kept.get(101), IMG = OBS.map((o) => kept.get(o.id)?.image);
     ok(r1?.obs === 101 && Number.isSafeInteger(r1.image) && r1.w === 32 && r1.h === 24 && !OBS.some((o) => IMG.includes(o.id)),
       '[R8] pipeline: a picture is recorded once (with its OCR) and its image kept under its own id, never the user\'s frame id');
-    for (const l of LOOKS) await P.look(SESSION.id, l);
+    for (const l of LOOKS) await P.look(SESSION.id, l === LOOKS[0] ? { ...l, look: { ...l.look, incoming: [{ from: 'person', speaker: 'Bob Smith', text: `see ${TOKX}` }] } } : l);
+    ok(db.training.looksOf(SESSION.id)[0].look.incoming[0].text === 'see [redacted:api_token]' && !JSON.stringify(db.training.looksOf(SESSION.id)).includes(TOKX),
+      'pipeline: what came in is redacted before the look is kept in SQLite (rule 29)');
     ok(db.training.looksOf(SESSION.id).length === 4 && db.training.obsOf(SESSION.id).length === 4 && db.training.meta(SESSION.id)?.status === 'recording', 'pipeline: looks and pictures are kept in SQLite as they come (survive a restart)');
     ok(!db.training.looksOf(SESSION.id).some((l) => JSON.stringify(l).includes('frame ')) && db.training.obsOf(SESSION.id)[0].ocr[0].text === 'frame 1', '[R3] looks refer to pictures by id: OCR is stored once, with the picture');
     const hdr = await P.finalize(SESSION.id, { endedAt: SESSION.ended_at, ai });

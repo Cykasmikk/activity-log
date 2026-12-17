@@ -7,6 +7,9 @@
 //   (c) web/server.mjs end to end (fake vision model): /api/feed returns them verbatim, the training trajectory never
 //       holds incoming text, deleting the session cascades them
 //   (d) multi-user (proxy sign-in): Bob never sees Alice's received events
+//   (e) session-format.mjs: received / seen in the session, its JSON and text exports and imports (round trip, legacy
+//       files unchanged, hostile files cleaned)
+//   (f) Ask AI and the AI summary see the conversation two-sided, in time order, with the background apart, trimmed first
 //   node test/unit/two-sided.mjs
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,6 +20,9 @@ import { validateLook, createScreenReader, joinGrowth, INCOMING_CAPS, SEEN_CAPS 
 import { loadConfig } from '../../web/config.mjs';
 import { startServer } from '../../web/server.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
+import { sanitize, shareable, toText, twoSidedOf, conversationLines, receivedOf, FORMAT } from '../../session-format.mjs';
+import { createAskAgent, sessionSource, timelineLines } from '../../ask-agent.mjs';
+import { createEngager, emptyState } from '../../engage.mjs';
 
 const req = createRequire(import.meta.url);
 const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
@@ -143,8 +149,10 @@ const TOKEN = `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'.slice(0, 36)}`;
   const sorted = [...l1].sort((a, b) => (a.id < b.id ? -1 : 1));
   ok(sorted.every((e, i) => e === l1[i]), 'reader: event ids ascend in that order');
   ok(rec.every((e) => e.app && !('thought' in e) && !('bbox' in e)), 'reader: received events carry where (app/window) and no training-only field');
-  ok(toTrainer.length === 9 && toTrainer.every((l) => !('incoming' in l.look) && !('seen' in l.look)) && !JSON.stringify(toTrainer).includes(TOKEN),
-    'reader: the trainer\'s look holds no incoming or seen text (redacted trajectories come later)');
+  const tIn = toTrainer.flatMap((l) => l.look.incoming ?? []);
+  ok(toTrainer.length === 9 && tIn.filter((x) => x.speaker === 'Bob Smith').length === 1 && tIn.filter((x) => x.from === 'ai').length === 3
+    && tIn.filter((x) => x.from === 'ai' && x.continues).length === 2 && toTrainer.filter((l) => l.look.seen).length === 1 && !tIn.some((x) => x.text === 'Looking now'),
+    'reader: the trainer is handed what came in as it was logged (once; AI growth marked continues) and new seen notes only (it redacts them itself)');
   ok(r.stats().received === rec.length && r.stats().joined === 3, `reader: stats count received (${r.stats().received}) and joined (${r.stats().joined})`);
   // forget (session deleted) / reset (new recording): nothing heard carries over
   r.forget('sess-1');
@@ -208,10 +216,23 @@ const feedOf = async (port, H) => (await call(port, '/api/feed?start=2000-01-01T
   const full = (await call(app.port, `/api/sessions/${sess.id}`, { headers: H })).j;
   ok(full && full.format === 'activity-log-session' && !JSON.stringify(full.actions ?? []).includes('Copilot') && (full.actions ?? []).some((a) => a.text === 'thanks'),
     'server: the saved session\'s actions are unchanged (received events are additive)');
+  ok(full.received?.length === 2 && full.received[0].text === `alice: the key is ${TOKEN}` && full.received[1].from === 'ai' && full.received[1].text === AI_TEXT
+    && full.seen?.[0]?.gist === 'Inbox with 3 unread.', `server: the saved session carries received (verbatim, one AI answer) and seen (${full.received?.length})`);
+  const fileJ = JSON.parse((await call(app.port, `/api/sessions/${sess.id}.json`, { headers: H })).text);
+  const fileT = (await call(app.port, `/api/sessions/${sess.id}.txt`, { headers: H })).text;
+  ok(JSON.stringify(fileJ.received) === JSON.stringify(full.received) && fileJ.seen?.length === 1 && fileT.includes(`Bob Smith → you: “alice: the key is ${TOKEN}”`)
+    && fileT.includes('Copilot (ai) → you') && /BACKGROUND \(seen on screen, not aimed at you\)/.test(fileT),
+    'server: the JSON and text downloads carry them (verbatim; text: two-sided, background apart)');
+  const sumReq = await until(async () => fake.requests.find((x) => /^Write a short, plain summary/.test(x.system)), 20000);
+  const sc = sumReq?.user ?? '';
+  const iYou = sc.indexOf('you (Chrome): Typed'), iAi2 = sc.indexOf('Copilot (ai) → you'), iBg = sc.indexOf('BACKGROUND');
+  ok(sumReq && /"X → you" lines are messages/.test(sumReq.system) && sc.includes(`Bob Smith → you: “alice: the key is ${TOKEN}”`) && iYou >= 0 && iAi2 > iYou && iBg > iAi2 && sc.includes('Inbox with 3 unread.'),
+    `server: the AI summary request (fake AI) gets both sides in time order and the background in its own block after them (${sc.slice(0, 200).replace(/\n/g, ' | ')})`);
   await app.training.settled();
   const tj = await app.training.read(sess.id);
-  ok(tj && !JSON.stringify(tj).includes(TOKEN) && !JSON.stringify(tj).includes('Rotate') && !JSON.stringify(tj).includes('Inbox with 3 unread'),
-    'server: the training trajectory holds no incoming or seen text');
+  const tin = (tj?.steps ?? []).flatMap((x) => x.observation.incoming ?? []);
+  ok(tj && !JSON.stringify(tj).includes(TOKEN) && tin.some((x) => x.speaker === 'Bob Smith' && /\[redacted:/.test(x.text)) && tin.some((x) => x.from === 'ai' && /Rotate/.test(x.text)),
+    `server: the training trajectory has what came in, redacted (the token never), while the user's event keeps it verbatim (${JSON.stringify(tin).slice(0, 300)})`);
   const del = await call(app.port, `/api/sessions/${sess.id}`, { method: 'DELETE', headers: H });
   const after = await feedOf(app.port, H);
   ok(del.status === 200 && !after.some((e) => e.kind === 'received' || e.kind === 'seen'), `server: deleting the session cascades its received and seen events (${del.status})`);
@@ -240,6 +261,101 @@ const feedOf = async (port, H) => (await call(port, '/api/feed?start=2000-01-01T
   ok(aliceSees && !bobFeed.some((e) => e.kind === 'received' || e.kind === 'seen') && !JSON.stringify(bobFeed).includes(TOKEN),
     'multi-user: Alice\'s received events are hers; Bob\'s feed has none of them');
   await app.shutdown('test');
+}
+
+// ====================================================================== (e) session-format.mjs
+{
+  const base = { format: FORMAT, name: 'Two-sided file', started_at: '2026-12-18T03:00:00.000Z', ended_at: '2026-12-18T04:00:00.000Z',
+    actions: [{ time: '2026-12-18T03:01:00.000Z', app: 'Chrome', action: 'typed', text: 'hi Bob', entered: true, summary: "Typed 'hi Bob' and pressed Enter" }] };
+  const received = [
+    { time: '2026-12-18T03:02:00.000Z', from: 'person', speaker: 'Bob Smith', text: `Hello!\nHere: ${TOKEN}`, channel: 'Messenger | Bob Smith', message_kind: 'reply', app: 'Chrome', window: 'Messenger | Bob Smith' },
+    { time: '2026-12-18T03:05:00.000Z', from: 'ai', speaker: 'ChatGPT', text: 'An answer.', channel: 'Chat', first_seen: '2026-12-18T03:04:00.000Z', app: 'Chrome' },
+    { time: '2026-12-18T03:06:00.000Z', from: 'system', speaker: 'Windows Security', text: 'Threat blocked.', app: 'Settings' },
+  ];
+  const seen = [{ time: '2026-12-18T03:03:00.000Z', gist: 'News headlines.', items: ['Rates rise', 'Storm warning'], app: 'Chrome' }];
+  const s1 = sanitize({ ...base, received, seen });
+  const s2 = sanitize(JSON.parse(JSON.stringify(shareable({ ...s1, id: '2026-12-18_03-00-00' }))));
+  ok(JSON.stringify(s1.received) === JSON.stringify(received) && JSON.stringify(s1.seen) === JSON.stringify(seen), 'format: received and seen read in as written (verbatim, token kept)');
+  ok(JSON.stringify(s2) === JSON.stringify(s1), 'format: write → read → identical (export, then import)');
+  const legacy = JSON.parse(fs.readFileSync(new URL('../fixtures/parity-session-v2.json', import.meta.url), 'utf8'));
+  const l1 = sanitize(legacy);
+  ok(!('received' in l1) && !('seen' in l1) && l1.actions.length === legacy.actions.length && JSON.stringify(sanitize(JSON.parse(JSON.stringify(shareable(l1))))) === JSON.stringify(l1),
+    'format: an old session file (no received / seen) loads unchanged and round-trips without them');
+  const hostile = sanitize({ ...base,
+    received: [...Array.from({ length: 30_000 }, (_, i) => ({ time: received[0].time, from: 'person', text: `m${i}` })),   // (the cap keeps the newest)
+      null, 7, 'x', { time: 'not a time', from: 'person', text: 'x' }, { time: received[0].time, from: 'hacker', text: 'x' }, { time: received[0].time, from: 'person', text: 42 },
+      { time: received[0].time, from: 'person', speaker: { toString: 1 }, text: `ok\u0000\u202e ${'w'.repeat(9000)}`, channel: 'c'.repeat(900), message_kind: 'virus', __proto__: { polluted: 1 },
+        role: 'admin', owner: 'mallory', url: 'javascript:alert(1)', id: '../../etc', replaces: 'x y' }],
+    seen: [{ time: seen[0].time, gist: 'g'.repeat(5000), items: Array.from({ length: 50 }, () => 'i'.repeat(500)) }, { time: seen[0].time, items: [3, null] }, 'x'] });
+  const h = hostile.received.find((r) => r.text.startsWith('ok'));
+  ok(h && h.text.length === 4000 && !/[\u0000\u202e]/.test(h.text) && !('speaker' in h) && h.channel.length === 200 && !('message_kind' in h) && !('role' in h) && !('owner' in h)
+    && !('url' in h) && !('id' in h) && !('replaces' in h) && !('polluted' in h) && !Object.prototype.polluted,
+    `format: hostile received entries are cleaned (control characters out, caps, unknown fields and bad values dropped) ${JSON.stringify(h ?? null).slice(0, 160)}`);
+  ok(hostile.received.length <= 20_000 && hostile.received.every((r) => ['person', 'ai', 'system'].includes(r.from) && typeof r.text === 'string'),
+    `format: at most 20000 received per session, all valid (${hostile.received.length})`);
+  const hs = hostile.seen;
+  ok(hs.length === 1 && hs[0].gist.length <= 600 && hs[0].items.length <= 10 && hs[0].gist.length + hs[0].items.join('').length <= 1500, 'format: seen capped like a look (gist, 10 items, 1500 characters)');
+  const tx = toText(s1);
+  ok(tx.indexOf("Typed 'hi Bob'") < tx.indexOf('Bob Smith → you (Messenger | Bob Smith)') && tx.includes('ChatGPT (ai) → you (Chat)') && tx.includes('system (Windows Security)')
+    && tx.indexOf('BACKGROUND') > tx.indexOf('Threat blocked'), 'format: the text export is two-sided in time order, the background after it');
+  const two = twoSidedOf([{ id: 'a1', kind: 'received', time: received[1].time, from: 'ai', text: 'An' }, { id: 'a2', kind: 'received', time: received[1].time, from: 'ai', text: 'An answer.', replaces: 'a1' },
+    { kind: 'seen', time: seen[0].time, gist: 'x' }, { kind: 'input', action: 'click', time: seen[0].time }]);
+  ok(two.received.length === 1 && two.received[0].text === 'An answer.' && two.seen.length === 1 && receivedOf({ time: 'x', from: 'person', text: 'y' }) === null,
+    'format: from events, a grown message is kept once; only received / seen kinds count');
+}
+
+// ====================================================================== (f) Ask AI + summary context
+{
+  const T = (m) => `2026-12-18T03:${String(m).padStart(2, '0')}:00.000Z`;
+  const actions = [{ time: T(2), app: 'Chrome', action: 'typed', text: 'Can you send the figures?', entered: true, summary: "Typed 'Can you send the figures?' and pressed Enter" }];
+  const received = [
+    { time: T(3), from: 'person', speaker: 'Bob Smith', text: 'Sure, attached', channel: 'Messenger | Bob Smith', app: 'Chrome' },
+    { time: T(4), from: 'ai', speaker: 'ChatGPT', text: 'Here is the summary.', channel: 'ChatGPT', app: 'Chrome' },
+    { time: T(5), from: 'system', speaker: 'Windows Security', text: 'Threat blocked', app: 'Settings' },
+    { time: T(6), from: 'system', speaker: 'bash', text: 'z'.repeat(4000), channel: 'Terminal', app: 'Terminal' },
+  ];
+  const seen = [{ time: T(3), gist: 'Feed: Alice posted holiday photos', items: [] }];
+  const s = { id: 'S', name: 'Case', started_at: T(0), ended_at: T(10), actions, received, seen };
+  const seenMsgs = [];
+  const ai = { model: 'm', chat: async (messages) => {
+    seenMsgs.push(messages);
+    if (seenMsgs.length === 1) return { choices: [{ message: { content: '', tool_calls: [{ id: 't', function: { name: 'my_actions', arguments: '{}' } }] } }] };
+    return { choices: [{ message: { content: 'Bob said: Sure, attached' } }] };
+  } };
+  await createAskAgent({ ai, source: sessionSource(s) }).ask('what did Bob say?', () => {});
+  const sys = seenMsgs[0][0].content, tool = JSON.parse(seenMsgs[1].find((m) => m.role === 'tool').content);
+  const lines = tool.actions;
+  const at = (re) => lines.findIndex((l) => re.test(l));
+  ok(/"X → you" lines are messages others/.test(sys) && /background block is what else was on screen/.test(sys), 'Ask AI: the system prompt says what received lines and the background are');
+  ok(at(/you \(Chrome\): Typed 'Can you send/) >= 0 && at(/you \(Chrome\): Typed/) < at(/Bob Smith → you \(Messenger \| Bob Smith\): “Sure, attached”/)
+    && at(/Bob Smith → you/) < at(/ChatGPT \(ai\) → you: “Here is the summary\.”/) && at(/ChatGPT/) < at(/system \(Windows Security\): “Threat blocked”/),
+    `Ask AI: my_actions gives both sides in time order (${lines.join(' | ').slice(0, 300)})`);
+  ok(tool.background_label === 'Background (seen on screen, not aimed at the user)' && tool.background.length === 1 && !lines.some((l) => /holiday/.test(l)),
+    'Ask AI: seen goes in its own labelled background block, never in the main lines');
+  ok(lines.find((l) => /bash/.test(l)).length < 700, 'Ask AI: one giant terminal dump is cut per message (600 characters)');
+  ok((await sessionSource(s).actions({ kind: 'typed' })).actions.every((l) => !/→ you/.test(l)), 'Ask AI: a kind filter gives the user\'s own actions only');
+  // budget: seen is trimmed before received and actions
+  const mainSize0 = () => conversationLines({ actions, received }, { budget: 1e6 }).main.reduce((n, l) => n + l.length + 1, 0);
+  const big = conversationLines({ actions, received, seen }, { budget: mainSize0() + 5, perMessage: 600 });
+  ok(big.background.length === 0 && big.main.some((l) => /Sure, attached/.test(l)) && big.main.some((l) => /Threat blocked/.test(l)), `budget: when tight, the background goes first (${big.main.length} main, ${big.background.length} background)`);
+  const tiny = conversationLines({ actions, received: received.slice(0, 3), seen }, { budget: 160, perMessage: 600 });
+  ok(tiny.dropped > 0 && tiny.main.length >= 1 && /Threat blocked/.test(tiny.main[tiny.main.length - 1]) && !tiny.main.some((l) => /Can you send/.test(l)) && !tiny.background.length,
+    `budget: when even the main lines don't fit, the oldest go first (${tiny.main.length} kept, ${tiny.dropped} dropped)`);
+  const roomy = timelineLines({ actions, received, seen });
+  ok(roomy.background.length === 1 && roomy.actions.length === 5, 'budget: with room, everything shows');
+  // the summary prompt (scripted model)
+  const calls = [];
+  const host = { ai: { model: 'scripted', async json(system, content) { calls.push({ system, content }); return { text: 'ok', bullets: [] }; } },
+    platforms: { get: () => undefined, set: async () => {}, all: () => [] }, log: { warn() {} } };
+  await createEngager(host).summarise(emptyState(), actions, { received, seen });
+  const c = calls[0].content;
+  ok(/"X → you" lines are messages a\s+person or an AI assistant sent them/.test(calls[0].system) && c.indexOf('you (Chrome): Typed') < c.indexOf('Bob Smith → you') && c.indexOf('BACKGROUND') > c.indexOf('Threat blocked')
+    && /Background \(seen on screen, not aimed at the user\)/.test(c), 'summary: the prompt says what each side is; ACTIONS two-sided in order, BACKGROUND after');
+  calls.length = 0;
+  const mainSize = conversationLines({ actions, received }, { budget: 1e6 }).main.reduce((n, l) => n + l.length + 1, 0);
+  await createEngager(host).summarise(emptyState(), actions, { received, seen, budget: mainSize + 5 });   // room for every message, not for the note
+  ok(!/BACKGROUND/.test(calls[0].content) && ['Can you send', 'Sure, attached', 'Here is the summary', 'Threat blocked', 'zzzz'].every((x) => calls[0].content.includes(x)),
+    'summary: a tight budget drops the background before any received message or action');
 }
 
 for (const c of cleanups.reverse()) await Promise.resolve().then(c).catch(() => {});

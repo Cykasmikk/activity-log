@@ -11,6 +11,7 @@
 // be tested without a model. The state lives in the session (format 2):
 //   { people, engagements, platforms, summary, engage: { cursor, keep_apart, dismissed } }
 import { appName, cleanUrl } from './actions.mjs';
+import { conversationLines, BACKGROUND_LABEL } from './session-format.mjs';
 
 export const KINDS = ['message_sent', 'post', 'comment', 'reply', 'reaction', 'follow', 'connect', 'profile_view'];
 export const PLATFORM_KINDS = ['social', 'messaging', 'work_chat', 'email', 'forum', 'other'];
@@ -324,6 +325,7 @@ Reply with JSON only: {"platform": "web address key like facebook.com, or app:<n
 "chat_type": "direct|group|null", "group": "group or channel name, or null", "participants": ["other members' names, if visible"],
 "thread": "conversation or subject title, or null", "messages": [{"text": "the complete message", "confidence": 0.0-1.0}]}
 Give "messages": [] if no newly sent message by the analyst is visible. Never invent text.`;
+const SUMMARY_BUDGET = 40_000;                 // characters of ACTIONS + BACKGROUND in one summary request
 const SUMMARY_PROMPT = `Write a short, plain summary of an analyst's recorded work session for their own notes, from the activity log.
 Say what the session was about and what the analyst did, in plain past tense (e.g. "Researched a case on the intranet and posted on LinkedIn").
 No judgements, no advice, nothing that isn't in the log (don't say they logged in unless the log shows a sign-in).
@@ -332,6 +334,10 @@ ENGAGEMENTS gives them, and never assume two different names are the same person
 Keep 1-on-1 conversations and group chats clearly apart: ENGAGEMENTS lists people (1-on-1) by name and group chats or channels as
 Group "<name>"; say "messaged Bob Smith" for a 1-on-1 and "posted in the Ops Team group chat" (or "in #general") for a group, and never
 call a group or channel a person.
+ACTIONS is the conversation in time order, both sides: "you" lines are the analyst's own actions; "X → you" lines are messages a
+person or an AI assistant sent them, and "system (…)" lines are dialogs, alerts or command output shown to them. Say what others
+told them as theirs ("Bob Smith asked for the Q3 figures"), never as something the analyst did or wrote.
+BACKGROUND (when given) is what else was on screen, not aimed at the analyst: low priority, mention it only if it matters.
 If SCREEN TEXT is given, it is what was on the shared screen during the session (read off pictures): use it to say what the analyst
 looked at or did when the actions are few, but only what it clearly shows, and never describe the Activity Log app itself.
 Reply with JSON only: {"text": "1-3 sentences", "bullets": [{"time": "<ISO time>", "text": "one key thing they did"}] (3-8 bullets, in order)}`;
@@ -541,9 +547,12 @@ export function createEngager(host) {
     }
   }
 
-  async function summarise(st, actions, { range = null } = {}) {
+  // received / seen: what came in for the analyst and what else was on screen (session-format.mjs), in the same budget
+  async function summarise(st, actions, { range = null, received = [], seen = [], budget = SUMMARY_BUDGET } = {}) {
     if (!host.ai) throw Object.assign(new Error('No AI model is connected.'), { status: 409 });
-    const lines = actions.slice(-400).map((a) => `${a.time} ${a.app ?? ''}: ${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}`);
+    const conv = conversationLines({ actions, received, seen }, { budget, maxLines: 400, perMessage: 600,
+      action: (a) => `${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}` });
+    const lines = conv.main;
     const eng = engagementLine(st);
     // few or no real (non-Activity-Log) actions: what was on screen fills in
     const ownAction = (a) => /\bactivity log\b/i.test(`${a.target ?? ''} ${a.window ?? ''} ${a.summary ?? ''}`) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(a.url ?? '');
@@ -552,7 +561,8 @@ export function createEngager(host) {
     const screens = (realActions.length < 3 || actions.some(isVmAction)) && host.screens && range?.start && range?.end
       ? pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true }) : [];
     const j = await host.ai.json(SUMMARY_PROMPT, `ACTIONS:\n${lines.join('\n') || '(nothing recorded)'}${eng ? `\n\nENGAGEMENTS: ${eng}` : ''}` +
-      (screens.length ? `\n\nSCREEN TEXT (time [app — window] what was on screen):\n${screens.join('\n---\n')}` : ''));
+      (screens.length ? `\n\nSCREEN TEXT (time [app — window] what was on screen):\n${screens.join('\n---\n')}` : '') +
+      (conv.background.length ? `\n\nBACKGROUND — ${BACKGROUND_LABEL}:\n${conv.background.join('\n')}` : ''));
     const bullets = (Array.isArray(j.bullets) ? j.bullets : []).filter((b) => b && str(b.text, 300)).slice(0, 8)
       .map((b) => ({ ...(b.time && !Number.isNaN(Date.parse(b.time)) ? { time: new Date(b.time).toISOString() } : {}), text: str(b.text, 300) }));
     st.summary = { text: str(j.text, 1200) ?? '', bullets, engagements: eng, model: host.ai.model, generated_at: new Date().toISOString() };

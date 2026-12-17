@@ -135,7 +135,7 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     `status.account.trainingAdmin`. `OIDC_ADMIN_GROUPS` MUST NOT grant it; training admin / identity groups MUST NOT
     become holding groups. Trajectories stay pseudonymous (`op-` / `ts-` HMACs with `TRAINING_PSEUDONYM_KEY`); the
     real sub and session id leave only through `identity=true` (needs `TRAINING_IDENTITY_GROUPS`, audited). Text is
-    redacted at capture (`redact.mjs`, `redactCap` = redact, then cut). Every training route writes an audit line
+    redacted at capture (`redact.mjs`, `redactCap` = redact, then cut). Received messages are kept verbatim in the user's own events by owner decision (2026-12-18); in training they are redacted like all other text. Every training route writes an audit line
     without content; exports stay streamed and bounded (`TRAINING_EXPORT_MAX_BYTES`, 2 per person, at most 2
     trajectories parsed at once); browser requests need `Sec-Fetch-Site` `same-origin`/`none`, writes `X-SP-Viewer: 1`.
 

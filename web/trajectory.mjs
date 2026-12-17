@@ -14,8 +14,12 @@
 //             removed by retention), ocr: [{ text, bbox }] }   one per picture the steps refer to: OCR is stored once
 //   step    { record: "step", step, t (UTC ISO ms), dt_ms (since the previous step; the first: since the start),
 //             dwell_ms (on the app/window the operator was in), observation { frame_before, frame_after (frame
-//             indices), w, h, app, window, url }, action { type, point, bbox, target, role, text, keys, scroll, entered
-//             [, duration_ms for wait] }, thought, confidence, source: "vision-inferred" }
+//             indices), w, h, app, window, url [, incoming, seen] }, action { type, point, bbox, target, role, text, keys,
+//             scroll, entered [, duration_ms for wait] }, thought, confidence, source: "vision-inferred" }
+//             incoming (only when something came in since the previous step): [{ from: person|ai|system, speaker, text,
+//             channel, kind, continues }] what others, an AI assistant or the system said to the operator, each text
+//             REDACTED then capped like all training text (the operator's own events keep it verbatim); seen (only when
+//             there was one): the latest background gist (redacted). Both additive in al-trajectory/1.
 // Idle gaps longer than IDLE_GAP_MS become wait steps. Coordinates are on a 0-1000 grid of the picture.
 // Bounded: MAX_LOOKS looks and MAX_OBS pictures per recording (at add time), MAX_STEPS steps and MAX_BYTES serialised
 // (OCR goes first, then the oldest steps; step numbers are kept; truncated: true). gzip'd asynchronously, gunzip'd with
@@ -26,7 +30,8 @@
 // trajectory and its images (owner decision); retention (RETENTION_TRAINING_*_DAYS) removes them.
 // The real sub and session id are kept server-side on the trajectory's SQLite row only (purge by user, audited identity
 // export) and never in the trajectory or object keys. Text was redacted at capture (redact.mjs); names and e-mail
-// addresses are kept.
+// addresses are kept. What came in (incoming, seen) arrives verbatim from the screen reader and is redacted in look()
+// before it is kept (trainingLook).
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
@@ -44,6 +49,8 @@ export const MAX_STEPS = 20_000;                          // steps in one trajec
 export const MAX_BYTES = 64 * 1024 * 1024;                // one trajectory, serialised, uncompressed
 export const STALE_MS = 24 * 3600_000;                    // a recording row without activity this long is finished
 const MAX_OCR_LINES = 300, MAX_OCR_TEXT = 300, MAX_EPISODES = 50, HEADER_SLACK = 256;
+const MAX_IN_STEP = 40, IN_TEXT = 4000, IN_SPEAKER = 120, IN_CHANNEL = 200, SEEN_GIST = 600;
+const IN_FROM = ['person', 'ai', 'system'], IN_KINDS = ['message', 'reply', 'comment', 'mention', 'reaction'];
 const GUNZIP_MAX = MAX_BYTES + 8 * 1024 * 1024;
 const gzipAsync = promisify(zlib.gzip), gunzipAsync = promisify(zlib.gunzip);
 const SILENT = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} });
@@ -110,6 +117,28 @@ export function ocrLines(tsv, { w = 0, h = 0 } = {}) {
   return out;
 }
 
+// ---------------------------------------------------------------- what came in, for training (redacted)
+// The look as the trainer keeps it: incoming texts, speakers, channels and the seen note redacted, then capped (rule 29);
+// anything else of them dropped. Looks without them (older ones) pass unchanged. Idempotent (redacting twice is a no-op).
+const red = (v, n) => (typeof v === 'string' && v.trim() ? (redactCap(v.trim(), n).trim() || null) : null);
+export function trainingLook(look) {
+  if (!look || typeof look !== 'object') return look;
+  const { incoming, seen, ...rest } = look;
+  const inc = (Array.isArray(incoming) ? incoming.slice(0, MAX_IN_STEP) : []).map((x) => {
+    if (!x || typeof x !== 'object' || !IN_FROM.includes(x.from)) return null;
+    const text = red(x.text, IN_TEXT);
+    if (!text) return null;
+    const o = { from: x.from, text, speaker: red(x.speaker, IN_SPEAKER), channel: red(x.channel, IN_CHANNEL), kind: IN_KINDS.includes(x.kind) ? x.kind : null };
+    for (const k of Object.keys(o)) if (o[k] === null) delete o[k];
+    if (x.continues === true) o.continues = true;
+    return o;
+  }).filter(Boolean);
+  const note = typeof seen === 'string' ? seen : seen && typeof seen === 'object'
+    ? [seen.gist, ...(Array.isArray(seen.items) ? seen.items : [])].filter((v) => typeof v === 'string').join(' · ') : null;
+  const gist = red(note, SEEN_GIST);
+  return { ...rest, ...(inc.length ? { incoming: inc } : {}), ...(gist ? { seen: gist } : {}) };
+}
+
 // ---------------------------------------------------------------- the builder (pure)
 const ms = (t) => Date.parse(t);
 const iso = (t) => new Date(t).toISOString();
@@ -135,17 +164,31 @@ export function buildTrajectory({ session, looks = [], frames = [], meta = {}, i
     const f = pics.get(before) ?? pics.get(after);
     return { frame_before: pic(before), frame_after: pic(after), w: f?.w ?? null, h: f?.h ?? null, app: ctx.app ?? null, window: ctx.window ?? null, url: ctx.url ?? null };
   };
-  const push = (s) => steps.push({ record: 'step', step: steps.length, ...s, source: SOURCE });
+  // what came in (also in looks without actions) waits for the next step, in its observation
+  let inbox = [], seenNote = null;
+  const take = (o) => {
+    if (inbox.length) o.incoming = inbox.slice(-MAX_IN_STEP);
+    if (seenNote) o.seen = seenNote;
+    inbox = []; seenNote = null;
+    return o;
+  };
+  const push = (s) => steps.push({ record: 'step', step: steps.length, ...s, observation: take(s.observation), source: SOURCE });
   const wait = (t, gap) => ({ t: iso(t), dt_ms: gap, dwell_ms: t - ctxSince, observation: obsv(lastObs, lastObs),
     action: { type: 'wait', ...NULL_ACTION, duration_ms: gap }, thought: null, confidence: null });
+  let lastLook = lastT;
   for (const l of sorted) {
     const t = ms(l.time), before = obsOf(l.before), after = obsOf(l.after);
+    lastLook = t;
     const acts = Array.isArray(l.look?.actions) ? l.look.actions : [];
     if (acts.length && t - lastT > IDLE_GAP_MS) {               // an idle gap: a wait on the screen as it was
       if (lastObs === null) lastObs = before ?? after;
       push(wait(t, t - lastT));
       lastT = t;
     }
+    // new in this look's AFTER: goes with its first action (or, without one, the next step)
+    const came = trainingLook({ incoming: l.look?.incoming, seen: l.look?.seen ?? null });   // (stored redacted; again is a no-op)
+    inbox = [...inbox, ...(came.incoming ?? [])].slice(-MAX_IN_STEP);
+    if (came.seen) seenNote = came.seen;
     for (const a of acts) {
       push({ t: iso(t), dt_ms: Math.max(0, t - lastT), dwell_ms: Math.max(0, t - ctxSince), observation: obsv(before ?? after, after),
         action: actionOf(a), thought: a.thought ?? null, confidence: a.confidence ?? l.look?.confidence ?? null });
@@ -158,6 +201,10 @@ export function buildTrajectory({ session, looks = [], frames = [], meta = {}, i
   }
   const end = ms(session.ended_at);
   if (Number.isFinite(end) && steps.length && end - lastT > IDLE_GAP_MS) push(wait(end, end - lastT));
+  else if (steps.length && (inbox.length || seenNote)) {     // what came in after the last action (an answer read): a last wait
+    const t = Math.max(Number.isFinite(end) ? end : lastLook, lastLook, lastT);
+    push(wait(t, t - lastT));
+  }
 
   // bounded: at most maxSteps steps (the oldest go first; numbers are kept)
   let truncated = wasCapped === true, stepsDropped = 0, ocrDropped = false;
@@ -430,7 +477,8 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
       const row = T.meta(session);
       if (!row || row.status !== 'recording') return;
       const ref = (m) => (m && Number.isSafeInteger(m.obs) ? { obs: m.obs } : null);
-      if (!T.addLook(session, { time: l.time, before: ref(l.before), after: ref(l.after), look: l.look, context: l.context ?? null }, maxLooks)) capped(session, 'looks', maxLooks);
+      // what came in is redacted here, before anything of it is kept (SQLite, the trajectory, exports)
+      if (!T.addLook(session, { time: l.time, before: ref(l.before), after: ref(l.after), look: trainingLook(l.look), context: l.context ?? null }, maxLooks)) capped(session, 'looks', maxLooks);
     },
     // After Stop: build, infer (text only), gzip, store, upload. Awaitable (tests); never throws.
     finalize,

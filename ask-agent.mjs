@@ -4,6 +4,7 @@
 // dbSource(db) is that source for backends that keep events themselves (the web container); sessionSource(s) answers
 // from one saved session only (Ask AI while a session is open: never other sessions or live activity in its window).
 import { toActions, cleanScreenText, vmName } from './actions.mjs';
+import { conversationLines, twoSidedOf, BACKGROUND_LABEL } from './session-format.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer
 const MAX_TEXT = 500;         // characters kept per screen-text hit
@@ -20,6 +21,16 @@ export function actionLines(acts, kind = 'all') {
 // Engagements (from engage.mjs) for the model.
 // person: part of a person's name, a conversation (thread), a group chat's name or one of its members.
 // Each line says whether it was a group chat ([group: Ops Team (Alice, Bob)]) or a 1-on-1 ([1-on-1]).
+// my_actions with kind 'all': the conversation two-sided (the user's actions and what came in for them, in time order)
+// and, apart, the low-priority background of what else was on screen. A kind filter is the user's own actions only.
+export const CONTEXT_BUDGET = 24_000;                     // characters of one my_actions answer
+export function timelineLines({ actions = [], received = [], seen = [] }, kind = 'all', { budget = CONTEXT_BUDGET } = {}) {
+  if (kind && kind !== 'all') return actionLines(actions, kind);
+  const { main, background } = conversationLines({ actions, received, seen }, { budget, maxLines: 200, perMessage: 600,
+    time: fmtTime, action: (a) => `${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}` });
+  return { count: actions.length + received.length, received: received.length, shown: main.length, actions: main,
+    ...(background.length ? { background_label: BACKGROUND_LABEL, background } : {}) };
+}
 export function engagementLines({ people = [], engagements = [] }, person = '') {
   const byId = new Map(people.map((p) => [p.id, p]));
   const want = String(person ?? '').trim().toLowerCase();
@@ -54,7 +65,8 @@ export function dbSource(db, { engagementsNow = async () => ({ people: [], engag
     // order: a long window that hits the cap loses its oldest activity, never the latest.
     async actions({ minutes_ago = 120, kind = 'all' }) {
       const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { newestFirst: true, limit: 50_000, filter: (e) => e.kind !== 'screen' });
-      return actionLines(toActions(list.reverse()), kind);
+      const chron = list.reverse(), two = twoSidedOf(chron);
+      return timelineLines({ actions: toActions(chron), received: two.received ?? [], seen: two.seen ?? [] }, kind);
     },
     // every word must appear in the text, window title, app, address or VM name
     async screenText({ query = '', minutes_ago = 120, limit = 15 }) {
@@ -76,7 +88,7 @@ export function dbSource(db, { engagementsNow = async () => ({ people: [], engag
 export function sessionSource(s, { actions = s?.actions ?? [] } = {}) {
   const caps = (s?.captures ?? []).filter((c) => c && c.text);
   return {
-    async actions({ kind = 'all' } = {}) { return actionLines(actions, kind); },
+    async actions({ kind = 'all' } = {}) { return timelineLines({ actions, received: s?.received ?? [], seen: s?.seen ?? [] }, kind); },
     async screenText({ query = '', limit = 15 } = {}) {
       const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
       const hay = (c) => [c.text, c.window, c.app, c.url, c.in_vm].filter(Boolean).join(' ').toLowerCase();
@@ -89,9 +101,11 @@ export function sessionSource(s, { actions = s?.actions ?? [] } = {}) {
 
 const TOOL_DEFS = [
   { type: 'function', function: { name: 'my_actions',
-    description: 'The user\'s own actions in time order: apps, windows and sites they switched to, pages they viewed, what they typed, ' +
-      'clicks, copy/paste, and AI chat messages. Each line has a local time, app and a one-line summary. Best source for ' +
-      '"what did I do / work on", "what did I search for", "which sites".',
+    description: 'The conversation in time order, both sides: the user\'s own actions ("you (App): …": apps, windows and sites they ' +
+      'switched to, pages viewed, what they typed and sent, clicks, copy/paste) and what came in for them ("Bob Smith → you (chat): …" ' +
+      'from a person, "ChatGPT (ai) → you: …" from an AI assistant, "system (…): …" for dialogs, alerts and command output). ' +
+      '"background" (when present) is what else was on screen, not aimed at the user: low priority. Best source for ' +
+      '"what did I do / work on", "what did Bob say", "what did the AI answer", "which sites".',
     parameters: { type: 'object', properties: {
       minutes_ago: { type: 'integer', description: 'Cover the last N minutes (default 120).' },
       kind: { type: 'string', enum: ['all', 'typed', 'navigated', 'viewed', 'clicked', 'switched_app'], description: 'Optional filter. Default all.' } } } } },
@@ -119,7 +133,10 @@ export function createAskAgent({ ai, source, scope = '' }) {
     const t0 = Date.now();
     const messages = [
       { role: 'system', content: 'You answer questions about what the user did on their computer, using the tools. Prefer my_actions for ' +
-        'things the user did, my_engagements for people they talked to or posted to, and search_screen_text for what was on screen. ' +
+        'things the user did and what was said to them, my_engagements for people they talked to or posted to, and search_screen_text for what was on screen. ' +
+        'In my_actions, "you" lines are the user\'s own actions; "X → you" lines are messages others (people, an AI assistant) sent the user ' +
+        'and "system (…)" lines are dialogs, alerts or command output shown to them: never present those as the user\'s own words. ' +
+        'The background block is what else was on screen, not aimed at the user: use it only when nothing else answers. ' +
         'Current local time: ' + new Date().toString() + '. Always call a tool before answering; never invent activity. Cite local ' +
         'times and apps for every claim. If nothing relevant is found, say so. Be brief.' + (scope ? ' ' + scope : '') },
       { role: 'user', content: question },

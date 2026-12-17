@@ -170,7 +170,7 @@ export function createAiService(host) {
           const acts = await host.actionsOf(s);
           if (rescan) st.engage.cursor = null;
           if (what !== 'summary') await e.pass(st, acts, { source: 'ai_final', final: true, rescan, range: spanOf(s), sessionId: s.id });
-          await e.summarise(st, acts, { range: spanOf(s) });
+          await e.summarise(st, acts, { range: spanOf(s), received: s.received ?? [], seen: s.seen ?? [] });
         });
         building.delete(id);
       } catch (err) {

@@ -20,7 +20,7 @@
 //   aiDefaults, featureOpts   optional, passed to ai-service.mjs
 // AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs.
 import { toActions } from './actions.mjs';
-import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable } from './session-format.mjs';
+import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable, twoSidedOf } from './session-format.mjs';
 import { createAiService, withProcessing } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
 import { platformKeys, isOwnScreen, isOwnFrame, OWN_PLATFORM } from './engage.mjs';
@@ -89,6 +89,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   async function fill(s, end) {
     const { list } = await db.range(s.started_at, end, { newestFirst: false, limit: 200_000 });
     s.actions = toActions(list);
+    // what came in for the user and what else was seen (two-sided capture): kept on the session, verbatim (session-format.mjs)
+    const two = twoSidedOf(list);
+    if (two.received) s.received = two.received; else delete s.received;
+    if (two.seen) s.seen = two.seen; else delete s.seen;
     if (s.screenshots) {
       s.captures = [];
       let bytes = 0;
@@ -133,6 +137,9 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (!s?.ended_at || s.imported || !(await isOwn(id))) return s ?? null;
     const fresh = await fill({ started_at: s.started_at, screenshots: s.screenshots, _sizes: new Map() }, s.ended_at);
     if (fresh.actions.length >= (s.actions?.length ?? 0)) { s.actions = fresh.actions; s.count = fresh.actions.length; }
+    // (never destructive either: pruned activity leaves what the session already holds)
+    if ((fresh.received?.length ?? 0) >= (s.received?.length ?? 0) && fresh.received) s.received = fresh.received;
+    if ((fresh.seen?.length ?? 0) >= (s.seen?.length ?? 0) && fresh.seen) s.seen = fresh.seen;
     if (s.screenshots) {
       const byFrame = new Map((s.captures ?? []).map((c) => [c.frame, c]));
       let added = 0;

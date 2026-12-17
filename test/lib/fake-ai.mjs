@@ -42,7 +42,7 @@ export function fakeAnswer(system, user) {
 // to script what a vision model sees; without it a look answers {} (nothing seen).
 export function startFakeAi(port = 0, { look = null } = {}) {
   let looks = 0;
-  const calls = [];
+  const calls = [], requests = [];          // requests: every chat request's system prompt and user content (first 500)
   const server = http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.url === '/v1/models') return send(200, { object: 'list', data: ['fake-model', 'fake-vision', 'qwen3:8b', 'llama-3.3-70b-instruct'].map((id) => ({ id, object: 'model' })) });
@@ -50,11 +50,12 @@ export function startFakeAi(port = 0, { look = null } = {}) {
       let b = ''; for await (const c of req) b += c;
       const j = JSON.parse(b), sys = j.messages.find((m) => m.role === 'system')?.content ?? '', user = j.messages.find((m) => m.role === 'user')?.content;
       calls.push(sys.slice(0, 40));
+      if (requests.length < 500) requests.push({ system: sys, user: typeof user === 'string' ? user : JSON.stringify(user ?? null), tools: !!j.tools });
       if (j.tools) return send(200, { choices: [{ message: { role: 'assistant', content: 'You messaged Bob Smith.' } }] });   // Ask AI
       if (look && /^You watch screenshots/.test(sys)) return send(200, { choices: [{ message: { role: 'assistant', content: JSON.stringify(look(++looks, sys) ?? {}) } }] });
       return send(200, { choices: [{ message: { role: 'assistant', content: JSON.stringify(fakeAnswer(sys, user)) } }] });
     }
     send(404, { error: 'not found' });
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/v1`, calls, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/v1`, calls, requests, close: () => server.close() })));
 }
