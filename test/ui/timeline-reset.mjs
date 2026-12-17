@@ -221,6 +221,29 @@ try {
     ok(left, 'C. the other browser leaves it: no rows, strips or drawer of it remain');
   }
 
+  // ======================================================================= D. event kinds from two-sided capture (neutral for now)
+  {
+    const r = await p.evaluate(() => {
+      const t = (s) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
+      resetTimeline();
+      ingest([
+        { id: 'tsd-1', time: t(1), kind: 'input', action: 'text', app: 'Chrome', window: 'Chat', text: 'are you there?', entered: true },
+        { id: 'tsd-2', time: t(2), kind: 'received', from: 'person', speaker: 'Bob Smith', channel: 'Bob Smith', text: 'Yes, here', app: 'Chrome', window: 'Chat' },
+        { id: 'tsd-3', time: t(3), kind: 'received', from: 'ai', speaker: 'Copilot', text: 'Partial ans', app: 'Chrome', window: 'Chat' },
+        { id: 'tsd-4', time: t(4), kind: 'seen', gist: 'A feed', items: ['x'], app: 'Chrome', window: 'Chat' },
+        { id: 'tsd-5', time: t(5), kind: 'hologram', app: 'Chrome', window: 'Chat', element: 'Not a click' },
+      ]);
+      ingest([{ id: 'tsd-6', time: t(6), kind: 'received', from: 'ai', speaker: 'Copilot', text: 'Partial answer, now complete.', app: 'Chrome', window: 'Chat', replaces: 'tsd-3', first_seen: t(3) }]);
+      render();
+      const text = $('#timeline').innerText;
+      const out = { text, bob: /Bob Smith wrote/.test(text) && /Yes, here/.test(text), ai: (text.match(/Copilot wrote/g) ?? []).length, partial: S.events.has('tsd-3'),
+        fakeClick: /Not a click|Clicked/.test(text), seen: /A feed/.test(text) };
+      resetTimeline(); loadInitial();
+      return out;
+    });
+    ok(r.bob && r.ai === 1 && !r.partial && !r.fakeClick && !r.seen, `D. received messages show neutrally; a grown AI answer is one row; seen and unknown kinds never render as clicks ${JSON.stringify({ ...r, text: undefined })}`);
+  }
+
   ok(!errors.length, `no page or console errors (${errors.join(' | ')})`);
 } catch (e) {
   ok(false, `crashed: ${e.stack ?? e.message}`);

@@ -28,7 +28,9 @@ import { platformKeys, isOwnScreen, isOwnFrame, OWN_PLATFORM } from './engage.mj
 export const STATE_DEFAULTS = { recording: false, only: [], saved: [], typing: false, screenshots: false, current: null };
 
 let seq = 0;
-export const newEventId = () => `${Date.now().toString(36)}-${(seq++ % 1296).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+// (time, id) orders the feed: within one millisecond the 2-character counter keeps the order the events were written in
+// (what the screen reader saw the user do, then what came in, then what was seen)
+export const newEventId = () => `${Date.now().toString(36)}-${(seq++ % 1296).toString(36).padStart(2, '0')}-${Math.random().toString(36).slice(2, 6)}`;
 
 const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export const json = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR, ...headers } });

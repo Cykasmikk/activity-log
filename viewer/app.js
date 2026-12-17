@@ -238,6 +238,7 @@ function ingest(list) {
   let added = 0;
   for (const ev of list) {
     if (S.events.has(ev.id)) continue;
+    if (typeof ev.replaces === 'string') S.events.delete(ev.replaces);   // an AI answer / terminal output that grew: one row
     S.events.set(ev.id, ev); added++;
     if (ev.kind === 'input' && /^(text|key|keypress|keyboard|type|typing|text_input|clipboard|copy|paste)$/i.test(ev.action || '')) S.sawTyping = true;
     if (!S.newest || ms(ev.time) > ms(S.newest)) S.newest = ev.time;
@@ -859,6 +860,8 @@ $('#editBtn').addEventListener('click', () => openPicker('edit'));
 function classify(ev) {
   if (ev.kind === 'screen') return 'saw';
   if (ev.kind === 'audio') return ev.direction === 'heard' ? 'heard' : 'said';
+  if (ev.kind === 'received') return 'in';                           // what came in for the user (two-sided capture)
+  if (ev.kind && ev.kind !== 'input') return 'skip';                // a kind this view doesn't show (yet): never a fake click
   const a = (ev.action || '').toLowerCase();
   if (a === 'app_switch') return 'switch';
   if (a === 'ai_message') return ev.role === 'assistant' ? 'reply' : 'typed';
@@ -870,7 +873,7 @@ function classify(ev) {
   if (/^(text|key|keypress|keyboard|type|typing|text_input)$/.test(a)) return 'typed';
   return 'act';
 }
-const KIND_OF = { saw: 'saw', reply: 'saw', said: 'voice', heard: 'voice', typed: 'typed', clip: 'typed', nav: 'nav', act: 'act', switch: 'nav' };
+const KIND_OF = { saw: 'saw', reply: 'saw', in: 'saw', said: 'voice', heard: 'voice', typed: 'typed', clip: 'typed', nav: 'nav', act: 'act', switch: 'nav' };
 
 function buildSessions(events) {
   const chron = [...events].sort((a, b) => ms(a.time) - ms(b.time));
@@ -896,7 +899,7 @@ function buildRows(session) {
   for (const ev of session.events) {
     const type = classify(ev), t = ms(ev.time), last = rows[rows.length - 1];
     const win = winName(ev.window, ev.app);
-    if (type === 'switch') continue;                                   // the session header already says it
+    if (type === 'switch' || type === 'skip') continue;                // the session header already says it / not shown here
     if (type === 'nav') {
       if (!win || win === lastWindow) continue;
       lastWindow = win;
@@ -929,7 +932,7 @@ function buildRows(session) {
       }
       rows.push({ type, t, tEnd: t, ev, text: ev.text }); continue;
     }
-    if (type === 'reply') { if (ev.text) rows.push({ type, t, ev }); continue; }
+    if (type === 'reply' || type === 'in') { if (ev.text) rows.push({ type, t, ev }); continue; }
     if (type === 'typed' || type === 'clip') {
       if (ev.text && ev.text === lastTyped) continue;
       lastTyped = ev.text;
@@ -998,6 +1001,11 @@ function rowEl(r, needle) {
     }
     case 'reply':
       ic = 'sparkle'; body = [h('span', { class: 'v' }, `${appName(ev.app)} replied`), quote(ev.text)]; break;
+    case 'in':                                       // (neutral for now: the received-message design comes later)
+      ic = ev.from === 'ai' ? 'sparkle' : ev.from === 'system' ? 'alert' : 'inbox';
+      body = [h('span', { class: 'v' }, `${ev.speaker || (ev.from === 'ai' ? 'AI' : ev.from === 'system' ? appName(ev.app) : 'Someone')} wrote`),
+        ev.channel ? h('span', { class: 'x' }, `in ${truncate(ev.channel, 60)}`) : '', quote(ev.text)];
+      break;
     case 'said':
       ic = 'mic'; body = [h('span', { class: 'v' }, ev.speaker ? `${ev.speaker} said` : 'You said'), quote(r.text)]; break;
     case 'heard':

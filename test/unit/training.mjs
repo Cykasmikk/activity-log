@@ -230,7 +230,7 @@ try {
     });
     const [w1, t3] = validateLook({ actions: [{ type: 'wait', confidence: 1.5, thought: 42 },
       { type: 'type', target: 'Notes', text: `my key ${'eyJ' + b64url({ a: 1 }).slice(3)}.${b64url({ s: rnd(6) })}.${crypto.randomBytes(20).toString('base64url')}` }] }).actions;
-    ok(v.app === 'Chrome' && v.window.length === 160 && v.vm === null && v.confidence === 0.8 && JSON.stringify(Object.keys(v).sort()) === '["actions","app","confidence","url","vm","window"]',
+    ok(v.app === 'Chrome' && v.window.length === 160 && v.vm === null && v.confidence === 0.8 && JSON.stringify(Object.keys(v).sort()) === '["actions","app","confidence","incoming","seen","url","vm","window"]',
       'vision: top-level fields trimmed, capped, "null" read as null, unknown keys dropped');
     ok(v.url === 'https://mail.corp.internal/inbox?token=[redacted:url_param]&folder=2', `vision: URLs are redacted (${v.url})`);
     const [c1, c2, c3, c4, t1, t2, k1, h1, s1, s2, s3] = v.actions;

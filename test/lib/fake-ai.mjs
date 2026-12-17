@@ -38,7 +38,10 @@ export function fakeAnswer(system, user) {
   return {};
 }
 
-export function startFakeAi(port = 0) {
+// look: optional (n, system) => answer for the screen reader's n-th look (1-based; vision prompt "You watch screenshots"),
+// to script what a vision model sees; without it a look answers {} (nothing seen).
+export function startFakeAi(port = 0, { look = null } = {}) {
+  let looks = 0;
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -48,6 +51,7 @@ export function startFakeAi(port = 0) {
       const j = JSON.parse(b), sys = j.messages.find((m) => m.role === 'system')?.content ?? '', user = j.messages.find((m) => m.role === 'user')?.content;
       calls.push(sys.slice(0, 40));
       if (j.tools) return send(200, { choices: [{ message: { role: 'assistant', content: 'You messaged Bob Smith.' } }] });   // Ask AI
+      if (look && /^You watch screenshots/.test(sys)) return send(200, { choices: [{ message: { role: 'assistant', content: JSON.stringify(look(++looks, sys) ?? {}) } }] });
       return send(200, { choices: [{ message: { role: 'assistant', content: JSON.stringify(fakeAnswer(sys, user)) } }] });
     }
     send(404, { error: 'not found' });

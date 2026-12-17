@@ -13,12 +13,13 @@
 // what doesn't validate is dropped, never trusted. The user's events are made from the validated look exactly as
 // before and never carry the training-only fields; the whole validated look goes to onLook (the trainer).
 import { redactCap } from '../redact.mjs';
+import { newEventId } from '../event-api.mjs';
 
 const SETTLE_MS = 3000;          // screen unchanged this long = a step finished
 const MAX_WAIT_MS = 20_000;      // constantly changing (video, scrolling): look anyway
 const SECRET = /pass(word|code|phrase)?|pwd|\bpin\b|one[- ]?time|otp|2fa|mfa|verification|security code|cvv|cvc|secret|api[ _-]?key|token/i;
 
-const PROMPT = `You watch screenshots of a computer that an analyst shared, and log what THEY did, for their own work notes.
+const PROMPT = `You watch screenshots of a computer that an analyst shared, and log what THEY did, and what came in for them, for their own work notes.
 You get the screen BEFORE and AFTER a change (or one screenshot for the first look).
 The shared picture may be one app, a browser tab, a whole desktop, or a virtual machine window with its own apps inside: name the app the user is working in (inside the VM if it is one).
 Virtual machines and remote desktops (VMware, VirtualBox, Hyper-V / Virtual Machine Connection, Remote Desktop / RDP, QEMU/KVM, virt-viewer,
@@ -47,6 +48,14 @@ Reply with JSON only:
                "scroll": {"dx": 0, "dy": 300} if a scroll is visible (pixels, down/right positive),
                "thought": "one short reason the user did this",
                "confidence": 0.0-1.0 } ],
+ "incoming": [ {"from": "person|ai|system",
+                "speaker": "who wrote it, as shown: a person's name (e.g. \"Bob Smith\"), the AI assistant (e.g. \"ChatGPT\", \"Copilot\"), or for system the app or tool (e.g. \"Windows Security\", \"Outlook\", \"bash\")",
+                "text": "the COMPLETE text exactly as shown, word for word",
+                "channel": "the conversation, group, channel, thread, mailbox or window it is in, as shown (full group or channel name)",
+                "kind": "message|reply|comment|mention|reaction (reply/comment/mention/reaction: aimed at the user's own post or name)",
+                "confidence": 0.0-1.0 } ],
+ "seen": {"gist": "1-3 sentences on what else the screen showed (background, not aimed at the user)",
+          "items": ["up to 10 key items: headlines, result titles, ticket fields, feed posts as 'Author: text'"]} or null,
  "confidence": 0.0-1.0}
 Leave out any field you can't see (no guessed coordinates).
 Rules: list only what the user evidently did between BEFORE and AFTER, in order; [] if nothing (e.g. a page just loaded or a video played).
@@ -55,7 +64,16 @@ When a message is sent (entered: true), or a new chat bubble appears in AFTER, g
 word, never only the part added since BEFORE. Sent messages often sit in coloured or dark chat bubbles with white or light text:
 read the text inside the bubble carefully.
 Never copy text from password, PIN or one-time-code fields: use "text": "[hidden]".
-Do not describe what is on screen, only the user's actions. Be literal; do not guess beyond the pictures.`;
+"actions" are ONLY the user's own actions. What OTHERS said to the user goes in "incoming", never in "actions":
+- person: a chat or email message from someone else; in a group chat or channel, one item per message with its own sender.
+- ai: an AI assistant's answer, as complete as it is visible (if it is still being written, give what is shown so far).
+- system: a dialog, alert, error or confirmation banner, toast or notification, or the output of a terminal command the user ran
+  (only output of a command they ran, the newest part if it is long).
+List in "incoming" only what is NEW in AFTER (not already in BEFORE); [] if nothing came in. Never put the user's own sent messages or
+typing in "incoming". Copy incoming text verbatim (no summary, no correction); from password, PIN or one-time-code fields: "[hidden]".
+Other people's feed posts, articles, search results and anything not addressed to the user go in "seen", not "incoming"; "seen" is a
+short background note (null if nothing worth noting).
+Do not describe the screen in "actions". Be literal; do not guess beyond the pictures.`;
 
 // Settled pictures wait in a first-in-first-out queue while the model looks at earlier ones: a large vision
 // model takes ~30 s a look, far longer than a person stays on a page, and keeping only the newest picture
@@ -161,21 +179,128 @@ function action(a) {
   return out;
 }
 // The model's whole answer, validated: { app, window, url, vm, confidence, actions }. Garbage gives an empty look.
+// ---- what came in for the user (incoming) and what else was on screen (seen)
+// Incoming text is kept VERBATIM in the user's own events (owner decision: their record of what was said to them): it is
+// type-checked, stripped of control characters and length-capped, never redacted here. It never reaches the training
+// trajectory from here (the reader hands the trainer a look without it). Seen notes are screen content, redacted like OCR.
+export const INCOMING_FROM = Object.freeze(['person', 'ai', 'system']);
+export const INCOMING_KINDS = Object.freeze(['message', 'reply', 'comment', 'mention', 'reaction']);
+const FROM_ALIAS = { assistant: 'ai', bot: 'ai', chatbot: 'ai', human: 'person', contact: 'person', notification: 'system', dialog: 'system', terminal: 'system', app: 'system', os: 'system' };
+export const INCOMING_CAPS = Object.freeze({ items: 20, text: 4000, speaker: 120, channel: 200 });
+export const SEEN_CAPS = Object.freeze({ gist: 600, items: 10, item: 240, total: 1500 });
+const SELF = /^(you|me|myself|me \(you\)|you \(me\)|i|user|the user|analyst)$/i;
+const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;   // keeps \t \n \r
+// verbatim: control characters out, outer blank lines trimmed, capped (tail: the newest part of terminal output)
+function verbatim(v, n, { tail = false } = {}) {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/^\s*\n|\s+$/g, '').replace(/^[ \t]+(?=\S)/, (m) => (tail ? m : ''));
+  if (!t.trim() || NULLISH.test(t.trim())) return null;
+  if (t.length <= n) return t;
+  return tail ? t.slice(-n) : t.slice(0, n);
+}
+const label = (v, n) => { const t = verbatim(v, n * 2); return t ? t.replace(/\s+/g, ' ').trim().slice(0, n) || null : null; };
+export const normText = (t) => String(t ?? '').toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/[\s.…▌▍█|_]+$/u, '').trim();
+function incomingItem(x) {
+  if (!plain(x)) return null;
+  const rawFrom = String(x.from ?? '').trim().toLowerCase();
+  const from = INCOMING_FROM.includes(rawFrom) ? rawFrom : FROM_ALIAS[rawFrom];
+  if (!from) return null;
+  const hidden = /^\[?hidden\]?$/i.test(String(x.text ?? '').trim());
+  const text = hidden ? '[hidden]' : verbatim(x.text, INCOMING_CAPS.text, { tail: from === 'system' });
+  if (!text) return null;
+  const speaker = label(x.speaker, INCOMING_CAPS.speaker);
+  if (speaker && SELF.test(speaker)) return null;                 // the user's own message is an action, never incoming
+  const out = { from, text };
+  if (speaker) out.speaker = speaker;
+  const channel = label(x.channel, INCOMING_CAPS.channel);
+  if (channel) out.channel = channel;
+  const kind = String(x.kind ?? '').trim().toLowerCase();
+  if (INCOMING_KINDS.includes(kind)) out.kind = kind;
+  const c = unit(x.confidence);
+  if (c !== null) out.confidence = c;
+  return out;
+}
+function incoming(v, actions) {
+  if (!Array.isArray(v)) return [];
+  // what the user typed and sent in this look is theirs, even if the model also lists it as incoming
+  const sent = new Set(actions.filter((a) => a.type === 'type' && a.text && a.text !== '[redacted]').map((a) => normText(a.text)));
+  const out = [], keys = new Set();
+  for (const x of v.slice(0, INCOMING_CAPS.items * 3)) {
+    const it = incomingItem(x);
+    if (!it || (it.confidence !== undefined && it.confidence < 0.3) || sent.has(normText(it.text))) continue;
+    const k = `${normText(it.channel)}\u0000${normText(it.speaker)}\u0000${normText(it.text)}`;
+    if (keys.has(k)) continue;
+    keys.add(k); out.push(it);
+    if (out.length >= INCOMING_CAPS.items) break;
+  }
+  return out;
+}
+function seen(v) {
+  const o = typeof v === 'string' ? { gist: v } : v;
+  if (!plain(o)) return null;
+  const gist = safe(o.gist, SEEN_CAPS.gist);
+  let left = SEEN_CAPS.total - (gist?.length ?? 0);
+  const items = [];
+  for (const x of Array.isArray(o.items) ? o.items.slice(0, SEEN_CAPS.items * 3) : []) {
+    if (items.length >= SEEN_CAPS.items || left <= 0) break;
+    const t = typeof x === 'string' ? safe(x, Math.min(SEEN_CAPS.item, left)) : null;
+    if (!t) continue;
+    items.push(t); left -= t.length;
+  }
+  return gist || items.length ? { ...(gist ? { gist } : {}), items } : null;
+}
+
 export function validateLook(d) {
   const o = plain(d) ? d : {};
+  const actions = (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).map(action).filter(Boolean);
   return {
     app: safe(o.app, 60), window: safe(o.window, 160), url: safe(o.url, 300), vm: safe(o.vm, 80), confidence: unit(o.confidence),
-    actions: (Array.isArray(o.actions) ? o.actions.slice(0, MAX_ACTIONS) : []).map(action).filter(Boolean),
+    actions, incoming: incoming(o.incoming, actions), seen: seen(o.seen),
   };
 }
 
-export function createScreenReader({ ai, record, relabel = null, onLook = null, log = console, settleMs = SETTLE_MS, maxWaitMs = MAX_WAIT_MS, maxQueue = MAX_QUEUE }) {
+// What came in, across looks (one recording of one person: the reader is per runtime): a message on screen for 50 looks
+// is logged once; an AI answer that streams in or scrolls over several looks, and terminal output that grows, stay
+// ONE event, updated in place. Bounded; emptied when a recording starts (reset) and when its session is deleted (forget).
+const HEARD_MAX = 2000, THREADS_MAX = 200, JOIN_MIN = 12;
+function createHeard() {
+  const keys = new Map();               // channel|speaker|text -> true (insertion order = age)
+  const last = new Map();               // from|channel|speaker -> the last ai / system event (to join growth into)
+  let seenGist = null;
+  const cap = (m, n) => { while (m.size > n) m.delete(m.keys().next().value); };
+  const keyOf = (it, text = it.text) => `${normText(it.channel)}\u0000${normText(it.speaker)}\u0000${normText(text)}`;
+  return {
+    has: (it) => keys.has(keyOf(it)),
+    add(it, text) { const k = keyOf(it, text); keys.delete(k); keys.set(k, true); cap(keys, HEARD_MAX); },
+    thread: (it) => last.get(`${it.from}\u0000${normText(it.channel)}\u0000${normText(it.speaker)}`),
+    setThread(it, ev) { const k = `${it.from}\u0000${normText(it.channel)}\u0000${normText(it.speaker)}`; last.delete(k); last.set(k, ev); cap(last, THREADS_MAX); },
+    seenAgain(g) { const n = normText(g); if (n && n === seenGist) return true; seenGist = n; return false; },
+    clear() { keys.clear(); last.clear(); seenGist = null; },
+  };
+}
+// prev and next, one message seen over several looks: next = prev grown (streamed), prev + more (scrolled, overlapping),
+// or a part of prev (already logged). Returns the joined text, prev itself (nothing new), or null (another message).
+export function joinGrowth(prev, next, cap = INCOMING_CAPS.text, { tail = false } = {}) {
+  const p = normText(prev), n = normText(next);
+  if (!p || !n) return null;
+  const fit = (t) => (t.length <= cap ? t : tail ? t.slice(-cap) : t.slice(0, cap));
+  if (n.startsWith(p)) return fit(next);
+  if (p.includes(n)) return prev;
+  for (let k = Math.min(prev.length, next.length) - 1; k >= JOIN_MIN; k--) {     // prev's end is next's start
+    if (prev.endsWith(next.slice(0, k))) return fit(prev + next.slice(k));
+  }
+  return null;
+}
+
+export function createScreenReader({ ai, record, relabel = null, onLook = null, log = console, settleMs = SETTLE_MS, maxWaitMs = MAX_WAIT_MS, maxQueue = MAX_QUEUE, newId = newEventId, drop = null }) {
   let pending = null, firstPendingAt = 0, timer = null;
   let settled = null;                 // last picture the model has looked at
   let current = { app: null, window: null, url: null, vm: null };
   let gen = 0;                        // bumped by reset(): answers that arrive for an earlier session are thrown away
+  let sessionId = null;               // the recording what was heard belongs to
+  const heard = createHeard();
   let queue = [], working = false, draining = false, waiters = [];
-  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0, committed: 0 };
+  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0, committed: 0, received: 0, joined: 0 };
 
   const dataUrl = (buf) => `data:image/jpeg;base64,${buf.toString('base64')}`;
   async function look(before, after) {
@@ -227,6 +352,37 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
 
   // One look at a time, through the queue in order: each look compares the picture the model saw last
   // with the next one, so the log follows every page the user went to.
+  // What came in this look, as events after its actions (new ones; growth of an AI answer or terminal output replaces
+  // the event it continues), then the look's seen note. Each is { ev, update } in the order to write.
+  function heardEvents(d, time) {
+    const out = [];
+    const where = { app: current.app ?? 'Shared screen', ...(current.window ? { window: current.window } : {}), ...(current.url ? { url: current.url } : {}), ...(current.vm ? { in_vm: current.vm } : {}) };
+    for (const it of d.incoming) {
+      if (heard.has(it)) continue;
+      if (it.from !== 'person') {                       // ai answers and terminal output grow over looks: join them
+        const prev = heard.thread(it);
+        const joined = prev ? joinGrowth(prev.text, it.text, INCOMING_CAPS.text, { tail: it.from === 'system' }) : null;
+        if (joined === prev?.text) { heard.add(it); continue; }          // a part of what is already logged
+        if (joined) {
+          // ONE event, as complete as it is now: written afresh at this look (after its actions, and found by a feed
+          // reading what is newer), replacing the shorter one (replaces: its id; first_seen: when it began)
+          const ev = { ...prev, id: newId(), time, text: joined, first_seen: prev.first_seen ?? prev.time, replaces: prev.id };
+          heard.add(it); heard.add(it, joined); heard.setThread(it, ev);
+          out.push({ ev, update: true }); continue;
+        }
+      }
+      const ev = { id: newId(), time, kind: 'received', from: it.from, text: it.text, ...(it.speaker ? { speaker: it.speaker } : {}),
+        ...(it.channel ? { channel: it.channel } : {}), ...(it.kind ? { message_kind: it.kind } : {}), ...where };
+      heard.add(it);
+      if (it.from !== 'person') heard.setThread(it, ev);
+      out.push({ ev, update: false });
+    }
+    if (d.seen && !heard.seenAgain(`${d.seen.gist ?? ''}\u0000${d.seen.items.join('\u0000')}`)) {
+      out.push({ ev: { id: newId(), time, kind: 'seen', ...(d.seen.gist ? { gist: d.seen.gist } : {}), items: d.seen.items, ...where }, update: false });
+    }
+    return out;
+  }
+
   function enqueue(f) {
     queue.push(f);
     while (queue.length > Math.max(2, maxQueue)) {
@@ -255,12 +411,22 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
         stats.looks++;
         if (d.confidence !== null && d.confidence < 0.3) continue;
         const evs = toEvents(d, after.time, after.title);
-        for (const e of evs) { if (g !== gen) break; await record(e); }
+        for (const e of evs) { if (g !== gen) break; await record({ id: newId(), ...e }); }   // (ids ascend: actions, then what came in)
+        if (g === gen) {
+          for (const { ev, update } of heardEvents(d, after.time)) {
+            if (g !== gen) break;
+            await record(ev);                          // (the store drops it if its session's window was deleted meanwhile)
+            if (update && drop) await drop(ev.replaces);
+            if (ev.kind === 'received') update ? stats.joined++ : stats.received++;
+          }
+        }
         if (g === gen && relabel && current.app) await relabel(before?.time ?? null, after.time, { app: current.app, window: current.window, url: current.url, vm: current.vm }).catch(() => {});
         stats.actions += evs.filter((e) => e.action === 'text' || e.action === 'click').length;
         if (g === gen && onLook) {
           try {
-            await onLook({ time: after.time, before: before?.meta ?? null, after: after.meta ?? null, look: d,
+            // the trainer gets the user's actions only: incoming and seen stay out of the trajectory (redacted in slice 3)
+            const { incoming: _in, seen: _seen, ...look } = d;
+            await onLook({ time: after.time, before: before?.meta ?? null, after: after.meta ?? null, look,
               context: { app: current.app, window: current.window, url: current.url, vm: current.vm } });
           } catch (e) { log.warn('screen reader: the training look could not be kept', { err: e?.name }); }
         }
@@ -304,11 +470,15 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
       draining = true;
       return new Promise((r) => waiters.push(r));
     },
-    reset() {
+    // a new recording (its session id): nothing heard in the last one carries over
+    reset(id = null) {
       gen++;
       clearTimeout(timer); timer = null; pending = null; queue = []; settled = null; current = { app: null, window: null, url: null, vm: null };
+      heard.clear(); sessionId = id;
       draining = false; release();
     },
+    // a session was deleted (or is finished with): what was heard in it is dropped, so nothing of it is joined into later
+    forget(id) { if (id && id === sessionId) heard.clear(); },
     stats: () => ({ ...stats, waiting: queue.length > 0 || !!pending, queued: queue.length + (pending ? 1 : 0), draining }),
     idle: () => (working ? new Promise((r) => waiters.push(r)) : Promise.resolve()),
   };

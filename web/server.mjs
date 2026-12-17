@@ -192,6 +192,7 @@ export async function startServer(cfg, {
     if (type === 'deleted') {
       const ownerRt = info?.window?.owner ? (multiUser ? tenants.get(info.window.owner) : localRuntime) : null;
       ownerRt?.events.forgetSession(id, info.window);
+      ownerRt?.vision?.forget(id);                                   // what its screen reader heard in it, so nothing is joined to it
       if (info?.audience) hub.publish('session.deleted', { id }, info.audience);
       return;
     }
@@ -277,6 +278,7 @@ export async function startServer(cfg, {
     const vision = cfg.ai.vision ? createScreenReader({
       ai: () => events.ai(),
       record: (e) => proxyDb.put('events', { id: newEventId(), ...e }),
+      drop: (id) => proxyDb.del('events', id),                      // the shorter copy of an AI answer / terminal output that grew
       log: apiLog,
       // every validated look, with the pictures it compared, goes to the training trajectory of their session
       onLook: (l) => training.look(l.after?.session ?? l.before?.session ?? null, l),
@@ -330,14 +332,14 @@ export async function startServer(cfg, {
       recorder: {
         name: 'web-container',
         async started(st) {
-          lastBeat = Date.now(); shown = null; vision?.reset();
+          lastBeat = Date.now(); shown = null; vision?.reset(st?.current ?? null);
           const s = training.enabled && st?.current ? await proxyDb.get('sessions', st.current) : null;
           if (s) await training.begin({ session: s.id, startedAt: s.started_at, sub: sub ?? 'local', name: actor?.name ?? null, holdingGroups: actor?.holdingGroups ?? [] }).catch((e) => apiLog.warn('training trajectory not started', { err: e?.message }));
         },
         async stopped() { shown = null; },
         // after Stop, once the screen reader has read the last pictures: the trajectory, with the stop-time inference.
         // Detached and tracked (training.settled()): the session's finishing chain never waits for the inference or uploads.
-        async finished(id, { ended_at: endedAt = null } = {}) { if (training.enabled) training.finalizeLater(id, { endedAt, ai: () => events.ai() }); },
+        async finished(id, { ended_at: endedAt = null } = {}) { vision?.forget(id); if (training.enabled) training.finalizeLater(id, { endedAt, ai: () => events.ai() }); },
         // after Stop: let the screen reader finish the pictures it still has (bounded; a new recording cancels it)
         // (a new recording resets the reader, which ends the wait at once: what is left belongs to the new session)
         async drain() {
