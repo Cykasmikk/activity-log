@@ -83,6 +83,7 @@ if (!only) {
   await suite('ui: core journeys (start menu, guide, recording, sessions, import, timeline, actions, fallback, Ask)', 'test/ui/web-journeys.mjs', []);
   await suite('ui: enterprise UX click-through, keyboard, OIDC, egress', 'test/ui/enterprise-ux.mjs', []);
   await suite('ui: day-to-day journeys (reload, delete, rename, round trip, AI, jump)', 'test/ui/day-to-day.mjs', []);
+  await suite('ui: Timeline flush (delete here / elsewhere / open session, new recording, late answers ignored)', 'test/ui/timeline-reset.mjs', []);
   await suite('ui: multi-user segregation & Ping security-group sharing', 'test/ui/segregation.mjs', []);
   await suite('ui: training data admin (no DOM for others, filters, paging, preview, export download, purges, live, keyboard, contrast)', 'test/ui/training-admin.mjs', []);
 }

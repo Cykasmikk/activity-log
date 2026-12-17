@@ -246,12 +246,20 @@ function ingest(list) {
   return added;
 }
 
+// The one place the Timeline is emptied (another session, day or search, a session deleted, a new recording): every
+// event of every kind, the captures cached for the drawer, the open drawer, what was expanded, the counts, and a new
+// generation so that any answer (feed, poll, catch-up, a session's record) still on its way for what was showing is
+// dropped when it lands. loading: a reload follows (skeleton, polls wait); otherwise the empty Timeline shows now.
 let feedGen = 0;
-function resetData() {
+function resetTimeline({ loading = false } = {}) {
   feedGen++;
-  S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0;
+  S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0; S.sawTyping = false;
   S.collapsed.clear(); S.expanded.clear(); S.openQuotes.clear(); $('#newPill').hidden = true;
   closeDetail();                     // its screenshot belongs to what was showing
+  S.captures = []; S.detailIdx = -1;
+  S.loading = loading;
+  if (loading) renderSkeleton(); else { $('#timeline').setAttribute('aria-busy', 'false'); render(); }
+  return feedGen;
 }
 // A new session or recording starts unfiltered: an app filter left from another one could hide everything in it.
 function clearAppFilter() { S.app = null; localStorage.removeItem('sp.app'); }
@@ -276,7 +284,7 @@ function dayBounds(d) {
 
 async function loadInitial() {
   if (S.mode === 'session') return loadSessionTimeline();
-  resetData(); const gen = feedGen; S.loading = true; renderSkeleton();
+  const gen = resetTimeline({ loading: true });
   let qs;
   if (S.mode === 'live') { S.rangeStart = liveStart(); qs = `start=${S.rangeStart.toISOString()}`; }
   else if (S.mode === 'day') { const [a, b] = dayBounds(S.day); S.rangeStart = a; qs = `start=${a.toISOString()}&end=${b.toISOString()}`; }
@@ -419,7 +427,7 @@ function trackProcessing(st) {
 }
 function processed(id, before, done) {
   if (S.view === 'timeline') {
-    // never a full reload under an open screenshot drawer (resetData closes it): the toast says what changed
+    // never a full reload under an open screenshot drawer (resetTimeline closes it): the toast says what changed
     if (S.mode === 'session') { if (S.openSession === id && !$('#detail').classList.contains('open')) loadInitial(); }
     else catchUp();
   }
@@ -566,6 +574,7 @@ async function setRecording(action, mode, apps) {
   closeMenu();
   recAction = action; renderRecControl();
   if (mode) localStorage.setItem('sp.recMode', mode);
+  let waiting = false;                               // the Timeline was emptied for a start that hasn't been confirmed
   try {
     const typing = $('#typingOpt').checked;
     if (action === 'start') localStorage.setItem('sp.typing', typing ? '1' : '');
@@ -578,6 +587,7 @@ async function setRecording(action, mode, apps) {
       ...(apps ? { apps } : {}), ...(name ? { name } : {}) });
     if (action === 'start') { $('#sessionName').value = ''; clearAppFilter(); SAVED.id = null; renderSaved(); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    if (action === 'start') { goLive({ load: false }); waiting = true; }   // nothing of what was showing stays while it starts
     if (action === 'start' || action === 'restart') {   // first frame can take a few seconds (longer on first ever run)
       let ok = false;
       for (let i = 0; i < 40 && !ok; i++) { await new Promise((res) => setTimeout(res, 1500)); recAction = action; await refreshStatus(); ok = S.status?.recording; }
@@ -587,7 +597,7 @@ async function setRecording(action, mode, apps) {
       recAction = null; renderRecControl();       // it's recording: say so, and offer Stop, now (not after one more status round trip)
       toast(action === 'restart' ? `Now recording ${onlyLabel(only)}` : only.length ? `Recording ${onlyLabel(only)} only — other apps and audio are ignored` : 'Recording everything');
       if (action === 'start') {        // show the new recording only: leave any session, day or search, drop what was read for them
-        goLive();
+        waiting = false; goLive();
         if (S.view === 'sessions') loadSessions();
         if (SHARE.endedDuringStart) { SHARE.endedDuringStart = false; return setRecording('stop'); }
       }
@@ -611,7 +621,8 @@ async function setRecording(action, mode, apps) {
   }
   recAction = null;
   await refreshStatus();
-  if (S.mode === 'live') render();
+  if (waiting && S.mode === 'live') loadInitial();   // the start failed: show what there is again
+  else if (S.mode === 'live' && !S.loading) render();   // (never over a load in progress: it paints when it lands)
 }
 
 // ---- screen-share recorder (backends whose features.capture is 'screen-share') ---------------
@@ -1067,6 +1078,8 @@ const skeletons = (n, tag = 'div') => Array.from({ length: n }, () => h(tag, { c
 function renderSkeleton() {
   $('#timeline').replaceChildren(...skeletons(5)); $('#timeline').setAttribute('aria-busy', 'true');
   $('#moreBtn').hidden = true;
+  $('#statActive').textContent = $('#statApps').textContent = $('#statCaptures').textContent = '–';   // nothing of what was showing
+  $('#apps').replaceChildren(...skeletons(2, 'li'));
 }
 
 function emptyState() {
@@ -1300,13 +1313,15 @@ function setView(v, { load = true } = {}) {
 // ------------------------------------------------------------------ sessions
 // Saved recordings (one per Start → Stop). Opening sessions shows their saved actions in the
 // Actions view (from the files, so it works for imported sessions and with the recorder off).
-const SS = { list: [], current: null, folder: '', sharing: null, shareOpen: null };
+const SS = { list: [], current: null, folder: '', sharing: null, shareOpen: null, req: 0 };
 const fmtSpan = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 const sessLabel = (s) => s.name || `Session ${new Date(s.started_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`;
 async function loadSessions() {
   if (!SS.loaded) { SS.loaded = true; $('#sessionList').setAttribute('aria-busy', 'true'); $('#sessionList').replaceChildren(...skeletons(3, 'li')); }
+  const req = ++SS.req;
   try {
     const j = await api('/api/sessions');
+    if (req !== SS.req) return;                       // superseded (or a session went meanwhile): the newer answer counts
     const had = SS.listed ? SS.list.map((s) => s.id) : [];
     SS.list = j.sessions || []; SS.listed = true;
     for (const s of SS.list) GONE.delete(s.id);       // an id can come back (a session imported again)
@@ -1459,9 +1474,9 @@ async function deleteSession(s) {
 const GONE = new Set();
 function sessionGone(id, { why = 'remote', reload = true } = {}) {
   if (typeof id !== 'string' || !id) return;
-  const wasOpen = S.openSession === id, first = !GONE.has(id);
-  const shown = wasOpen || EG.id === id || SS.list.some((s) => s.id === id) || S.actions?.loaded?.some((x) => x.id === id);
-  GONE.add(id);
+  const wasOpen = S.openSession === id, first = !GONE.has(id), meta = SS.list.find((s) => s.id === id);
+  const shown = wasOpen || EG.id === id || !!meta || S.actions?.loaded?.some((x) => x.id === id);
+  GONE.add(id); SS.req++;                                            // a Sessions answer on its way may still list it
   if (why === 'local' && first) LIVE.tell(id);                      // the other tabs of this browser, even without the stream
   SS.list = SS.list.filter((s) => s.id !== id);
   if (SS.shareOpen === id) SS.shareOpen = null;
@@ -1481,13 +1496,28 @@ function sessionGone(id, { why = 'remote', reload = true } = {}) {
   if (wasOpen) {                                                     // back to the Sessions list, nothing of it cached
     S.openSession = null; S.sessionMeta = null; S.sessionSource = null;
     S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#liveBtn').setAttribute('aria-pressed', 'true');
-    resetData(); flushViews({ reload: false }); renderSessionBanner(); setBanner(null);
+    resetTimeline({ loading: true }); flushViews({ reload: false }); renderSessionBanner(); setBanner(null);
     setView('sessions');
     loadInitial();
+  } else if (S.mode !== 'session' && timelineMayHold(meta)) {          // live, a day or a search showing its activity
+    flushViews(); loadInitial();                                      // (the server deleted its activity before telling us)
   } else if (EG.id === id || S.actions?.loaded?.some((x) => x.id === id)) flushViews();
   if (S.view === 'sessions') renderSessions();
   if (reload) loadSessions();
   if (first && (why === 'local' || shown)) toast(why === 'local' ? 'Session deleted' : 'This session was deleted', why === 'local' ? 2600 : 5000);
+}
+// Whether the live / day / search Timeline may show a gone session's activity: its recorded window overlaps what is
+// loaded, or is still loading. Unknown (deleted elsewhere, never listed here): assume it does. Imported sessions were
+// never in the activity feed.
+function timelineMayHold(meta) {
+  if (S.loading) return true;
+  if (!S.events.size) return false;
+  if (!meta) return true;
+  if (meta.imported) return false;
+  const a = ms(meta.started_at), b = meta.ended_at ? ms(meta.ended_at) : Date.now();
+  if (Number.isNaN(a)) return true;
+  for (const e of S.events.values()) { const t = ms(e.time); if (t >= a && t <= b) return true; }
+  return false;
 }
 // object URLs made for a session's files (downloads), revoked as soon as the session goes
 const OBJ_URLS = new Map();
@@ -1536,7 +1566,7 @@ function actionToEvent(a, s, i) {
 // (Never the live activity feed for its time window: that may hold other activity, e.g. around an imported session.)
 async function loadSessionTimeline() {
   const id = S.openSession;
-  resetData(); const gen = feedGen; S.loading = true; S.canLoadMore = false; renderSkeleton();
+  const gen = resetTimeline({ loading: true }); S.canLoadMore = false;
   let s;
   try { s = await api(`/api/sessions/${id}${id === SS.current ? '?fresh=1' : ''}`); }
   catch (e) { if (gen === feedGen && e.status !== 404) { S.loading = false; setBanner(e.message, true); render(); } return; }
@@ -1791,7 +1821,12 @@ async function ask(question) {
 }
 
 // ------------------------------------------------------------------ modes & filters
-function goLive() { closeDetail(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null); loadInitial(); }
+// load false: a new recording is starting; the Timeline empties now and loads once the server says it records.
+function goLive({ load = true } = {}) {
+  closeDetail(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews({ reload: load });
+  S.mode = 'live'; S.query = ''; $('#search').value = S.filter = ''; $('#dayPick').value = ''; $('#liveBtn').setAttribute('aria-pressed', 'true'); setBanner(null);
+  if (load) loadInitial(); else resetTimeline({ loading: true });
+}
 function goDay(d) { if (!d) return goLive(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function goSearch(q) { S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function clearFilters() {
