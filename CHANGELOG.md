@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 Two-sided capture: the record now holds the other side of the conversation (what people, AI assistants and the
 system said to the analyst) and, apart from it, what was only seen in passing. Still zero runtime npm dependencies,
 zero public egress, no new settings.
@@ -790,6 +792,7 @@ No runtime npm dependencies were added.
 - The signed-in badge receives only the display name and sign-out/sign-in paths, never the
   subject id or groups. API clients using Bearer tokens get no `account` field.
 
-[Unreleased]: https://github.com/Cykasmikk/activity-log/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Cykasmikk/activity-log/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Cykasmikk/activity-log/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Cykasmikk/activity-log/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Cykasmikk/activity-log/releases/tag/v0.1.0

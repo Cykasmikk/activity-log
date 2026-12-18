@@ -1,6 +1,6 @@
 {
   "name": "activity-log",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Activity Log: enterprise web container (records a shared screen; sessions, timeline, actions, AI summary and engagement).",
   "scripts": {
