@@ -69,6 +69,12 @@ zero public egress, no new settings.
 
 ### Changed
 
+- **Global admins see all training data.** The regional overlays now list the global admin Ping group (placeholder
+  `al-admins`, the same as `OIDC_ADMIN_GROUPS`) in `TRAINING_ADMIN_GROUPS`, so admins (SSO users with extra rights)
+  see, export and purge every recording's training trajectory and screenshots to train models, while people who
+  record keep their private ops logs. `OIDC_ADMIN_GROUPS` alone still grants nothing in code: a region that needs the
+  duties apart lists another group. Identity export stays off (`TRAINING_IDENTITY_GROUPS` empty). README, AGENTS.md
+  rule 29, `docs/architecture.md`, `docs/jira-onboarding.md` and `web/README.md` describe the two outcomes.
 - **Engagement header**: "People you messaged and who messaged you, what you posted, followed or looked up, grouped by
   person. Found by the AI: check before relying on it." It wraps instead of being cut off (the caveat is always
   visible, also on phones); the filter moves to its own row when space runs out.

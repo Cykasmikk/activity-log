@@ -366,8 +366,10 @@ flowchart TB
 - **Admins** (`OIDC_ADMIN_GROUPS`) read and manage every session, and when it is set only they may change
   Settings › AI model (`POST /api/ai`).
 - **Exports never carry access data**: the downloaded `.json` and `.txt` files have no owner, sharing or vb.
-- **Training data is a separate duty.** Only `TRAINING_ADMIN_GROUPS` members reach `/api/admin/training`;
-  `OIDC_ADMIN_GROUPS` alone never does, and training admin and identity groups never become data-holding groups.
+- **Training data is its own, audited duty.** Only `TRAINING_ADMIN_GROUPS` members reach `/api/admin/training`. The
+  overlays list the global admin group there as well as in `OIDC_ADMIN_GROUPS` (global admins see all training data to
+  train models); `OIDC_ADMIN_GROUPS` alone grants nothing here, and training admin and identity groups never become
+  data-holding groups.
 
 ## 9. Hybrid storage: SQLite + encrypted virtual buckets
 
@@ -484,8 +486,9 @@ person could not read. `training.changed` goes only to streams opened by trainin
 
 ## 11. Training data: capture → trajectory → admin export
 
-Every recording also becomes one pseudonymous training trajectory (`web/trajectory.mjs`, `al-trajectory/1`). Admins
-in `TRAINING_ADMIN_GROUPS` read, export and purge it through `web/training-admin.mjs`.
+Every recording also becomes one pseudonymous training trajectory (`web/trajectory.mjs`, `al-trajectory/1`). Global
+admins (the overlays put the admin Ping group in `TRAINING_ADMIN_GROUPS` as well as `OIDC_ADMIN_GROUPS`) read, export
+and purge it through `web/training-admin.mjs`.
 
 Each look of the screen reader returns three things: the user's **actions**, what came **in** for them (from a
 person, an AI assistant or the system) and a **seen** note (background not aimed at them). Actions and seen notes

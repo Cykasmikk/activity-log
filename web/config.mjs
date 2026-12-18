@@ -70,7 +70,7 @@
 // Training data admin (web/training-admin.mjs, /api/admin/training/...): a separate duty from OIDC_ADMIN_GROUPS.
 //   TRAINING_ADMIN_GROUPS    comma-separated Ping groups whose members may see, export and purge training data (oidc /
 //                            proxy only). Being in OIDC_ADMIN_GROUPS does not grant it unless the group is listed here
-//                            too. Required (non-empty) in production regions while training is on.
+//                            too (the overlays list the global admin group in both: owner decision 2026-12-18). Required (non-empty) in production regions while training is on.
 //   TRAINING_IDENTITY_GROUPS comma-separated Ping groups whose training admins may also export identities (operator sub,
 //                            display name, raw session id: identity=true, audited). Default empty = nobody.
 //   TRAINING_ADMIN_LOCAL     1 = the single-user modes (none / basic) get training admin on this machine (development

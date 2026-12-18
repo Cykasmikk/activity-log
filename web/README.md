@@ -252,7 +252,7 @@ does not delete its trajectory; retention does. While training is on, `/api/stat
 | `TRAINING_ENABLED` | `1` | `0` turns the whole pipeline off (no trajectories, no training pictures, no notice) |
 | `TRAINING_CAPTURE_FRAMES` | `1` | Keep every picture the page sends for training, whatever *Keep screenshots* says |
 | `TRAINING_PSEUDONYM_KEY` | *(empty)* | Secret: base64 of 32+ random bytes. Required in production regions while training is on; locally a random per-install key kept in the database. |
-| `TRAINING_ADMIN_GROUPS` | *(empty)* | Ping groups whose members may see, export and purge training data (`oidc` / `proxy`). `OIDC_ADMIN_GROUPS` alone never grants it. Required in production regions while training is on. |
+| `TRAINING_ADMIN_GROUPS` | *(empty)* | Ping groups whose members may see, export and purge training data (`oidc` / `proxy`). List your global admin group here as well as in `OIDC_ADMIN_GROUPS` to give admins training data (the overlays do, with `al-admins`); `OIDC_ADMIN_GROUPS` alone doesn't grant it. Required in production regions while training is on. |
 | `TRAINING_IDENTITY_GROUPS` | *(empty)* | Training admins also in one of these may export identities (sign-in id, name, session id; audited). Empty = nobody. |
 | `TRAINING_ADMIN_LOCAL` | `0` | `1` = training admin for the single-user modes on this machine (development only; refused in production regions) |
 | `TRAINING_EXPORT_MAX_BYTES` | `2147483648` | Most one export may stream, uncompressed (1 MiB to 64 GiB) |

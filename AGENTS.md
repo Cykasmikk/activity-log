@@ -132,7 +132,10 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
     (`oracle` | `ceph`) differences live only in `S3_PROVIDERS` in `web/s3-store.mjs`.
 29. **Training data is a separate, audited duty.** Only `TRAINING_ADMIN_GROUPS` members reach `/api/admin/training`
     (`web/training-admin.mjs`); everyone else gets the plain unknown-route `404`, and the view is built only from
-    `status.account.trainingAdmin`. `OIDC_ADMIN_GROUPS` MUST NOT grant it; training admin / identity groups MUST NOT
+    `status.account.trainingAdmin`. Being in `OIDC_ADMIN_GROUPS` grants it only when that group is also listed in
+    `TRAINING_ADMIN_GROUPS` (owner decision 2026-12-18: the overlays list the global admin group in both, because global
+    admins see all training data to train models; a region that needs the duties apart lists another group). Never
+    grant it in code from `isAdminUser()`; training admin / identity groups MUST NOT
     become holding groups. Trajectories stay pseudonymous (`op-` / `ts-` HMACs with `TRAINING_PSEUDONYM_KEY`); the
     real sub and session id leave only through `identity=true` (needs `TRAINING_IDENTITY_GROUPS`, audited). Text is
     redacted at capture (`redact.mjs`, `redactCap` = redact, then cut). Received messages are kept verbatim in the user's own events by owner decision (2026-12-18); in training they are redacted like all other text. Every training route writes an audit line

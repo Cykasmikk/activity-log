@@ -128,11 +128,14 @@ for (const r of REGIONS) {
     let noKey = null; try { loadConfig({ ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key',
       S3_SECRET_ACCESS_KEY: 'test-only-secret-key', VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing') }); } catch (e) { noKey = e; }
     ok(/TRAINING_PSEUDONYM_KEY/.test(noKey?.message ?? ''), `${r}: without TRAINING_PSEUDONYM_KEY the production config refuses to start while training is on`);
-    // training data admin: this region's own Ping group (overlay), identity export for nobody, no local admin, 2 GiB cap
-    ok(cm.TRAINING_ADMIN_GROUPS === `SG-AL-TrainingAdmins-${r}` && cfg.training.adminGroups.join() === `SG-AL-TrainingAdmins-${r}` && cm.TRAINING_IDENTITY_GROUPS === '' && cfg.training.identityGroups.length === 0
+    // training data admin (owner decision 2026-12-18): the global admin group (OIDC_ADMIN_GROUPS) also handles training
+    // data, so the overlay names the same Ping group; identity export for nobody, no local admin, 2 GiB cap. Everyone
+    // else (data-holding groups, directory-wide groups) is not a training admin, and the admin group never holds data.
+    ok(cm.TRAINING_ADMIN_GROUPS === 'al-admins' && cfg.training.adminGroups.join() === 'al-admins' && cm.TRAINING_IDENTITY_GROUPS === '' && cfg.training.identityGroups.length === 0
       && cm.TRAINING_ADMIN_LOCAL === '0' && cfg.training.adminLocal === false && cfg.training.exportMaxBytes === 2 * 1024 ** 3
-      && isTrainingAdmin([`SG-AL-TrainingAdmins-${r}`], cfg) && !isTrainingAdmin(['al-admins'], cfg) && !holdingGroupsOf([`SG-AL-TrainingAdmins-${r}`], cfg).length,
-      `${r}: training data admin: ${cm.TRAINING_ADMIN_GROUPS} (overlay), identity export for nobody, no local admin, 2 GiB export cap; al-admins alone is not a training admin`);
+      && isTrainingAdmin(['al-admins'], cfg) && isAdminUser(['al-admins'], cfg)
+      && !isTrainingAdmin(['al-holding-alpha', 'All-Staff', 'activity-log-users'], cfg) && !holdingGroupsOf(['al-admins'], cfg).length,
+      `${r}: training data admin: ${cm.TRAINING_ADMIN_GROUPS} (overlay, = the admin group), identity export for nobody, no local admin, 2 GiB export cap; holding / directory groups are not training admins`);
     const prodEnv = { ...cm, OIDC_CLIENT_SECRET: 'test-only-client-secret', AL_SESSION_SECRET: 't'.repeat(48), AI_API_KEY: 'test-only-key', S3_ACCESS_KEY_ID: 'test-only-access-key',
       S3_SECRET_ACCESS_KEY: 'test-only-secret-key', VB_MASTER_KEYS: TEST_VB_KEYS(cm.VB_ACTIVE_KID ?? 'missing'), TRAINING_PSEUDONYM_KEY: TEST_PSEUDONYM_KEY() };
     let noAdmins = null; try { loadConfig({ ...prodEnv, TRAINING_ADMIN_GROUPS: '' }); } catch (e) { noAdmins = e; }

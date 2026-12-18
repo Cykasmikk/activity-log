@@ -58,8 +58,9 @@ data:
   # "Keep screenshots" says. Operators are pseudonymised with TRAINING_PSEUDONYM_KEY (ExternalSecret, never here).
   TRAINING_ENABLED: "1"
   TRAINING_CAPTURE_FRAMES: "1"
-  # training data admin (/api/admin/training): each overlay sets TRAINING_ADMIN_GROUPS (its own Ping group; required
-  # while training is on). Identity export (operator sub, name, raw session id) is for nobody until a group is named
+  # training data admin (/api/admin/training): each overlay sets TRAINING_ADMIN_GROUPS (required while training is on).
+  # Owner decision (2026-12-18): global admins (OIDC_ADMIN_GROUPS) also handle training data, so the overlays name the
+  # same Ping group; a region that needs the duties apart names a different group there instead. Identity export (operator sub, name, raw session id) is for nobody until a group is named
   # here; TRAINING_ADMIN_LOCAL is development only (the server refuses it in production regions). The routes are
   # under /api like every other: the Istio AuthorizationPolicy needs no change (the app checks the groups).
   TRAINING_IDENTITY_GROUPS: ""

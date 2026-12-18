@@ -14,6 +14,16 @@ you (chat messages, replies and mentions, an AI's answer, a dialog or terminal o
 record. What was only on screen in passing (a feed, a sidebar, search results) is kept apart as a short, collapsed
 **Seen** note, never mixed in with what you did.
 
+It serves two outcomes from the same recordings:
+
+- **For the people who record**: their ops logs written for them (Timeline, Actions, Sessions, Engagement, AI
+  summary), private to them unless they share a session.
+- **For the agency**: every recording also becomes a pseudonymous training trajectory (the steps, what came in, and the
+  screenshots) that **global admins** see, export and purge in the **Training data** view, to train models to do the
+  tasks observed. Global admins are ordinary SSO users in an admin Ping group: list that group in both
+  `OIDC_ADMIN_GROUPS` (read and manage every session) and `TRAINING_ADMIN_GROUPS` (training data), as the regional
+  overlays do with the placeholder `al-admins`.
+
 With an AI model connected (any OpenAI-compatible endpoint: LiteLLM with vLLM behind it in production, Ollama for
 testing) it also shows:
 
@@ -99,8 +109,8 @@ Lines) that administrators can use to build fine-tuning datasets.
 - **Retention**: deleting a session does not delete its trajectory; `RETENTION_TRAINING_DAYS` and
   `RETENTION_TRAINING_FRAMES_DAYS` do. `TRAINING_ENABLED=0` turns the whole pipeline off.
 
-**Admin screen and export API.** Members of `TRAINING_ADMIN_GROUPS` (a separate duty: `OIDC_ADMIN_GROUPS` alone never
-grants it) get a **Training data** view: summary tiles, filters, a paged table, a preview with before/after screenshots
+**Admin screen and export API.** Members of `TRAINING_ADMIN_GROUPS` (the global admins: the overlays list the same Ping
+group as `OIDC_ADMIN_GROUPS`; `OIDC_ADMIN_GROUPS` alone grants nothing here unless its group is listed) get a **Training data** view: summary tiles, filters, a paged table, a preview with before/after screenshots
 and the action point, export, purge and an audited privacy purge (reason and typed confirmation). Everyone else never
 sees it, and its routes answer them `404`. The same data is available to API clients with a bearer token from the
 same issuer whose `groups` claim includes a training admin group (read and export only; purges are for signed-in
