@@ -25,15 +25,28 @@ const MAX_RECEIVED = 20_000, MAX_SEEN = 5_000;
 const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g;   // keeps \t \n \r
 const NULLISH = /^(null|none|n\/a|unknown)$/i;
 // verbatim: control characters out, outer blank lines trimmed, capped (tail: the newest part, for terminal output)
+// Untrusted text is cut BEFORE any regular expression runs (a long whitespace run made `\s+$` quadratic); the slack of
+// 1024 characters lets the trimming below still fill the cap.
+const SLACK = 1024;
 export function verbatim(v, n, { tail = false } = {}) {
   if (typeof v !== 'string') return null;
-  const t = v.replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/^\s*\n|\s+$/g, '').replace(/^[ \t]+(?=\S)/, (m) => (tail ? m : ''));
+  const cut = v.length <= n + SLACK ? v : tail ? v.slice(-(n + SLACK)) : v.slice(0, n + SLACK);
+  const t = cut.replace(CTRL, '').replace(/\r\n?/g, '\n').replace(/^\s*\n/, '').trimEnd().replace(/^[ \t]+(?=\S)/, (m) => (tail ? m : ''));
   if (!t.trim() || NULLISH.test(t.trim())) return null;
   if (t.length <= n) return t;
   return tail ? t.slice(-n) : t.slice(0, n);
 }
-export const oneLine = (v, n) => { const t = verbatim(v, n * 2); return t ? t.replace(/\s+/g, ' ').trim().slice(0, n) || null : null; };
-export const normText = (t) => String(t ?? '').toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/[\s.…▌▍█|_]+$/u, '').trim();
+export const oneLine = (v, n) => { const t = verbatim(typeof v === 'string' ? v.slice(0, n * 2 + SLACK) : v, n * 2); return t ? t.replace(/\s+/g, ' ').trim().slice(0, n) || null : null; };
+// dedupe / growth key: lower case, whitespace runs as one space, no trailing dots, ellipsis, cursor blocks, bars or
+// underscores (a streaming answer's tail). Cut first; the trailing junk is stripped by a backwards loop, not a regex.
+const NORM_MAX = 16_384;
+const JUNK_END = new Set([' ', '.', '…', '▌', '▍', '█', '|', '_']);
+export const normText = (t) => {
+  const s = String(t ?? '').slice(0, NORM_MAX).toLowerCase().replace(/[\s\u00a0]+/g, ' ');
+  let end = s.length;
+  while (end > 0 && JUNK_END.has(s[end - 1])) end--;
+  return s.slice(0, end).trim();
+};
 const isoOf = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : undefined);
 const where = (e) => ({ app: oneLine(e.app, 80) ?? undefined, window: oneLine(e.window, 300) ?? undefined,
   url: typeof e.url === 'string' && /^https?:\/\/\S+$/i.test(e.url) ? e.url.slice(0, 1000) : undefined, in_vm: oneLine(e.in_vm, 80) ?? undefined });
@@ -47,7 +60,8 @@ export function receivedOf(e) {
   return tidy({ time, from, speaker: oneLine(e.speaker, INCOMING_CAPS.speaker), text, channel: oneLine(e.channel, INCOMING_CAPS.channel),
     message_kind: MESSAGE_KINDS.includes(e.message_kind) ? e.message_kind : undefined, first_seen: isoOf(e.first_seen),
     id: typeof e.id === 'string' && /^[\w-]{1,40}$/.test(e.id) ? e.id : undefined,
-    replaces: typeof e.replaces === 'string' && /^[\w-]{1,40}$/.test(e.replaces) ? e.replaces : undefined, ...where(e) });
+    replaces: typeof e.replaces === 'string' && /^[\w-]{1,40}$/.test(e.replaces) ? e.replaces : undefined,
+    origin: typeof e.origin === 'string' && /^[\w-]{1,40}$/.test(e.origin) ? e.origin : undefined, ...where(e) });
 }
 // One seen note (gist + items) as kept in a session, or null.
 export function seenOf(e) {

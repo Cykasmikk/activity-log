@@ -253,6 +253,7 @@ export function validateLook(d) {
 // is logged once; an AI answer that streams in or scrolls over several looks, and terminal output that grows, stay
 // ONE event, updated in place. Bounded; emptied when a recording starts (reset) and when its session is deleted (forget).
 const HEARD_MAX = 2000, THREADS_MAX = 200, JOIN_MIN = 12;
+const THREAD_MS = 5 * 60_000;           // an answer last seen longer ago than this is never grown into
 function createHeard() {
   const keys = new Map();               // channel|speaker|text -> true (insertion order = age)
   const last = new Map();               // from|channel|speaker -> the last ai / system event (to join growth into)
@@ -264,15 +265,20 @@ function createHeard() {
     add(it, text) { const k = keyOf(it, text); keys.delete(k); keys.set(k, true); cap(keys, HEARD_MAX); },
     thread: (it) => last.get(`${it.from}\u0000${normText(it.channel)}\u0000${normText(it.speaker)}`),
     setThread(it, ev) { const k = `${it.from}\u0000${normText(it.channel)}\u0000${normText(it.speaker)}`; last.delete(k); last.set(k, ev); cap(last, THREADS_MAX); },
+    forgetThread(it) { last.delete(`${it.from}\u0000${normText(it.channel)}\u0000${normText(it.speaker)}`); },
+    // the user sent something in this app (a prompt, a command): what comes next there is a new answer, not growth
+    endThreads(app) { for (const [k, ev] of last) if (ev.app === app) last.delete(k); },
     seenAgain(g) { const n = normText(g); if (n && n === seenGist) return true; seenGist = n; return false; },
     clear() { keys.clear(); last.clear(); seenGist = null; },
   };
 }
 // prev and next, one message seen over several looks: next = prev grown (streamed), prev + more (scrolled, overlapping),
 // or a part of prev (already logged). Returns the joined text, prev itself (nothing new), or null (another message).
+// Short texts are never joined by prefix or containment: "Done." inside an earlier answer, or a new answer that starts
+// like an earlier "Yes.", are different messages.
 export function joinGrowth(prev, next, cap = INCOMING_CAPS.text, { tail = false } = {}) {
   const p = normText(prev), n = normText(next);
-  if (!p || !n) return null;
+  if (!p || !n || p.length < JOIN_MIN || n.length < JOIN_MIN) return null;
   const fit = (t) => (t.length <= cap ? t : tail ? t.slice(-cap) : t.slice(0, cap));
   if (n.startsWith(p)) return fit(next);
   if (p.includes(n)) return prev;
@@ -347,16 +353,20 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
   function heardEvents(d, time) {
     const out = [];
     const where = { app: current.app ?? 'Shared screen', ...(current.window ? { window: current.window } : {}), ...(current.url ? { url: current.url } : {}), ...(current.vm ? { in_vm: current.vm } : {}) };
+    // a message or command the user sent in this app this look: the answers and output after it are new ones
+    if ((d.actions ?? []).some((a) => (a.type === 'type' && a.entered) || (a.type === 'key' && (a.keys ?? []).some((k) => /^enter$/i.test(k))))) heard.endThreads(where.app);
     for (const it of d.incoming) {
       if (heard.has(it)) continue;
       if (it.from !== 'person') {                       // ai answers and terminal output grow over looks: join them
-        const prev = heard.thread(it);
+        let prev = heard.thread(it);
+        if (prev && Date.parse(time) - Date.parse(prev.time) > THREAD_MS) { heard.forgetThread(it); prev = null; }
         const joined = prev ? joinGrowth(prev.text, it.text, INCOMING_CAPS.text, { tail: it.from === 'system' }) : null;
         if (joined === prev?.text) { heard.add(it); continue; }          // a part of what is already logged
         if (joined) {
           // ONE event, as complete as it is now: written afresh at this look (after its actions, and found by a feed
           // reading what is newer), replacing the shorter one (replaces: its id; first_seen: when it began)
-          const ev = { ...prev, id: newId(), time, text: joined, first_seen: prev.first_seen ?? prev.time, replaces: prev.id };
+          // origin: the first event of the message, the same over every growth (a tab that missed one still finds it)
+          const ev = { ...prev, id: newId(), time, text: joined, first_seen: prev.first_seen ?? prev.time, replaces: prev.id, origin: prev.origin ?? prev.id };
           heard.add(it); heard.add(it, joined); heard.setThread(it, ev);
           out.push({ ev, update: true }); continue;
         }

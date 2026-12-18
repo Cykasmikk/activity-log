@@ -618,6 +618,15 @@ try {
   ok(em.engagements.length === 2 && em.engagements.every((e) => e.kind === 'message_received' && e.platform === 'app:outlook' && e.thread === 'Q3 plan' && !e.chat_type && e.platform_kind === 'email')
     && em.people.map((p) => p.name).sort().join() === 'Dana Lee,Evan Park', '2WAY email: message_received, the sender as the person, thread = subject');
 
+  // [C2] two messages of one look (same time, sender and thread, one a prefix of the other) are two engagements, stable
+  const c2 = emptyState();
+  const look2 = [R('k1', 7, { from: 'person', speaker: 'Bob Smith', text: 'ok', channel: 'Bob Smith', ...msgr }),
+    R('k2', 7, { from: 'person', speaker: 'Bob Smith', text: 'ok thanks, will do', channel: 'Bob Smith', ...msgr })];
+  const first = applyReceived(c2, look2, opts);
+  const snap = JSON.stringify(c2.engagements);
+  const again = applyReceived(c2, look2, opts), again2 = applyReceived(c2, [...look2].reverse(), opts);
+  ok(first === 2 && c2.engagements.length === 2 && c2.engagements.map((e) => e.text).sort().join('|') === 'ok|ok thanks, will do' && again === 0 && again2 === 0 && JSON.stringify(c2.engagements) === snap,
+    `[C2] two messages of one look, one a prefix of the other: two engagements, and later passes change nothing (${first}, ${again}, ${again2})`);
   // forum / social: only what is aimed at the user
   const fo = emptyState();
   const red = { app: 'Chrome', url: 'https://www.reddit.com/r/netsec/comments/1', window: 'r/netsec' }, li = { app: 'Chrome', url: 'https://www.linkedin.com/feed/', window: 'LinkedIn' };

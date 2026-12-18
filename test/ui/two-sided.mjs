@@ -348,6 +348,45 @@ try {
   }
   await p.setViewportSize({ width: 1360, height: 900 });
 
+  // ======================================================================= [C1] a tab that missed a growth step; [C4] one look's order
+  {
+    const c1 = await p.evaluate(() => {
+      const t = (s) => new Date(Date.parse('2026-11-19T23:40:00Z') + s * 1000).toISOString();
+      resetTimeline();
+      ingest([{ id: 'o-1', time: t(1), kind: 'received', from: 'ai', speaker: 'Copilot', text: 'Reading the audit log', app: 'Edge', window: 'Copilot' }]);
+      render();
+      // B (o-2) never reached this tab: C replaces B, and names A as the message's origin
+      ingest([{ id: 'o-3', time: t(20), kind: 'received', from: 'ai', speaker: 'Copilot', text: 'Reading the audit log… two sign-ins were blocked.', app: 'Edge', window: 'Copilot', replaces: 'o-2', origin: 'o-1', first_seen: t(1) }]);
+      render();
+      return { n: document.querySelectorAll('#timeline .ev.reply').length, ids: [...S.events.keys()], text: document.querySelector('#timeline .ev.reply')?.textContent ?? '' };
+    });
+    ok(c1.n === 1 && /two sign-ins were blocked/.test(c1.text) && JSON.stringify(c1.ids) === '["o-3"]', `[C1] a grown answer whose middle step this tab missed is still one row, with the newest text (${JSON.stringify({ ...c1, text: undefined })})`);
+
+    // one look: the user sends a message, then three messages come in (same time). Live: the feed hands them newest
+    // first; opened from Sessions: the session's own record. Both read in the same order.
+    const at = '2026-11-19T23:50:00.000Z';
+    const marks = ['sent-c4 alpha', 'm1-c4 first', 'm2-c4 second', 'm3-c4 third'];
+    const orderOf = () => p.evaluate((m) => [...document.querySelectorAll('#timeline .ev')].map((r) => m.find((x) => r.textContent.includes(x))).filter(Boolean), marks);
+    await p.evaluate(({ at, marks }) => {
+      resetTimeline();
+      const ev = (n, x) => ({ id: `1766188200000-0000${n}`, time: at, app: 'Chrome', window: 'Messenger | Bob Smith', ...x });
+      const feed = [ev(1, { kind: 'input', action: 'text', text: marks[0], entered: true }),
+        ...[1, 2, 3].map((i) => ev(i + 1, { kind: 'received', from: 'person', speaker: 'Bob Smith', channel: 'Bob Smith', text: marks[i] }))];
+      ingest([...feed].reverse());                       // /api/feed: newest first
+      render();
+    }, { at, marks });
+    const live = await orderOf();
+    const sid = await imported(JSON.stringify({ format: 'activity-log-session', version: 2, name: 'C4 order', started_at: at, ended_at: '2026-11-19T23:51:00.000Z',
+      actions: [{ time: at, app: 'Chrome', window: 'Messenger | Bob Smith', action: 'typed', text: marks[0], entered: true, summary: `Typed '${marks[0]}' and pressed Enter` }],
+      received: [1, 2, 3].map((i) => ({ time: at, from: 'person', speaker: 'Bob Smith', channel: 'Bob Smith', text: marks[i], app: 'Chrome', window: 'Messenger | Bob Smith' })) }));
+    await p.evaluate((id) => openSession(id), sid);
+    await p.waitForFunction(() => !S.loading && document.querySelectorAll('#timeline .ev.in').length >= 3, null, { timeout: 15000 });
+    const opened = await orderOf();
+    const want = [...marks].reverse();                   // the Timeline is newest first: m3, m2, m1, then the sent message
+    ok(JSON.stringify(live) === JSON.stringify(want) && JSON.stringify(opened) === JSON.stringify(want),
+      `[C4] one look reads the same live and opened from Sessions, in the server's (time, id) order: the sent message, then m1, m2, m3 (newest first; live ${JSON.stringify(live)} | opened ${JSON.stringify(opened)})`);
+  }
+
   // ======================================================================= an outbound-only session reads as before
   await p.evaluate((id) => openSession(id), parityId);
   await p.click('#viewSeg [data-view="engagement"]');

@@ -241,9 +241,13 @@ function ingest(list) {
   let added = 0;
   for (const ev of list) {
     if (S.events.has(ev.id)) continue;
-    if (typeof ev.replaces === 'string' && S.events.delete(ev.replaces)) {                // an AI answer / terminal output that grew: one row,
-      S.grew.set(ev.id, Date.now());                                                       // updated in place (it settles once)
-      if (S.openQuotes.delete(ev.replaces)) S.openQuotes.add(ev.id);
+    // an AI answer / terminal output that grew: one row, updated in place (it settles once). The step it replaces, and
+    // any earlier step of the same message (same origin) this tab still shows, even if it missed the one in between.
+    const old = typeof ev.replaces === 'string' || typeof ev.origin === 'string'
+      ? [...S.events.values()].filter((x) => x.id === ev.replaces || (typeof ev.origin === 'string' && (x.id === ev.origin || x.origin === ev.origin))).map((x) => x.id) : [];
+    if (old.length) {
+      S.grew.set(ev.id, Date.now());
+      for (const id of old) { S.events.delete(id); if (S.openQuotes.delete(id)) S.openQuotes.add(ev.id); }
     }
     S.events.set(ev.id, ev); added++;
     if (ev.kind === 'input' && /^(text|key|keypress|keyboard|type|typing|text_input|clipboard|copy|paste)$/i.test(ev.action || '')) S.sawTyping = true;
@@ -882,8 +886,10 @@ function classify(ev) {
 }
 const KIND_OF = { saw: 'saw', reply: 'in', in: 'in', seen: 'seen', said: 'voice', heard: 'voice', typed: 'typed', clip: 'typed', nav: 'nav', act: 'act', switch: 'nav' };
 
+// Same time (one look): the server's order, by id (its ids ascend in write order: actions, then what came in, then
+// seen); a session's own rows (s:<id>:…) keep the order the session lists them in.
 function buildSessions(events) {
-  const chron = [...events].sort((a, b) => ms(a.time) - ms(b.time));
+  const chron = [...events].sort((a, b) => ms(a.time) - ms(b.time) || (a.fromSession && b.fromSession ? 0 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const out = [];
   let cur = null;
   for (const ev of chron) {
@@ -1698,7 +1704,7 @@ async function loadSessionTimeline() {
   ingest((s.captures ?? []).map((c, i) => ({ id: `s:${s.id}:c${i}`, kind: 'screen', time: c.time, app: c.app, window: c.window, url: c.url, text: c.text,
     frame: `${s.id}/${c.file}`, frameUrl: `/api/sessions/${s.id}/frame/${c.file}`, fromSession: true })));
   // what came in for the user and what was only seen (two-sided capture), as the session kept them
-  ingest((s.received ?? []).map((x, i) => ({ ...x, replaces: undefined, id: `s:${s.id}:r${i}`, kind: 'received', fromSession: true })));
+  ingest((s.received ?? []).map((x, i) => ({ ...x, replaces: undefined, origin: undefined, id: `s:${s.id}:r${i}`, kind: 'received', fromSession: true })));
   ingest((s.seen ?? []).map((x, i) => ({ ...x, id: `s:${s.id}:n${i}`, kind: 'seen', fromSession: true })));
   S.sessionSource = s.captures?.length ? 'saved' : 'actions';
   S.cursor = null; S.loading = false; setBanner(); render();

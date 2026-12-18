@@ -251,6 +251,8 @@ export function applyReceived(st, received, { source = 'ai_live', actions = [], 
   const manySenders = (platform, ch) => { const m = senders.get(chanKey(platform, ch)); return !!m && m.size >= 2 && !m.has(norm(ch)); };
   const membersOf = (platform, ch) => cleanParticipants([...(senders.get(chanKey(platform, ch))?.values() ?? [])]);
 
+  const ownIds = new Set(list.map(({ r }) => r.id).filter((id) => typeof id === 'string'));
+  const claimed = new Set();
   for (const { r, time } of list) {
     const platform = receivedKey(r);
     if (!platform) continue;
@@ -272,10 +274,13 @@ export function applyReceived(st, received, { source = 'ai_live', actions = [], 
       ...(group ? { chat_type: 'group', group: thread, participants: membersOf(platform, thread) } : chatty || type === 'ai_agent' ? { chat_type: 'direct' } : {}),
       ...(typeof r.id === 'string' && /^[\w-]{1,40}$/.test(r.id) ? { received_id: r.id } : {}), source, confidence: null };
     // the same event again, or the message it grew from (an AI answer re-inserted with a new id: `replaces`, same first_seen)
-    const dup = st.engagements.find((x) => x.received_id && (x.received_id === e.received_id || (r.replaces && x.received_id === r.replaces)))
-      ?? st.engagements.find((x) => directionOf(x) === 'in' && x.kind === kind && x.platform === platform && x.person === person.id && x.time === time
-        && norm(x.thread) === norm(thread) && related(x.text, text));
+    // The fallback (no id to go by) only takes an engagement that no message of this list owns and none in this pass
+    // claimed: two messages of one look ("ok", "ok thanks, will do") stay two.
+    const dup = st.engagements.find((x) => x.received_id && (x.received_id === e.received_id || (r.replaces && x.received_id === r.replaces) || (r.origin && x.received_id === r.origin)))
+      ?? st.engagements.find((x) => !claimed.has(x) && (!x.received_id || !ownIds.has(x.received_id)) && directionOf(x) === 'in' && x.kind === kind && x.platform === platform
+        && x.person === person.id && x.time === time && norm(x.thread) === norm(thread) && related(x.text, text));
     if (dup) {
+      claimed.add(dup);
       let changed = false;
       if (text && text !== dup.text) { dup.text = text; changed = true; }
       if (e.received_id && dup.received_id !== e.received_id) dup.received_id = e.received_id;
@@ -283,7 +288,7 @@ export function applyReceived(st, received, { source = 'ai_live', actions = [], 
       continue;
     }
     if (st.engagements.length >= MAX_ENGAGEMENTS) break;
-    st.engagements.push(e); added++;
+    st.engagements.push(e); claimed.add(e); added++;
   }
   // a conversation found to be a group later (a second sender in a later pass): its earlier 1-on-1 guesses join the group
   for (const e of st.engagements) {

@@ -95,7 +95,8 @@ const TOKEN = `ghp_${'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'.slice(0, 36)}`;
   ok(many.incoming.length === INCOMING_CAPS.items && many.incoming.every((x) => x.text.length <= INCOMING_CAPS.text), `validate: at most ${INCOMING_CAPS.items} incoming items per look, text ≤ ${INCOMING_CAPS.text}`);
   ok(joinGrowth('The capital of', 'The capital of France is Paris.') === 'The capital of France is Paris.'
     && joinGrowth('Step one: open the settings page and', 'open the settings page and click Save.') === 'Step one: open the settings page and click Save.'
-    && joinGrowth('Full answer here.', 'answer here') === 'Full answer here.' && joinGrowth('Hello there', 'Something else entirely') === null,
+    && joinGrowth('Full answer here, step two.', 'answer here, step') === 'Full answer here, step two.'   // [C3] parts ≥ JOIN_MIN (12)
+    && joinGrowth('Hello there', 'Something else entirely') === null,
     'joinGrowth: streamed growth, scrolled overlap, an already-logged part, and a different message');
 }
 
@@ -210,6 +211,7 @@ const feedOf = async (port, H) => (await call(port, '/api/feed?start=2000-01-01T
   ok(bob.length === 1 && bob[0].text === `alice: the key is ${TOKEN}`, `server: /api/feed returns the received message once, verbatim (${bob.map((e) => e.text).join(' | ')})`);
   const ai = rec.filter((e) => e.from === 'ai');
   ok(ai.length === 1 && ai[0].text === AI_TEXT, `server: the AI answer streamed over 3 looks is one event in the feed (${ai.length})`);
+  ok(/^[\w-]{1,40}$/.test(ai[0]?.origin ?? '') && ai[0].origin !== ai[0].id && !!ai[0].replaces, `[C1] server: the grown answer in /api/feed carries its origin (the first event's id: ${ai[0]?.origin})`);
   ok(feed.some((e) => e.kind === 'seen' && e.gist === 'Inbox with 3 unread.'), 'server: the seen note is in the feed');
   const asc = (await call(app.port, `/api/feed?start=2000-01-01T00:00:00Z&limit=500`, { headers: H })).j.slice().reverse();
   const iThanks = asc.findIndex((e) => e.action === 'text' && e.text === 'thanks'), iAi = asc.findIndex((e) => e.from === 'ai');
@@ -426,6 +428,81 @@ const feedOf = async (port, H) => (await call(port, '/api/feed?start=2000-01-01T
   const join = await post(A, `/api/sessions/${sess.id}/engagement`, { op: 'merge', keep: bobP?.id, other: gptP?.id });
   ok(join.status === 400, `engagements e2e: the owner can't join a person with an AI assistant (${join.status})`);
   await app.shutdown('test');
+}
+
+// ====================================================================== (h) [S1] long whitespace never stalls the server
+// Untrusted text (an imported session file, the vision model's answer) is cut before any regular expression runs: a
+// trailing-whitespace regex on ~1 MB of spaces was quadratic (seconds per field, a 25 MB import stalled the replica).
+{
+  const { verbatim, oneLine, normText } = await import('../../session-format.mjs');
+  const SP = ' '.repeat(1_000_000);
+  const T0 = '2026-12-12T03:00:00.000Z';
+  let t = performance.now();
+  const s = sanitize({ format: FORMAT, version: 2, started_at: T0, actions: [],
+    received: [{ time: T0, from: 'person', speaker: `Bob${SP}Smith`, channel: `Ops${SP}x`, text: `a${SP}b`, app: `Chrome${SP}!` }, { time: T0, from: 'system', text: `${SP}z` }],
+    seen: [{ time: T0, gist: `g${SP}h`, items: [`i${SP}j`, `k${SP}`] }] });
+  const tSan = performance.now() - t;
+  ok(tSan < 200 && s.received?.length === 2 && s.received[0].text.startsWith('a') && s.received[0].text.length <= INCOMING_CAPS.text && s.seen?.[0]?.gist?.startsWith('g'),
+    `[S1] sanitize: received text, seen gist and items of ~1 MB inner spaces take ${tSan.toFixed(0)} ms (< 200)`);
+  t = performance.now();
+  const look = validateLook({ app: 'Chrome', confidence: 0.9, actions: [], incoming: [{ from: 'ai', speaker: `GPT${SP}`, text: `a${SP}b`, channel: `c${SP}` }, { from: 'system', text: `${SP}tail${SP}` }],
+    seen: { gist: `g${SP}h`, items: [`i${SP}`] } });
+  const n1 = normText(`x${SP}y${SP}.`), v1 = verbatim(`${SP}q${SP}`, 4000, { tail: true }), o1 = oneLine(`o${SP}p`, 80);
+  const tVis = performance.now() - t;
+  ok(tVis < 200 && look.incoming.length >= 1 && n1.startsWith('x') && o1 === 'o', `[S1] vision path (validateLook, verbatim, normText, oneLine) on ~1 MB whitespace takes ${tVis.toFixed(0)} ms (< 200)`);
+  // normal inputs unchanged
+  ok(verbatim('\n\n  hello\n  world  \n\n', 100) === 'hello\n  world' && verbatim('  $ ls\nfile  ', 100, { tail: true }) === '  $ ls\nfile' && verbatim(' none ', 10) === null
+    && verbatim('abcdef', 3) === 'abc' && verbatim('abcdef', 3, { tail: true }) === 'def' && verbatim('a\r\nb\u0007c', 10) === 'a\nbc'
+    && oneLine('  Bob \n Smith  ', 80) === 'Bob Smith' && normText('  Hello  World… ▌') === 'hello world' && normText('Done.') === 'done' && normText('a_|') === 'a' && normText(null) === '',
+    '[S1] verbatim / oneLine / normText: normal inputs give the same output as before');
+}
+
+// ====================================================================== (i) [C3] separate answers are never joined; [C1] origin
+{
+  // joinGrowth: a short new answer inside an older one, or a short old answer that the new one starts with, are not growth
+  ok(joinGrowth('Yes, the file exists and the export is done. Anything else?', 'Done.') === null,
+    '[C3] joinGrowth: a new short answer ("Done.") found inside the previous answer is a new message, not swallowed');
+  ok(joinGrowth('Yes.', 'Yes, you can export it from Settings > Data.') === null,
+    '[C3] joinGrowth: a new answer starting like a short previous one ("Yes.") does not replace it');
+  ok(joinGrowth('Paris is the capital', 'Paris is the capital of France.') === 'Paris is the capital of France.' && joinGrowth('Paris is the capital of France.', 'capital of France') === 'Paris is the capital of France.',
+    '[C3] joinGrowth: real growth and a part of a long answer still join');
+  const store = new Map(), dropped = [];
+  let n = 0;
+  const T = (s) => new Date(Date.UTC(2026, 11, 18, 11, 0, s)).toISOString();
+  const answers = [];
+  const client = { json: async () => answers.shift() ?? { actions: [] } };
+  const r = createScreenReader({ ai: async () => client, log: quiet, settleMs: 1, maxWaitMs: 1000, newId: () => `ev-${String(++n).padStart(4, '0')}`,
+    record: async (e) => { store.set(e.id, e); }, drop: async (id) => { dropped.push(id); store.delete(id); } });
+  const look = async (t, a) => { answers.push({ app: 'Chrome', window: 'ChatGPT', confidence: 0.9, actions: [], ...a }); r.frame(Buffer.from(`c${t}`), T(t), `C ${t}`); await sleep(30); await r.flush(); };
+  const ai = (text) => [{ from: 'ai', speaker: 'ChatGPT', text, channel: 'Export' }];
+  const prompt = (text) => [{ type: 'type', target: 'Message ChatGPT', text, entered: true }];
+  r.reset('sess-c3');
+  await look(1, { actions: prompt('does the file exist and is the export done?'), incoming: ai('Yes, the file exists and the export is done. Anything else?') });
+  await look(2, { actions: prompt('ok mark it'), incoming: ai('Done.') });
+  await look(3, { actions: prompt('can I export?'), incoming: ai('Yes.') });
+  await look(4, { actions: prompt('how?'), incoming: ai('Yes, you can export it from Settings > Data.') });
+  let rec = [...store.values()].filter((e) => e.kind === 'received').map((e) => e.text);
+  ok(rec.length === 4 && rec.includes('Done.') && rec.includes('Yes.') && rec.includes('Yes, you can export it from Settings > Data.') && !dropped.length,
+    `[C3] reader: a prompt the user sends ends the answer: four answers, four verbatim events, none dropped (${JSON.stringify(rec)})`);
+  // a long answer that grows after its prompt still joins; the same text again 6 minutes later is not joined into it
+  const LONG1 = 'To export a report, open Settings', LONG2 = 'To export a report, open Settings and choose Data, then Export.';
+  await look(10, { actions: prompt('how do I export a report?'), incoming: ai(LONG1) });
+  await look(12, { incoming: ai(LONG2) });
+  const grown = [...store.values()].filter((e) => e.text === LONG2);
+  ok(grown.length === 1 && grown[0].replaces && grown[0].origin && store.get(grown[0].origin) === undefined && dropped.length === 1,
+    `[C3] reader: an answer still streaming after its prompt joins into one event (origin ${grown[0]?.origin})`);
+  const firstId = grown[0].origin;
+  await look(14, { incoming: ai(`${LONG2} Anything else?`) });
+  const third = [...store.values()].find((e) => e.text === `${LONG2} Anything else?`);
+  ok(!!firstId && third?.origin === firstId && third.replaces === grown[0].id, `[C1] reader: every growth keeps the first event's id as origin (${third?.origin} = ${firstId})`);
+  await look(14 + 360, { incoming: ai(`${LONG2} Anything else? Also see the docs.`) });
+  rec = [...store.values()].filter((e) => e.kind === 'received' && e.text.startsWith(LONG2));
+  ok(rec.length === 2, `[C3] reader: a previous answer older than 5 minutes is not joined into (${rec.length})`);
+  // origin survives the session file, validated like replaces
+  const T0 = '2026-12-12T03:00:00.000Z';
+  const f = sanitize({ format: FORMAT, version: 2, started_at: T0, actions: [], received: [{ time: T0, from: 'ai', speaker: 'X', text: 'long enough answer', id: 'ev-3', replaces: 'ev-2', origin: 'ev-1' },
+    { time: T0, from: 'ai', speaker: 'Y', text: 'another answer', origin: '../etc' }] });
+  ok(f.received[0].origin === 'ev-1' && !('origin' in f.received[1]), '[C1] session file: origin kept when it is an event id, dropped otherwise');
 }
 
 for (const c of cleanups.reverse()) await Promise.resolve().then(c).catch(() => {});
