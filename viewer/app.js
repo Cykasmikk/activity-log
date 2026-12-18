@@ -210,6 +210,7 @@ const frameSrc = (f) => f.frameUrl ?? `/api/frame/${f.frame}`;    // saved sessi
 function host(u) { try { return new URL(u).host.replace(/^www\./, ''); } catch { return ''; } }
 
 // ------------------------------------------------------------------ state
+const ALL_KINDS = ['saw', 'in', 'voice', 'typed', 'nav', 'act', 'seen'];   // the Event types facets (Received and Seen in passing: two-sided capture)
 const S = {
   mode: 'live',            // live | day | search | session
   openSession: null,       // id of the one saved session open (mode 'session'): everything shown comes from it alone
@@ -217,8 +218,10 @@ const S = {
   query: '',               // server-side search (search mode)
   filter: '',              // instant client-side filter
   app: new URLSearchParams(location.search).get('app') || localStorage.getItem('sp.app') || null,   // app filter (friendly name), sticky
-  kinds: new Set(['saw', 'voice', 'typed', 'nav', 'act']),
+  kinds: new Set(ALL_KINDS),
   events: new Map(),       // id -> event
+  grew: new Map(),         // id of an AI answer / terminal output that just grew -> when (it settles in place once)
+  termScroll: new Map(),   // terminal output: where its own scroll region was left
   newest: null, oldest: null, rangeStart: null,
   canLoadMore: true,
   pending: 0,              // live events buffered while scrolled down
@@ -238,7 +241,10 @@ function ingest(list) {
   let added = 0;
   for (const ev of list) {
     if (S.events.has(ev.id)) continue;
-    if (typeof ev.replaces === 'string') S.events.delete(ev.replaces);   // an AI answer / terminal output that grew: one row
+    if (typeof ev.replaces === 'string' && S.events.delete(ev.replaces)) {                // an AI answer / terminal output that grew: one row,
+      S.grew.set(ev.id, Date.now());                                                       // updated in place (it settles once)
+      if (S.openQuotes.delete(ev.replaces)) S.openQuotes.add(ev.id);
+    }
     S.events.set(ev.id, ev); added++;
     if (ev.kind === 'input' && /^(text|key|keypress|keyboard|type|typing|text_input|clipboard|copy|paste)$/i.test(ev.action || '')) S.sawTyping = true;
     if (!S.newest || ms(ev.time) > ms(S.newest)) S.newest = ev.time;
@@ -255,7 +261,7 @@ let feedGen = 0;
 function resetTimeline({ loading = false } = {}) {
   feedGen++;
   S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0; S.sawTyping = false;
-  S.collapsed.clear(); S.expanded.clear(); S.openQuotes.clear(); $('#newPill').hidden = true;
+  S.collapsed.clear(); S.expanded.clear(); S.openQuotes.clear(); S.grew.clear(); S.termScroll.clear(); $('#newPill').hidden = true;
   closeDetail();                     // its screenshot belongs to what was showing
   S.captures = []; S.detailIdx = -1;
   S.loading = loading;
@@ -268,7 +274,7 @@ function clearAppFilter() { S.app = null; localStorage.removeItem('sp.app'); }
 // search, a new recording) drop them, and any answer still on its way, so the old ones never flash up again.
 function flushViews({ actions = true, reload = true } = {}) {
   if (actions) { S.actions = null; S.jumpTo = null; S.openDetails.clear(); actionsReq++; if (S.view === 'actions') renderActions(); }
-  EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.sig = null; EG.req++;
+  EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.sig = null; EG.type = ''; EG.req++;   // another session: All again
   if (S.view === 'engagement' || S.view === 'summary') { renderEngagement(); renderSummary(); if (reload) loadEngagement(); }
 }
 // Live shows the recording going on, from its start (Load earlier activity reaches back); with none, the last hour.
@@ -860,6 +866,7 @@ $('#editBtn').addEventListener('click', () => openPicker('edit'));
 function classify(ev) {
   if (ev.kind === 'screen') return 'saw';
   if (ev.kind === 'audio') return ev.direction === 'heard' ? 'heard' : 'said';
+  if (ev.kind === 'seen') return 'seen';                             // what else was on screen: background, never an action
   if (ev.kind === 'received') return 'in';                           // what came in for the user (two-sided capture)
   if (ev.kind && ev.kind !== 'input') return 'skip';                // a kind this view doesn't show (yet): never a fake click
   const a = (ev.action || '').toLowerCase();
@@ -873,7 +880,7 @@ function classify(ev) {
   if (/^(text|key|keypress|keyboard|type|typing|text_input)$/.test(a)) return 'typed';
   return 'act';
 }
-const KIND_OF = { saw: 'saw', reply: 'saw', in: 'saw', said: 'voice', heard: 'voice', typed: 'typed', clip: 'typed', nav: 'nav', act: 'act', switch: 'nav' };
+const KIND_OF = { saw: 'saw', reply: 'in', in: 'in', seen: 'seen', said: 'voice', heard: 'voice', typed: 'typed', clip: 'typed', nav: 'nav', act: 'act', switch: 'nav' };
 
 function buildSessions(events) {
   const chron = [...events].sort((a, b) => ms(a.time) - ms(b.time));
@@ -932,7 +939,13 @@ function buildRows(session) {
       }
       rows.push({ type, t, tEnd: t, ev, text: ev.text }); continue;
     }
-    if (type === 'reply' || type === 'in') { if (ev.text) rows.push({ type, t, ev }); continue; }
+    if (type === 'reply' || type === 'in') { if (ev.text) rows.push({ type, t, ev, win }); continue; }
+    if (type === 'seen') {                                             // shown under the step its look also logged (same moment)
+      if (!ev.gist && !ev.items?.length) continue;
+      let at = rows.length;
+      while (at > 0 && rows[at - 1].t >= t - 1000) at--;
+      rows.splice(at, 0, { type, t, ev }); continue;
+    }
     if (type === 'typed' || type === 'clip') {
       if (ev.text && ev.text === lastTyped) continue;
       lastTyped = ev.text;
@@ -943,7 +956,7 @@ function buildRows(session) {
 }
 
 // ------------------------------------------------------------------ filtering & highlighting
-const rowText = (r) => [r.win, r.ev.text, r.text, r.ev.url, r.ev.element, ...(r.targets || [])].filter(Boolean).join(' \n ');
+const rowText = (r) => [r.win, r.ev.text, r.text, r.ev.url, r.ev.element, r.ev.speaker, r.ev.channel, r.ev.gist, ...(r.ev.items || []), ...(r.targets || [])].filter(Boolean).join(' \n ');
 function rowVisible(r, needle) {
   if (!S.kinds.has(KIND_OF[r.type])) return false;
   if (needle) return rowText(r).toLowerCase().includes(needle);
@@ -974,6 +987,44 @@ function snippet(text, needle, n = 260) {
 // ------------------------------------------------------------------ rendering
 // done inside a virtual machine or remote desktop (the screen reader saw its guest window)
 const vmTag = (vm) => h('span', { class: 'vm-tag', title: `Done inside the virtual machine or remote desktop “${vm}”` }, icon('monitor'), `in ${truncate(vm, 32)}`);
+// ---- what came in (two-sided capture) and what was only seen: helpers for rowEl
+const lc = (v) => String(v ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+const domId = (p, id) => `${p}-${String(id).replace(/[^\w-]/g, '_')}`;
+// terminal / console output: named after a shell or terminal app, or text that starts with a prompt (kept simple, data-driven)
+const TERMINAL_NAME = /^(bash|zsh|sh|fish|ksh|git bash|powershell|windows powershell|pwsh|cmd(\.exe)?|command prompt|terminal|windows terminal|console|iterm2?|konsole|gnome terminal|wsl|ubuntu)$/i;
+const TERMINAL_TEXT = /^(PS [A-Za-z]:\\[^>\n]*>|[A-Za-z]:\\[^>\n]*>|\$ |[\w.-]+@[\w.-]+:[^\n]*[$#] )/m;
+const isTerminal = (ev) => TERMINAL_NAME.test(lc(ev.speaker)) || TERMINAL_NAME.test(lc(appName(ev.app ?? ''))) || TERMINAL_TEXT.test(ev.text ?? '');
+const ALERTING = /\b(threats?|blocked|quarantined?|errors?|failed|failure|denied|warning|malware|virus|expired|unable)\b/i;
+const IN_VERB = { reply: 'replied to you', comment: 'commented', mention: 'mentioned you', reaction: 'reacted' };
+const speakerInitials = (n) => (String(n).match(/\p{L}[\p{L}'’-]*/gu) ?? ['?']).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+// whoever wrote: their initials on a small cut plate, tinted by a hue taken from the name (same in every theme)
+function personNode(name) {
+  let x = 0; for (const c of name) x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  return h('span', { class: 'i av', style: `--hue:${x % 360}`, 'aria-hidden': 'true' }, speakerInitials(name));
+}
+// a run of messages from one person in one conversation shares one label (newest first, each keeps its own time)
+const sameSender = (a, b) => a && b && a.type === 'in' && b.type === 'in' && a.ev.from === 'person' && b.ev.from === 'person'
+  && lc(a.ev.speaker) && lc(a.ev.speaker) === lc(b.ev.speaker) && lc(a.ev.channel || a.win) === lc(b.ev.channel || b.win)
+  && (a.ev.message_kind ?? 'message') === (b.ev.message_kind ?? 'message') && Math.abs(a.t - b.t) < 10 * 60_000;
+// after a render: a clamped answer shows its button only when it doesn't fit; terminal output opens at its newest line
+function fitTimeline() {
+  for (const w of document.querySelectorAll('#timeline .q-clamp')) {
+    const b = w.nextElementSibling, body = w.querySelector('.q-body');
+    if (!b?.classList.contains('q-more') || !body) continue;
+    const open = w.classList.contains('open');
+    if (open) w.classList.remove('open');
+    const long = body.scrollHeight > body.clientHeight + 1;
+    if (open) w.classList.add('open');
+    b.hidden = !long;
+  }
+  for (const t of document.querySelectorAll('#timeline pre.term:not([data-fit])')) {
+    t.dataset.fit = '1';
+    t.scrollTop = S.termScroll.get(t.dataset.tid) ?? t.scrollHeight;
+    t.addEventListener('scroll', () => S.termScroll.set(t.dataset.tid, t.scrollTop), { passive: true });
+  }
+}
+let fitT;
+addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(fitTimeline, 120); });
 function rowEl(r, needle) {
   const ev = r.ev;
   const time = h('span', { class: 't', title: new Date(r.t).toLocaleString() }, fmtTimeS(r.t));
@@ -983,11 +1034,27 @@ function rowEl(r, needle) {
     if (ev?.id) { open ? S.openQuotes.add(ev.id) : S.openQuotes.delete(ev.id); }
   };
   const isOpen = !!ev?.id && S.openQuotes.has(ev.id);
-  const quote = (txt, opts = {}) => h('span', { class: 'q' + (opts.onclick !== null && isOpen ? ' open' : ''), title: 'Click to expand',
+  const quote = (txt, { cls: qc = '', ...opts } = {}) => h('span', { class: 'q' + (qc ? ` ${qc}` : '') + (opts.onclick !== null && isOpen ? ' open' : ''), title: 'Click to expand',
     ...(opts.onclick === null ? {} : { role: 'button', tabindex: '0', 'aria-expanded': String(isOpen),
       onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggle(e.currentTarget); } } }),
     onclick: (e) => { e.stopPropagation(); toggle(e.currentTarget); }, ...opts }, hl(txt, needle));
-  let ic, body, cls = r.type;
+  // what came in reads as inbound: a tinted well with a small incoming glyph (the user's own quotes stay plain wells)
+  const inbound = (well) => { well.prepend(icon('incoming', 'q-dir')); return well; };
+  // what came in is clamped on whole lines (six) with its own Show full / Show less button (fitTimeline hides it when it fits):
+  // never a well cut mid-line with nothing to open it
+  const clamped = (txt, more = 'Show full reply') => {
+    const id = domId('q', ev.id);
+    const well = inbound(h('span', { class: `q q-in q-clamp${isOpen ? ' open' : ''}`, id }, h('span', { class: 'q-body' }, hl(txt, needle))));
+    const btn = h('button', { class: 'q-more', type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': id,
+      onclick: (e) => {
+        e.stopPropagation();
+        const open = !well.classList.contains('open');
+        well.classList.toggle('open', open); btn.setAttribute('aria-expanded', String(open)); btn.textContent = open ? 'Show less' : more;
+        open ? S.openQuotes.add(ev.id) : S.openQuotes.delete(ev.id);
+      } }, isOpen ? 'Show less' : more);
+    return [well, btn];
+  };
+  let ic, body, cls = r.type, node = null;
   switch (r.type) {
     case 'nav':
       ic = 'window'; body = [h('span', { class: 'v' }, 'Opened '), h('b', {}, hl(r.win, needle))]; break;
@@ -999,13 +1066,53 @@ function rowEl(r, needle) {
         ev.text ? quote(snippet(ev.text, needle), { onclick: null }) : ''];
       break;
     }
-    case 'reply':
-      ic = 'sparkle'; body = [h('span', { class: 'v' }, `${appName(ev.app)} replied`), quote(ev.text)]; break;
-    case 'in':                                       // (neutral for now: the received-message design comes later)
-      ic = ev.from === 'ai' ? 'sparkle' : ev.from === 'system' ? 'alert' : 'inbox';
-      body = [h('span', { class: 'v' }, `${ev.speaker || (ev.from === 'ai' ? 'AI' : ev.from === 'system' ? appName(ev.app) : 'Someone')} wrote`),
-        ev.channel ? h('span', { class: 'x' }, `in ${truncate(ev.channel, 60)}`) : '', quote(ev.text)];
+    case 'reply':                                    // an AI assistant answered (a saved ai_reply action, or an answer that came in)
+    case 'in': {
+      if (r.type === 'reply' || ev.from === 'ai') {
+        const agent = (r.type === 'in' && ev.speaker) || appName(ev.app) || 'The AI';
+        ic = 'sparkle'; cls = 'reply';
+        body = [h('span', { class: 'v' }, `${agent} replied`), clamped(ev.text)];
+      } else if (ev.from === 'system') {
+        const who = ev.speaker || appName(ev.app) || 'The system';
+        if (isTerminal(ev)) {                        // console output: monospace, its own scroll region (newest at the bottom)
+          ic = 'terminal'; cls = 'in sys term';
+          body = [h('span', { class: 'v' }, `${who} output`),
+            h('pre', { class: 'term', tabindex: '0', role: 'region', 'aria-label': `${who} output, scrollable`, dataset: { tid: ev.id } }, hl(ev.text, needle))];
+        } else {
+          ic = ALERTING.test(ev.text) ? 'alert' : 'info'; cls = `in sys${ic === 'alert' ? ' alerting' : ''}`;
+          body = [h('span', { class: 'v' }, `${who} said`), clamped(ev.text, 'Show full message')];
+        }
+      } else {                                       // a person: their monogram on the rail; a run of theirs shares one label
+        const who = ev.speaker || 'Someone', verb = IN_VERB[ev.message_kind] ?? 'wrote';
+        const chan = ev.channel && ![lc(r.win), lc(who)].includes(lc(ev.channel)) ? ev.channel : null;
+        cls = `in from-person${r.cont ? ' cont' : ''}`;
+        node = r.cont ? h('span', { class: 'i cont-node', 'aria-hidden': 'true' }) : personNode(who);
+        body = [r.cont ? h('span', { class: 'sr-only' }, `${who} ${verb}: `) : [h('span', { class: 'v' }, hl(`${who} ${verb}`, needle)),
+          chan ? h('span', { class: 'x' }, hl(`in ${truncate(chan, 60)}`, needle)) : ''], clamped(ev.text, 'Show full message')];
+      }
+      if (S.grew.has(ev.id)) { S.grew.delete(ev.id); cls += ' grew'; }
+      if (ev.first_seen && ev.first_seen !== ev.time) time.title = `Began ${new Date(ev.first_seen).toLocaleString()}, last grew ${new Date(r.t).toLocaleString()}`;
       break;
+    }
+    case 'seen': {                                   // what else was on screen: one muted line, its items behind a disclosure
+      const id = domId('seen', ev.id), items = ev.items ?? [];
+      ic = 'glance';
+      const btn = h('button', { class: 'seen-btn', type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': id,
+        title: isOpen ? 'Hide what was seen' : 'Show what was seen',
+        onclick: (e) => {
+          e.stopPropagation();
+          const open = btn.getAttribute('aria-expanded') !== 'true', row = btn.closest('.ev');
+          btn.setAttribute('aria-expanded', String(open)); btn.title = open ? 'Hide what was seen' : 'Show what was seen';
+          row.classList.toggle('open', open); row.querySelector('.seen-more').hidden = !open;
+          open ? S.openQuotes.add(ev.id) : S.openQuotes.delete(ev.id);
+        } },
+        h('span', { class: 'seen-v' }, 'Seen'), h('span', { class: 'seen-gist' }, hl(ev.gist || items.join(' · '), needle)), icon('chevron-down', 'seen-chev'));
+      body = [btn, h('div', { class: 'seen-more', id, hidden: !isOpen },
+        ev.gist ? h('p', {}, hl(ev.gist, needle)) : '',
+        items.length ? h('ul', {}, items.map((x) => h('li', {}, hl(x, needle)))) : '')];
+      if (isOpen) cls += ' open';
+      break;
+    }
     case 'said':
       ic = 'mic'; body = [h('span', { class: 'v' }, ev.speaker ? `${ev.speaker} said` : 'You said'), quote(r.text)]; break;
     case 'heard':
@@ -1027,7 +1134,7 @@ function rowEl(r, needle) {
     }
   }
   if (ev?.in_vm) body.push(vmTag(ev.in_vm));
-  const el = h('div', { class: `ev ${cls}` }, time, h('span', { class: 'i' }, icon(ic)), h('span', { class: 's' }, body));
+  const el = h('div', { class: `ev ${cls}` }, time, node ?? h('span', { class: 'i' }, icon(ic)), h('span', { class: 's' }, body));
   if (r.type === 'saw' && ev.frame != null) {
     el.classList.add('clickable'); el.title = 'Open capture';
     el.addEventListener('click', () => openDetail(ev.id));
@@ -1041,9 +1148,12 @@ function sessionEl(s, rows, needle, isNow) {
   const counts = [];
   const nFrames = s.frames.length, nClicks = rows.reduce((n, r) => n + (r.clicks || 0), 0);
   const nSpeech = rows.filter((r) => r.type === 'said' || r.type === 'heard').length;
+  const nIn = rows.filter((r) => r.type === 'in' || r.type === 'reply').length;     // what came in: messages, answers, dialogs, output
   if (nFrames) counts.push(`${nFrames} capture${nFrames > 1 ? 's' : ''}`);
   if (nClicks) counts.push(`${nClicks} click${nClicks > 1 ? 's' : ''}`);
   if (nSpeech) counts.push(`${nSpeech} speech`);
+  const received = nIn ? `${nIn} received` : null;
+  if (received && !wins.length) counts.push(received);
   const sub = wins.length ? truncate(wins.slice(-3).reverse().join(' · '), 120) + (wins.length > 3 ? ` +${wins.length - 3} more` : '') : counts.join(' · ');
   const collapsed = S.collapsed.has(s.id);
 
@@ -1053,7 +1163,7 @@ function sessionEl(s, rows, needle, isNow) {
     h('span', { style: 'min-width:0' }, h('div', { class: 's-title' }, name, isNow ? h('span', { class: 'badge-live' }, 'Live') : ''),
       h('div', { class: 's-sub', title: wins.join('\n') }, hl(sub, needle))),
     h('span', { class: 's-time' }, h('b', {}, s.end - s.start < 60_000 ? fmtTime(s.start) : `${fmtTime(s.start)} – ${isNow ? 'now' : fmtTime(s.end)}`),
-      fmtDur(Math.max(s.end - s.start, 1000)) + (counts.length && wins.length ? ` · ${counts[0]}` : '')),
+      fmtDur(Math.max(s.end - s.start, 1000)) + (counts.length && wins.length ? ` · ${counts[0]}` : '') + (received && wins.length ? ` · ${received}` : '')),
     icon('chevron-down'));
 
   const wrap = h('section', { class: 'session' + (collapsed ? ' collapsed' : '') + (isNow ? ' is-now' : ''), dataset: { id: s.id } }, head);
@@ -1073,7 +1183,9 @@ function sessionEl(s, rows, needle, isNow) {
   const shown = rows.slice().reverse();                 // newest first
   const LIMIT = needle ? 50 : 6;
   const all = S.expanded.has(s.id);
-  for (const r of (all ? shown : shown.slice(0, LIMIT))) body.append(rowEl(r, needle));
+  const list = all ? shown : shown.slice(0, LIMIT);
+  list.forEach((r, i) => { r.cont = sameSender(list[i - 1], r); });
+  for (const r of list) body.append(rowEl(r, needle));
   if (!all && shown.length > LIMIT) {
     body.append(h('button', { class: 'show-more', onclick: () => { S.expanded.add(s.id); render(); } },
       `Show ${shown.length - LIMIT} earlier in this session`));
@@ -1096,7 +1208,7 @@ function emptyState() {
   if (S.mode === 'search') return h('div', { class: 'empty-state' }, big('search'),
     h('h3', {}, `No matches for “${S.query}”`), h('p', {}, 'Searched the last 7 days of screen text, speech and window titles.'),
     h('button', { class: 'btn', onclick: () => goLive() }, 'Back to live'));
-  if (S.filter || S.app || S.kinds.size < 5) return h('div', { class: 'empty-state' }, big('filter'),
+  if (S.filter || S.app || S.kinds.size < ALL_KINDS.length) return h('div', { class: 'empty-state' }, big('filter'),
     h('h3', {}, 'Nothing matches your filters'), h('p', {}, 'Try clearing the filter box, the application filter, or turning event types back on.'),
     h('button', { class: 'btn', onclick: clearFilters }, 'Clear filters'));
   if (S.mode === 'session') return h('div', { class: 'empty-state' }, big('inbox'),
@@ -1151,7 +1263,7 @@ function render() {
     const day = fmtDay(s.end);
     if (day !== lastDay) { nodes.push(h('div', { class: 'day' }, day)); lastDay = day; }
     // brief blips (alt-tab flicks) become a one-liner instead of a card
-    const meaningful = s.rows.some((r) => ['saw', 'said', 'heard', 'typed', 'clip'].includes(r.type));
+    const meaningful = s.rows.some((r) => ['saw', 'said', 'heard', 'typed', 'clip', 'in', 'reply'].includes(r.type));
     if (!needle && !meaningful && s.end - s.start < 15_000 && s.events.length <= 4) {
       nodes.push(h('div', { class: 'gap' }, `Briefly switched to ${appName(s.app)} · ${fmtTime(s.start)}`));
     } else {
@@ -1164,6 +1276,7 @@ function render() {
   S.captures.sort((a, b) => ms(a.time) - ms(b.time));
 
   $('#timeline').replaceChildren(...(nodes.length ? nodes : [emptyState()]));
+  fitTimeline();
   $('#moreBtn').hidden = !S.canLoadMore || !S.events.size;
   $('#moreBtn').textContent = 'Load earlier activity';
   S.pending = 0; $('#newPill').hidden = true;
@@ -1197,7 +1310,7 @@ function render() {
 // The server (actions.mjs) reduces raw captures to things the user did: opened an app, navigated
 // to a site, clicked, typed, said. Screen content is not included.
 const ACTION_KIND = { opened_app: 'nav', switched_app: 'nav', switched_away: 'nav', navigated: 'nav', viewed: 'nav', clicked: 'act', scrolled: 'act',
-  typed: 'typed', copied: 'typed', pasted: 'typed', sent_message: 'typed', ai_reply: 'saw', said: 'voice' };
+  typed: 'typed', copied: 'typed', pasted: 'typed', sent_message: 'typed', ai_reply: 'in', said: 'voice' };
 const ACTION_ICON = { opened_app: 'window', switched_app: 'window', switched_away: 'monitor', navigated: 'arrow-up', viewed: 'eye', clicked: 'cursor', scrolled: 'scroll',
   typed: 'keyboard', copied: 'clipboard', pasted: 'clipboard', sent_message: 'arrow-up', ai_reply: 'sparkle', said: 'mic' };
 const ACTION_CLS = { opened_app: 'nav', switched_app: 'nav', switched_away: 'nav', navigated: 'nav', viewed: 'saw', clicked: 'act', scrolled: 'act', typed: 'typed',
@@ -1309,6 +1422,7 @@ function setView(v, { load = true } = {}) {
   $('#summaryView').hidden = v !== 'summary';
   $('#main').classList.toggle('view-training', v === 'training');
   if ($('#trainingView')) $('#trainingView').hidden = v !== 'training';
+  if (v === 'timeline') fitTimeline();                    // clamps measured while the Timeline was hidden
   const filters = document.querySelector('.side-filters');
   if (filters) filters.hidden = v !== 'timeline' && v !== 'actions';
   if (v === 'actions') { renderActions(); if (load) loadActions(); }
@@ -1583,6 +1697,9 @@ async function loadSessionTimeline() {
   ingest((s.actions ?? []).map((a, i) => actionToEvent(a, s, i)));
   ingest((s.captures ?? []).map((c, i) => ({ id: `s:${s.id}:c${i}`, kind: 'screen', time: c.time, app: c.app, window: c.window, url: c.url, text: c.text,
     frame: `${s.id}/${c.file}`, frameUrl: `/api/sessions/${s.id}/frame/${c.file}`, fromSession: true })));
+  // what came in for the user and what was only seen (two-sided capture), as the session kept them
+  ingest((s.received ?? []).map((x, i) => ({ ...x, replaces: undefined, id: `s:${s.id}:r${i}`, kind: 'received', fromSession: true })));
+  ingest((s.seen ?? []).map((x, i) => ({ ...x, id: `s:${s.id}:n${i}`, kind: 'seen', fromSession: true })));
   S.sessionSource = s.captures?.length ? 'saved' : 'actions';
   S.cursor = null; S.loading = false; setBanner(); render();
 }
@@ -1838,7 +1955,7 @@ function goLive({ load = true } = {}) {
 function goDay(d) { if (!d) return goLive(); S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'day'; S.day = d; S.query = ''; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function goSearch(q) { S.openSession = null; S.sessionMeta = null; renderSessionBanner(); flushViews(); S.mode = 'search'; S.query = q; S.filter = q; $('#liveBtn').setAttribute('aria-pressed', 'false'); setBanner(); loadInitial(); }
 function clearFilters() {
-  S.filter = ''; $('#search').value = ''; S.app = null; S.kinds = new Set(['saw', 'voice', 'typed', 'nav', 'act']);
+  S.filter = ''; $('#search').value = ''; S.app = null; S.kinds = new Set(ALL_KINDS);
   document.querySelectorAll('#kinds input').forEach((c) => (c.checked = true));
   render();
 }
@@ -2130,10 +2247,14 @@ function renderCapabilities() {
 // ------------------------------------------------------------------ Engagement + AI summary
 // Both read /api/engagement for one session: the one open (first, if several), else the one
 // recording, else the newest. Everything in them is found by the AI, so it's marked as such.
-const EG = { data: null, id: null, req: 0, pick: null, sig: null };
+const EG = { data: null, id: null, req: 0, pick: null, sig: null, type: '' };   // type: the All / People / AI assistants filter ('' | person | ai_agent)
 const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
-  connect: 'Connection request', profile_view: 'Viewed profile', message_received: 'Message received', reply_received: 'Reply received',
-  comment_received: 'Comment received', mention: 'Mention', reaction_received: 'Reaction received' };
+  connect: 'Connection request', profile_view: 'Viewed profile', message_received: 'Received message', reply_received: 'Replied to you',
+  comment_received: 'Commented on your post', mention: 'Mentioned you', reaction_received: 'Reacted to your post' };
+// with an AI assistant the user asks and it answers
+const AGENT_LABEL = { message_sent: 'Asked', message_received: 'Answered' };
+const IN_KINDS_UI = new Set(['message_received', 'reply_received', 'comment_received', 'mention', 'reaction_received']);
+const dirOf = (e) => (e?.direction === 'in' || e?.direction === 'out' ? e.direction : IN_KINDS_UI.has(e?.kind) ? 'in' : 'out');
 // a kind this viewer doesn't know yet still reads as words, never "undefined"
 const kindLabel = (k) => KIND_LABEL[k] ?? (String(k ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) || 'Activity');
 const isAgent = (p) => p?.type === 'ai_agent';
@@ -2147,8 +2268,10 @@ async function loadEngagement() {
   let changed = true;
   try {
     const id = await engSessionId();
-    const d = await api(`/api/engagement${id ? `?session=${encodeURIComponent(id)}` : ''}`);
+    const qs = [id ? `session=${encodeURIComponent(id)}` : '', EG.type ? `type=${EG.type}` : ''].filter(Boolean).join('&');
+    const d = await api(`/api/engagement${qs ? `?${qs}` : ''}`);
     if (req !== EG.req) return;
+    d.type = EG.type;
     const sig = JSON.stringify(d);
     changed = EG.id !== id || EG.sig !== sig;
     EG.id = id; EG.data = d; EG.sig = sig;
@@ -2159,10 +2282,10 @@ async function loadEngagement() {
 }
 const initials = (n) => (n.match(/\p{L}[\p{L}'’-]*/gu) ?? ['?']).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 function avatarEl(name, a, opts = {}) {
-  return h(opts.sm ? 'span' : 'button', { class: 'avatar' + (opts.sm ? ' sm' : '') + (opts.on ? ' on' : ''), type: opts.sm ? undefined : 'button',
-    style: a ? '' : `background:${appColor(name)}`, title: opts.title ?? (a ? 'Profile picture found by the AI: click to change' : name), onclick: opts.onclick,
+  return h(opts.sm ? 'span' : 'button', { class: 'avatar' + (opts.sm ? ' sm' : '') + (opts.on ? ' on' : '') + (opts.agent && !a ? ' agent' : ''), type: opts.sm ? undefined : 'button',
+    style: a || opts.agent ? '' : `background:${appColor(name)}`, title: opts.title ?? (a ? 'Profile picture found by the AI: click to change' : name), onclick: opts.onclick,
     'aria-label': opts.label ?? `${name}: profile picture` },
-    a ? h('img', { src: `data:image/jpeg;base64,${a.jpeg_base64}`, alt: '' }) : initials(name));
+    a ? h('img', { src: `data:image/jpeg;base64,${a.jpeg_base64}`, alt: '' }) : opts.agent ? icon('sparkle') : initials(name));
 }
 const platName = (d, key) => d.platforms?.find((p) => p.key === key)?.name ?? key.replace(/^(app|title):/, '');
 function engNotice(title, text, btn) {
@@ -2197,13 +2320,15 @@ function jumpTo(time) {
   setView('actions');
 }
 function engRow(d, e, showPlatform = true, { inGroupCard = false } = {}) {
-  // a message that came in in a group chat: on the group's card, who wrote it; on the writer's card, which group
+  // a message that came in in a group chat: on the group's card, who wrote it; on the writer's card, which group (a chip)
   const sender = inGroupCard && isGroupChat(e) && e.person ? d.people?.find((p) => p.id === e.person)?.name : null;
-  const where = !inGroupCard && isGroupChat(e) && e.person ? `in ${e.group || e.thread || 'a group chat'}: ` : '';
-  return h('li', {},
+  const where = !inGroupCard && isGroupChat(e) && e.person ? h('span', { class: 'thread-chip', title: 'A group chat' }, icon('users'), `in ${e.group || e.thread || 'a group chat'}`) : '';
+  const dir = dirOf(e), agent = isAgent(d.people?.find((p) => p.id === e.person));
+  const label = (agent && AGENT_LABEL[e.kind]) || kindLabel(e.kind);
+  return h('li', { class: `eng-${dir}` },
     h('button', { class: 't', type: 'button', title: 'Show in Actions', onclick: () => jumpTo(e.time) }, fmtTime(Date.parse(e.time))),
-    h('span', { class: 'k' }, kindLabel(e.kind)),
-    h('span', { class: 'x' }, sender ? `${sender}: ` : where, e.text ? `“${e.text}”` : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : '',
+    h('span', { class: 'k' }, h('span', { class: `eng-dir ${dir}`, title: dir === 'in' ? 'Came in for you' : 'You did this' }, icon(dir === 'in' ? 'incoming' : 'outgoing')), label),
+    h('span', { class: 'x' }, where, sender ? `${sender}: ` : '', e.text ? (dir === 'in' ? h('span', { class: 'eng-q' }, `“${e.text}”`) : `“${e.text}”`) : '', e.source !== 'analyst' ? h('span', { class: 'ai-tag', title: `Found by the AI${e.confidence != null ? ` (${Math.round(e.confidence * 100)}% sure)` : ''}` }, 'AI') : '',
       e.chat_type === 'direct' ? h('span', { class: 'chat-tag', title: 'A private conversation with one person' }, '1-on-1') : ''),
     h('span', { class: 'p' }, showPlatform ? platName(d, e.platform) : ''));
 }
@@ -2212,6 +2337,7 @@ function roNotice(d) {
   const via = d.shared_groups?.length ? ` via ${d.shared_groups.join(', ')}` : '';
   return h('p', { class: 'ro-notice' }, icon('lock'), `Shared read-only${d.owner_name ? ` by ${d.owner_name}` : ''}${via} — only the owner can edit or rebuild.`);
 }
+const inOut = (evs) => { const n = evs.filter((e) => dirOf(e) === 'in').length; return n ? ` · ${n} in · ${evs.length - n} out` : ''; };
 function personCard(d, p, ro = false) {
   const evs = d.engagements.filter((e) => e.person === p.id);
   const main = p.identities.find((i) => i.avatar)?.avatar ?? null;
@@ -2220,10 +2346,12 @@ function personCard(d, p, ro = false) {
   const cands = p.identities.flatMap((i, ii) => (i.avatar_candidates ?? []).map((c, ci) => ({ c, ii, ci, on: i.avatar?.jpeg_base64 === c.jpeg_base64 })));
   return h('article', { class: 'person' },
     h('div', { class: 'person-head' },
-      avatarEl(p.name, main, ro ? {} : { onclick: () => { EG.pick = open ? null : p.id; renderEngagement(); } }),
+      avatarEl(p.name, main, { ...(ro ? {} : { onclick: () => { EG.pick = open ? null : p.id; renderEngagement(); } }), agent: isAgent(p) }),
       h('div', { style: 'min-width:0' },
-        h('div', { class: 'person-name' }, p.name),
-        h('div', { class: 'person-sub' }, `${evs.length} engagement${evs.length === 1 ? '' : 's'} · ${[...new Set(p.identities.map((i) => platName(d, i.platform)))].join(', ')}`,
+        isAgent(p) ? h('div', { class: 'group-title' }, h('span', { class: 'person-name' }, p.name), h('span', { class: 'badge-agent', title: 'An AI assistant you used, not a person' }, icon('sparkle'), 'Agent'))
+          : h('div', { class: 'person-name' }, p.name),
+        // in / out only once something came in from them (a person you only messaged reads as before)
+        h('div', { class: 'person-sub' }, `${evs.length} engagement${evs.length === 1 ? '' : 's'}${inOut(evs)} · ${[...new Set(p.identities.map((i) => platName(d, i.platform)))].join(', ')}`,
           p.merged_by === 'name' ? ' · joined by matching name' : p.merged_by === 'analyst' ? ' · joined by you' : '')),
       h('div', { class: 'person-tools' },
         !ro && others.length ? h('select', { 'aria-label': `Join ${p.name} with another person`, onchange: (e) => e.target.value && engEdit({ op: 'merge', keep: p.id, other: e.target.value }) },
@@ -2265,7 +2393,7 @@ function groupCard(d, g) {
       h('span', { class: 'group-avatar', 'aria-hidden': 'true' }, icon('users')),
       h('div', { style: 'min-width:0' },
         h('div', { class: 'group-title' }, h('span', { class: 'person-name' }, g.name), h('span', { class: 'badge-group' }, 'Group chat')),
-        h('div', { class: 'person-sub' }, `${plat} · ${n} engagement${n === 1 ? '' : 's'}${g.participants.length ? ` · ${g.participants.length} member${g.participants.length === 1 ? '' : 's'} seen` : ''}`))),
+        h('div', { class: 'person-sub' }, `${plat} · ${n} engagement${n === 1 ? '' : 's'}${inOut(g.list)}${g.participants.length ? ` · ${g.participants.length} member${g.participants.length === 1 ? '' : 's'} seen` : ''}`))),
     g.participants.length ? h('div', { class: 'chips group-members', role: 'list', 'aria-label': `Members of ${g.name}` },
       ...g.participants.map((m) => h('span', { class: 'chip', role: 'listitem' }, m))) : '',
     h('ol', { class: 'eng-list' }, ...g.list.map((e) => engRow(d, e, false, { inGroupCard: true }))));
@@ -2281,10 +2409,17 @@ function renderEngagement() {
   if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Start recording. Messages, posts and profiles you look at show up here, grouped by person.')); return; }
   const people = (d.people ?? []).filter((p) => !isAgent(p)), agents = (d.people ?? []).filter(isAgent);
   const posts = (d.engagements ?? []).filter((e) => !e.person && !isGroupChat(e)), groups = groupChats(d);
-  $('#engCount').textContent = `${people.length} ${people.length === 1 ? 'person' : 'people'} · ${agents.length ? `${agents.length} AI assistant${agents.length === 1 ? '' : 's'} · ` : ''}${groups.length ? `${groups.length} group chat${groups.length === 1 ? '' : 's'} · ` : ''}${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
+  $('#engCount').textContent = `${people.length || !agents.length ? `${people.length} ${people.length === 1 ? 'person' : 'people'} · ` : ''}${agents.length ? `${agents.length} AI assistant${agents.length === 1 ? '' : 's'} · ` : ''}${groups.length ? `${groups.length} group chat${groups.length === 1 ? '' : 's'} · ` : ''}${d.engagements.length} engagement${d.engagements.length === 1 ? '' : 's'}`;
   if (EG.said !== $('#engCount').textContent) { if (EG.said != null) announce(`Engagement updated: ${$('#engCount').textContent}`); EG.said = $('#engCount').textContent; }
   const built = d.version > 0 || d.summary, ro = d.access === 'shared';
   if (d.ai && !d.recording && !d.building && !ro) { $('#engBuild').hidden = false; $('#engBuild').lastChild.textContent = built ? 'Look again' : 'Build summary and engagements'; }
+  syncEngType(d);
+  if (d.type && !people.length && !agents.length && !posts.length && !groups.length) {
+    const what = d.type === 'ai_agent' ? 'AI assistants' : 'people';
+    body.replaceChildren(roNotice(d), engNotice(`No ${what} in this session`, d.type === 'ai_agent' ? 'Nothing here was asked of or answered by an AI assistant. All shows everything the AI found.' : 'Everything found in this session involves AI assistants. All shows everything the AI found.',
+      h('button', { class: 'btn', type: 'button', onclick: () => setEngType('') }, 'Show all')));
+    return;
+  }
   if (!people.length && !agents.length && !posts.length && !groups.length) {
     body.replaceChildren(roNotice(d), d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, ro ? '' : buildBtn())
       : d.building ? engNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
@@ -2320,6 +2455,27 @@ function renderEngagement() {
     byPlat.size ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Your posts and comments'),
       ...[...byPlat].map(([pl, list]) => h('article', { class: 'person' }, h('div', { class: 'person-name' }, platName(d, pl)), h('ol', { class: 'eng-list' }, ...list.map((e) => engRow(d, e, false)))))) : '');
 }
+// All / People / AI assistants: shown once the session has an AI assistant (or a filter is on); kept while the view refreshes
+function syncEngType(d) {
+  const seg = $('#engType');
+  seg.hidden = !EG.type && !(d?.people ?? []).some(isAgent);
+  for (const b of seg.querySelectorAll('[data-type]')) b.setAttribute('aria-pressed', String(b.dataset.type === EG.type));
+}
+function setEngType(t) {
+  if (!['', 'person', 'ai_agent'].includes(t) || (t === EG.type && EG.data)) return;
+  EG.type = t; EG.data = null; EG.sig = null; EG.req++;
+  syncEngType(null); $('#engType').hidden = false;
+  renderEngagement(); loadEngagement();
+}
+$('#engType').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (b) setEngType(b.dataset.type); });
+$('#engType').addEventListener('keydown', (e) => {         // arrow keys move along the choices (and choose), like a segmented control
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const bs = [...$('#engType').querySelectorAll('[data-type]')], i = bs.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  const j = e.key === 'Home' ? 0 : e.key === 'End' ? bs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + bs.length) % bs.length;
+  bs[j].focus(); setEngType(bs[j].dataset.type);
+});
 const lastEng = (d, p) => d.engagements.filter((e) => e.person === p.id).at(-1)?.time ?? '';
 function renderSummary() {
   if (S.view !== 'summary') return;

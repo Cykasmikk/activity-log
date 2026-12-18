@@ -1,0 +1,508 @@
+{
+ "format": "activity-log-session",
+ "version": 2,
+ "name": "Two-sided fixture",
+ "started_at": "2026-11-19T23:00:00.000Z",
+ "ended_at": "2026-11-19T23:10:00.000Z",
+ "scope": "all apps",
+ "typing": true,
+ "actions": [
+  {
+   "time": "2026-11-19T23:00:05.000Z",
+   "app": "Slack",
+   "action": "switched_app",
+   "summary": "Slack switched_app"
+  },
+  {
+   "time": "2026-11-19T23:00:06.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Slack viewed",
+   "target": "Northwind Ops"
+  },
+  {
+   "time": "2026-11-19T23:02:10.000Z",
+   "app": "Slack",
+   "action": "sent_message",
+   "summary": "Slack sent_message",
+   "target": "Northwind Ops",
+   "text": "On it — rolling back to 4.17 now."
+  },
+  {
+   "time": "2026-11-19T23:03:00.000Z",
+   "app": "Teams",
+   "action": "switched_app",
+   "summary": "Teams switched_app"
+  },
+  {
+   "time": "2026-11-19T23:03:01.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Teams viewed",
+   "target": "Bob Smith"
+  },
+  {
+   "time": "2026-11-19T23:03:40.000Z",
+   "app": "Teams",
+   "action": "sent_message",
+   "summary": "Teams sent_message",
+   "target": "Bob Smith",
+   "text": "Yes, the error rate is back under 0.1%. Writing it up now."
+  },
+  {
+   "time": "2026-11-19T23:05:00.000Z",
+   "app": "ChatGPT",
+   "action": "switched_app",
+   "summary": "ChatGPT switched_app"
+  },
+  {
+   "time": "2026-11-19T23:05:01.000Z",
+   "app": "ChatGPT",
+   "action": "viewed",
+   "summary": "ChatGPT viewed",
+   "target": "Incident write-up"
+  },
+  {
+   "time": "2026-11-19T23:05:10.000Z",
+   "app": "ChatGPT",
+   "action": "sent_message",
+   "summary": "ChatGPT sent_message",
+   "target": "Incident write-up",
+   "text": "Draft a short incident summary: payments API 502s after 4.18, rolled back to 4.17."
+  },
+  {
+   "time": "2026-11-19T23:07:00.000Z",
+   "app": "Windows Security",
+   "action": "switched_app",
+   "summary": "Windows Security switched_app"
+  },
+  {
+   "time": "2026-11-19T23:07:01.000Z",
+   "app": "Windows Security",
+   "action": "viewed",
+   "summary": "Windows Security viewed",
+   "target": "Virus & threat protection"
+  },
+  {
+   "time": "2026-11-19T23:07:30.000Z",
+   "app": "Windows Terminal",
+   "action": "switched_app",
+   "summary": "Windows Terminal switched_app"
+  },
+  {
+   "time": "2026-11-19T23:07:31.000Z",
+   "app": "Windows Terminal",
+   "action": "viewed",
+   "summary": "Windows Terminal viewed",
+   "target": "PowerShell"
+  },
+  {
+   "time": "2026-11-19T23:08:00.000Z",
+   "app": "Windows Terminal",
+   "action": "typed",
+   "summary": "Windows Terminal typed",
+   "target": "PowerShell",
+   "text": "kubectl rollout status deploy/payments-api -n payments",
+   "entered": true
+  }
+ ],
+ "received": [
+  {
+   "time": "2026-11-19T23:00:30.000Z",
+   "from": "person",
+   "speaker": "Carol King",
+   "text": "Prod deploy of 4.18 is throwing 502s on the payments API. Anyone looking?",
+   "app": "Slack",
+   "window": "Northwind Ops",
+   "channel": "Ops Team (5)",
+   "message_kind": "message"
+  },
+  {
+   "time": "2026-11-19T23:00:50.000Z",
+   "from": "person",
+   "speaker": "Carol King",
+   "text": "Error rate is at 12% and climbing.",
+   "app": "Slack",
+   "window": "Northwind Ops",
+   "channel": "Ops Team (5)",
+   "message_kind": "message"
+  },
+  {
+   "time": "2026-11-19T23:01:20.000Z",
+   "from": "person",
+   "speaker": "Dan Wu",
+   "text": "Looks like the new connection-pool limit. Rolling back would be quickest.",
+   "app": "Slack",
+   "window": "Northwind Ops",
+   "channel": "Ops Team (5)",
+   "message_kind": "message"
+  },
+  {
+   "time": "2026-11-19T23:01:40.000Z",
+   "from": "person",
+   "speaker": "Priya Shah",
+   "text": "Agreed. @Sam can you take the rollback? I’ll post in #status.",
+   "app": "Slack",
+   "window": "Northwind Ops",
+   "channel": "Ops Team (5)",
+   "message_kind": "mention"
+  },
+  {
+   "time": "2026-11-19T23:03:15.000Z",
+   "from": "person",
+   "speaker": "Bob Smith",
+   "text": "Did the rollback fix the 502s? Customers are asking.",
+   "app": "Teams",
+   "window": "Bob Smith",
+   "channel": "Bob Smith",
+   "message_kind": "message"
+  },
+  {
+   "time": "2026-11-19T23:05:40.000Z",
+   "from": "ai",
+   "speaker": "ChatGPT",
+   "text": "Incident summary: payments API 502 errors\n\nWhat happened: release 4.18 lowered the database connection-pool limit. Under normal morning load the payments API ran out of connections and returned 502s for about 9 minutes.\nImpact: roughly 12% of card payments failed at the peak; retries succeeded once the rollback finished.\nResponse: the on-call engineer rolled back to 4.17 at 10:02; the error rate was back under 0.1% by 10:04.\nRoot cause: the pool limit change was tested against staging traffic only.\nFollow-up: restore the previous limit, add a load test to the release checklist, and alert on pool saturation above 80%.\nOwner: payments platform team. Review: Tuesday.",
+   "app": "ChatGPT",
+   "window": "Incident write-up",
+   "first_seen": "2026-11-19T23:05:20.000Z"
+  },
+  {
+   "time": "2026-11-19T23:07:10.000Z",
+   "from": "system",
+   "speaker": "Windows Security",
+   "text": "Threat blocked. Microsoft Defender Antivirus found and quarantined Trojan:Script/Wacatac.B!ml in Downloads\\invoice_4471.js.",
+   "app": "Windows Security",
+   "window": "Virus & threat protection"
+  },
+  {
+   "time": "2026-11-19T23:08:20.000Z",
+   "from": "system",
+   "speaker": "PowerShell",
+   "text": "PS C:\\ops> kubectl rollout status deploy/payments-api -n payments\nWaiting for deployment \"payments-api\" rollout to finish: 1 of 4 updated replicas are available...\nWaiting for deployment \"payments-api\" rollout to finish: 2 of 4 updated replicas are available...\nWaiting for deployment \"payments-api\" rollout to finish: 3 of 4 updated replicas are available...\ndeployment \"payments-api\" successfully rolled out\nPS C:\\ops> kubectl get pods -n payments\nNAME                            READY   STATUS    RESTARTS   AGE\npayments-api-7d9c6b8f4-2xk8p    1/1     Running   0          48s\npayments-api-7d9c6b8f4-9qz7m    1/1     Running   0          41s\npayments-api-7d9c6b8f4-hd4lw    1/1     Running   0          35s\npayments-api-7d9c6b8f4-tn6vr    1/1     Running   0          29s\npayments-worker-5b7f9c7d8-lm2qs 1/1     Running   2          6d\nPS C:\\ops> kubectl logs deploy/payments-api -n payments --since=1m | Select-String 502\nPS C:\\ops>",
+   "app": "Windows Terminal",
+   "window": "PowerShell"
+  }
+ ],
+ "seen": [
+  {
+   "time": "2026-11-19T23:02:10.000Z",
+   "gist": "Slack sidebar: unread badges in #general and #random, a huddle running in #design",
+   "items": [
+    "#general: 14 unread",
+    "#random: 3 unread",
+    "#design: huddle in progress (4 people)",
+    "Bob Smith is away until 11:00"
+   ],
+   "app": "Slack",
+   "window": "Northwind Ops"
+  },
+  {
+   "time": "2026-11-19T23:05:40.000Z",
+   "gist": "ChatGPT history: “Q3 planning notes”, “Regex for invoice numbers”, “Kubernetes pool sizing”",
+   "items": [
+    "Q3 planning notes",
+    "Regex for invoice numbers",
+    "Kubernetes pool sizing"
+   ],
+   "app": "ChatGPT",
+   "window": "Incident write-up"
+  }
+ ],
+ "platforms": [
+  {
+   "key": "app:slack",
+   "name": "Slack",
+   "social": true,
+   "source": "ai"
+  },
+  {
+   "key": "app:teams",
+   "name": "Microsoft Teams",
+   "social": true,
+   "source": "ai"
+  },
+  {
+   "key": "chatgpt.com",
+   "name": "ChatGPT",
+   "social": false,
+   "source": "ai"
+  },
+  {
+   "key": "linkedin.com",
+   "name": "LinkedIn",
+   "social": true,
+   "source": "ai"
+  }
+ ],
+ "people": [
+  {
+   "id": "pcar",
+   "name": "Carol King",
+   "identities": [
+    {
+     "platform": "app:slack",
+     "display_name": "Carol King"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "pdan",
+   "name": "Dan Wu",
+   "identities": [
+    {
+     "platform": "app:slack",
+     "display_name": "Dan Wu"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "ppri",
+   "name": "Priya Shah",
+   "identities": [
+    {
+     "platform": "app:slack",
+     "display_name": "Priya Shah"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "pbob",
+   "name": "Bob Smith",
+   "identities": [
+    {
+     "platform": "app:teams",
+     "display_name": "Bob Smith"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "pali",
+   "name": "Alice Nguyen",
+   "identities": [
+    {
+     "platform": "linkedin.com",
+     "display_name": "Alice Nguyen"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "pgpt",
+   "name": "ChatGPT",
+   "identities": [
+    {
+     "platform": "chatgpt.com",
+     "display_name": "ChatGPT"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": [],
+   "type": "ai_agent"
+  }
+ ],
+ "engagements": [
+  {
+   "id": "w1",
+   "time": "2026-11-19T23:00:30.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "pcar",
+   "text": "Prod deploy of 4.18 is throwing 502s on the payments API. Anyone looking?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Ops Team (5)",
+   "thread": "Ops Team (5)",
+   "participants": [
+    "Carol King",
+    "Dan Wu",
+    "Priya Shah"
+   ]
+  },
+  {
+   "id": "w2",
+   "time": "2026-11-19T23:00:50.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "pcar",
+   "text": "Error rate is at 12% and climbing.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Ops Team (5)",
+   "thread": "Ops Team (5)",
+   "participants": [
+    "Carol King",
+    "Dan Wu",
+    "Priya Shah"
+   ]
+  },
+  {
+   "id": "w3",
+   "time": "2026-11-19T23:01:20.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "pdan",
+   "text": "Looks like the new connection-pool limit. Rolling back would be quickest.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Ops Team (5)",
+   "thread": "Ops Team (5)",
+   "participants": [
+    "Carol King",
+    "Dan Wu",
+    "Priya Shah"
+   ]
+  },
+  {
+   "id": "w4",
+   "time": "2026-11-19T23:01:40.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "mention",
+   "direction": "in",
+   "person": "ppri",
+   "text": "Agreed. @Sam can you take the rollback? I’ll post in #status.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Ops Team (5)",
+   "thread": "Ops Team (5)",
+   "participants": [
+    "Carol King",
+    "Dan Wu",
+    "Priya Shah"
+   ]
+  },
+  {
+   "id": "w5",
+   "time": "2026-11-19T23:02:10.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "text": "On it — rolling back to 4.17 now.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Ops Team (5)",
+   "thread": "Ops Team (5)",
+   "participants": [
+    "Carol King",
+    "Dan Wu",
+    "Priya Shah"
+   ]
+  },
+  {
+   "id": "w6",
+   "time": "2026-11-19T23:03:15.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "pbob",
+   "text": "Did the rollback fix the 502s? Customers are asking.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct",
+   "thread": "Bob Smith"
+  },
+  {
+   "id": "w7",
+   "time": "2026-11-19T23:03:40.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "pbob",
+   "text": "Yes, the error rate is back under 0.1%. Writing it up now.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct",
+   "thread": "Bob Smith"
+  },
+  {
+   "id": "w8",
+   "time": "2026-11-19T23:05:10.000Z",
+   "platform": "chatgpt.com",
+   "platform_kind": "other",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "pgpt",
+   "text": "Draft a short incident summary: payments API 502s after 4.18, rolled back to 4.17.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "w9",
+   "time": "2026-11-19T23:05:40.000Z",
+   "platform": "chatgpt.com",
+   "platform_kind": "other",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "pgpt",
+   "text": "Incident summary: payments API 502 errors. Release 4.18 lowered the database connection-pool limit…",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "w10",
+   "time": "2026-11-19T23:09:00.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "post",
+   "direction": "out",
+   "text": "Post-incident notes: what a connection-pool limit taught us about release testing",
+   "source": "ai_final",
+   "confidence": 0.9
+  },
+  {
+   "id": "w11",
+   "time": "2026-11-19T23:09:30.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "comment_received",
+   "direction": "in",
+   "person": "pali",
+   "text": "Great write-up. Did the pool limit make it into the runbook?",
+   "source": "ai_final",
+   "confidence": 0.9
+  },
+  {
+   "id": "w12",
+   "time": "2026-11-19T23:09:45.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "reaction_received",
+   "direction": "in",
+   "person": "pali",
+   "source": "ai_final",
+   "confidence": 0.9
+  }
+ ],
+ "summary": {
+  "text": "Handled the payments API incident: the team flagged 502s in Slack, rolled back to 4.17, confirmed with Bob in Teams and drafted the write-up with ChatGPT.",
+  "bullets": [],
+  "engagements": "",
+  "model": "fixture",
+  "generated_at": "2026-11-19T23:11:00.000Z"
+ }
+}

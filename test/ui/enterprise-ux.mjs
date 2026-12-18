@@ -252,10 +252,12 @@ try {
   await p.uncheck('#kinds input[value="typed"]');
   await p.uncheck('#kinds input[value="saw"]');
   await p.uncheck('#kinds input[value="voice"]');
+  await p.uncheck('#kinds input[value="in"]');
+  await p.uncheck('#kinds input[value="seen"]');
   await p.waitForSelector('#timeline .empty-state');
   ok(/Nothing matches your filters/.test(await p.textContent('#timeline')), 'Event types: turning all off says nothing matches');
   await p.locator('#timeline .empty-state button', { hasText: 'Clear filters' }).click();
-  ok(await p.locator('#kinds input:checked').count() === 5 && await p.locator('.session').count() > 0, 'Clear filters: every event type back on, rows back');
+  ok(await p.locator('#kinds input:checked').count() === 7 && await p.locator('.session').count() > 0, 'Clear filters: every event type back on, rows back');
   const appBtn = p.locator('#apps li button').first();
   const appName = (await appBtn.locator('.a-name').textContent()).trim();
   await appBtn.click();

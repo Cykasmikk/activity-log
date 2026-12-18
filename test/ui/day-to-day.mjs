@@ -535,8 +535,8 @@ try {
   }
 
   // ======================================================================= 12. two-way engagements (what came in, AI assistants)
-  // Minimal viewer support (the visual design is a later slice): inbound kinds read as words (never "undefined"), a group
-  // message that came in names its sender, AI assistants sit apart from People and can't be joined with a person.
+  // Inbound kinds read as plain words (never "undefined"), a group message that came in names its sender, AI assistants
+  // sit apart from People (asked / answered) and can't be joined with a person.
   {
     const before = errors.length + consoleErrors.length;
     const at = (m) => new Date(Date.parse(FX.started_at) + m * 60_000).toISOString();
@@ -569,8 +569,8 @@ try {
         text: $('#engBody').textContent, count: $('#engCount').textContent };
     });
     ok(ui.secs.includes('AI assistants') && JSON.stringify(ui.agents) === '["ChatGPT"]' && !ui.people.includes('ChatGPT')
-      && ui.agentRows.join() === 'Message,Message received', `12. AI assistants: ChatGPT apart from People, its prompt and answer (${ui.secs.join(', ')} | ${ui.agentRows.join()})`);
-    ok(['Message received', 'Mention', 'Reaction received'].every((k) => ui.kinds.includes(k)) && !/undefined/.test(ui.text) && !ui.kinds.some((k) => /_/.test(k)),
+      && ui.agentRows.join() === 'Asked,Answered', `12. AI assistants: ChatGPT apart from People, its prompt and answer (${ui.secs.join(', ')} | ${ui.agentRows.join()})`);
+    ok(['Received message', 'Mentioned you', 'Reacted to your post'].every((k) => ui.kinds.includes(k)) && !/undefined/.test(ui.text) && !ui.kinds.some((k) => /_/.test(k)),
       `12. inbound kinds read as words, never “undefined” (${[...new Set(ui.kinds)].join(', ')})`);
     ok(ui.group.some((x) => /^Carol King: “Is the fix out\?”/.test(x)), `12. a message that came in in a group chat names its sender (${ui.group.join(' | ')})`);
     ok(!ui.agentJoin.some((o) => o !== 'Same person as…') && !ui.peopleJoin.includes('ChatGPT'), '12. a person and an AI assistant are never offered to be joined');

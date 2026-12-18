@@ -350,7 +350,7 @@
    "d": 4,
    "tag": "span",
    "cls": "s-time",
-   "text": "1 min",
+   "text": "1 min · 1 received",
    "box": "910,459,138,31",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
@@ -403,21 +403,21 @@
    "tag": "span",
    "cls": "i",
    "box": "136,515,22,22",
-   "style": "14px|400|rgb(255, 255, 255)|rgb(0, 45, 45)|rgb(255, 255, 255)|0px|2px"
+   "style": "14px|400|rgb(163, 240, 222)|rgb(0, 45, 45)|rgb(163, 240, 222)|0px|2px"
   },
   {
    "d": 6,
    "tag": "svg",
    "cls": "ic",
    "box": "141,520,12,12",
-   "style": "14px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|0px"
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
   },
   {
    "d": 7,
    "tag": "use",
    "attrs": "href=#i-sparkle",
    "box": "143,522,9,9",
-   "style": "14px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|0px"
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
   },
   {
    "d": 5,
@@ -437,11 +437,32 @@
   {
    "d": 6,
    "tag": "span",
-   "cls": "q",
-   "text": "Here are a few: Bubbles, Finn, Goldie, Captain Nemo, Sushi (if you are brave), and Admiral Splash. A two-word name such as Sir Swimsalot also works well for a fish with personality.",
-   "attrs": "title=Click to expand",
+   "id": "q-s_2026-11-20_10-10-00_12",
+   "cls": "q q-clamp q-in",
    "box": "168,541,908,52",
-   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|7px 10px|4px"
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 28px|4px"
+  },
+  {
+   "d": 7,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "178,551,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "182,554,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Here are a few: Bubbles, Finn, Goldie, Captain Nemo, Sushi (if you are brave), and Admiral Splash. A two-word name such as Sir Swimsalot also works well for a fish with personality.",
+   "box": "196,548,870,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 4,

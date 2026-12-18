@@ -1,0 +1,1604 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "div",
+   "id": "timeline",
+   "cls": "timeline",
+   "box": "0,0,362,2088",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "day",
+   "text": "Friday 20 November",
+   "box": "0,0,362,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "section",
+   "cls": "session",
+   "box": "0,28,362,471",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "s-head",
+   "box": "0,28,362,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 16px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "mono mono-lg",
+   "text": "W",
+   "box": "16,45,30,30",
+   "style": "13px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "box": "58,40,260,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-title",
+   "text": "Windows Terminal",
+   "box": "58,40,260,22",
+   "style": "14.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-sub",
+   "text": "PowerShell",
+   "attrs": "title=PowerShell",
+   "box": "58,62,260,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "330,52,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "334,58,8,4",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "s-body",
+   "box": "0,92,362,408",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|4px 16px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev in sys term",
+   "box": "16,96,330,270",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:08:20 am",
+   "attrs": "title=20/11/2026, 10:08:20 am",
+   "box": "16,101,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,101,22,22",
+   "style": "14px|400|rgb(105, 187, 186)|rgb(0, 45, 45)|rgb(105, 187, 186)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,106,12,12",
+   "style": "14px|400|rgb(105, 187, 186)|rgba(0, 0, 0, 0)|rgb(105, 187, 186)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-terminal",
+   "box": "97,108,9,8",
+   "style": "14px|400|rgb(105, 187, 186)|rgba(0, 0, 0, 0)|rgb(105, 187, 186)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,101,226,260",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "PowerShell output",
+   "box": "120,103,113,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "pre",
+   "cls": "term",
+   "text": "PS C:\\ops> kubectl rollout status deploy/payments-api -n payments Waiting for deployment \"payments-api\" rollout to finish: 1 of 4 updated replicas are available... Waiting for deployment \"payments-api\" rollout to finish: 2 of 4 updated replicas are available... Waiting for deployment \"payments-api\" rollout to finish: 3 of 4 updated replicas are available... deployment \"payments-api\" successfully rolled out PS C:\\ops> kubectl get pods -n payments NAME READY STATUS RESTARTS AGE payments-api-7d9c6b8f4-2xk8p 1/1 Running 0 48s payments-api-7d9c6b8f4-9qz7m 1/1 Running 0 41s payments-api-7d9c6b8f4-hd4lw 1/1 Running 0 35s payments-api-7d9c6b8f4-tn6vr 1/1 Running 0 29s payments-worker-5b7f9c7d8-lm2qs 1/1 Running 2 6d PS C:\\ops> kubectl logs deploy/payments-api -n payments --since=1m | Select-String 502 PS C:\\ops>",
+   "attrs": "aria-label=PowerShell output, scrollable",
+   "box": "120,127,226,232",
+   "style": "11.5px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|8px 12px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev typed",
+   "box": "16,366,330,90",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:08:00 am",
+   "attrs": "title=20/11/2026, 10:08:00 am",
+   "box": "16,371,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,371,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,376,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "96,379,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,371,226,80",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Typed",
+   "box": "120,373,38,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q",
+   "text": "kubectl rollout status deploy/payments-api -n payments",
+   "attrs": "title=Click to expand",
+   "box": "120,397,226,52",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|7px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev nav",
+   "box": "16,455,330,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:07:31 am",
+   "attrs": "title=20/11/2026, 10:07:31 am",
+   "box": "16,460,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,460,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,465,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "97,468,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,460,226,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Opened",
+   "box": "120,462,50,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "b",
+   "text": "PowerShell",
+   "box": "170,462,69,17",
+   "style": "14px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "section",
+   "cls": "session",
+   "box": "0,511,362,239",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "s-head",
+   "box": "0,511,362,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 16px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "mono mono-lg",
+   "text": "W",
+   "box": "16,528,30,30",
+   "style": "13px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "box": "58,523,260,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-title",
+   "text": "Windows Security",
+   "box": "58,523,260,22",
+   "style": "14.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-sub",
+   "text": "Virus & threat protection",
+   "attrs": "title=Virus & threat protection",
+   "box": "58,545,260,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "330,535,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "334,541,8,4",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "s-body",
+   "box": "0,575,362,175",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|4px 16px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "alerting ev in sys",
+   "box": "16,579,330,127",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:07:10 am",
+   "attrs": "title=20/11/2026, 10:07:10 am",
+   "box": "16,584,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,584,22,22",
+   "style": "14px|400|rgb(252, 204, 127)|rgb(0, 45, 45)|rgb(252, 204, 127)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,589,12,12",
+   "style": "14px|400|rgb(252, 204, 127)|rgba(0, 0, 0, 0)|rgb(252, 204, 127)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-alert",
+   "box": "96,591,10,8",
+   "style": "14px|400|rgb(252, 204, 127)|rgba(0, 0, 0, 0)|rgb(252, 204, 127)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,584,226,117",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Windows Security said",
+   "box": "120,586,140,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r6",
+   "cls": "q q-clamp q-in",
+   "box": "120,610,226,89",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,620,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,623,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Threat blocked. Microsoft Defender Antivirus found and quarantined Trojan:Script/Wacatac.B!ml in Downloads\\invoice_4471.js.",
+   "box": "144,617,192,75",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev nav",
+   "box": "16,706,330,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:07:01 am",
+   "attrs": "title=20/11/2026, 10:07:01 am",
+   "box": "16,711,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,711,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,716,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "97,718,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,711,226,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Opened",
+   "box": "120,713,50,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "b",
+   "text": "Virus & threat protection",
+   "box": "170,713,148,17",
+   "style": "14px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "section",
+   "cls": "session",
+   "box": "0,762,362,435",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "s-head",
+   "box": "0,762,362,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 16px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "mono mono-lg",
+   "text": "C",
+   "box": "16,779,30,30",
+   "style": "13px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "box": "58,774,260,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-title",
+   "text": "ChatGPT",
+   "box": "58,774,260,22",
+   "style": "14.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-sub",
+   "text": "Incident write-up",
+   "attrs": "title=Incident write-up",
+   "box": "58,796,260,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "330,786,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "334,792,8,4",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "s-body",
+   "box": "0,826,362,371",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|4px 16px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev reply",
+   "box": "16,830,330,189",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:05:40 am",
+   "attrs": "title=Began 20/11/2026, 10:05:20 am, last grew 20/11/2026, 10:05:40 am",
+   "box": "16,835,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,835,22,22",
+   "style": "14px|400|rgb(163, 240, 222)|rgb(0, 45, 45)|rgb(163, 240, 222)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,840,12,12",
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "97,841,9,9",
+   "style": "14px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,835,226,179",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "ChatGPT replied",
+   "box": "120,837,100,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r5",
+   "cls": "q q-clamp q-in",
+   "box": "120,861,226,127",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,870,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,873,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Incident summary: payments API 502 errors What happened: release 4.18 lowered the database connection-pool limit. Under normal morning load the payments API ran out of connections and returned 502s for about 9 minutes. Impact: roughly 12% of card payments failed at the peak; retries succeeded once the rollback finished. Response: the on-call engineer rolled back to 4.17 at 10:02; the error rate was back under 0.1% by 10:04. Root cause: the pool limit change was tested against staging traffic only. Follow-up: restore the previous limit, add a load test to the release checklist, and alert on pool saturation above 80%. Owner: payments platform team. Review: Tuesday.",
+   "box": "144,868,192,113",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "q-more",
+   "text": "Show full reply",
+   "box": "120,991,77,22",
+   "style": "12px|500|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|2px 0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev seen",
+   "box": "16,1018,330,26",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|2px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:05:40 am",
+   "attrs": "title=20/11/2026, 10:05:40 am",
+   "box": "16,1020,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1020,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgb(0, 45, 45)|oklab(0.606523 -0.0385551 -0.0111557 / 0.8)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1025,12,12",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-glance",
+   "box": "96,1028,10,7",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1020,226,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "seen-btn",
+   "attrs": "title=Show what was seen",
+   "box": "120,1020,226,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 4px 0px 0px|2px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "seen-v",
+   "text": "Seen",
+   "box": "120,1020,26,22",
+   "style": "12px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "seen-gist",
+   "text": "ChatGPT history: “Q3 planning notes”, “Regex for invoice numbers”, “Kubernetes pool sizing”",
+   "box": "152,1020,172,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic seen-chev",
+   "box": "330,1025,12,12",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "333,1030,6,3",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev typed",
+   "box": "16,1044,330,108",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:05:10 am",
+   "attrs": "title=20/11/2026, 10:05:10 am",
+   "box": "16,1049,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1049,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1054,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "96,1057,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1049,226,98",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Sent to ChatGPT",
+   "box": "120,1051,100,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q",
+   "text": "Draft a short incident summary: payments API 502s after 4.18, rolled back to 4.17.",
+   "attrs": "title=Click to expand",
+   "box": "120,1075,226,70",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|7px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev nav",
+   "box": "16,1153,330,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:05:01 am",
+   "attrs": "title=20/11/2026, 10:05:01 am",
+   "box": "16,1158,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1158,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1163,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "97,1165,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1158,226,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Opened",
+   "box": "120,1160,50,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "b",
+   "text": "Incident write-up",
+   "box": "170,1160,103,17",
+   "style": "14px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "section",
+   "cls": "session",
+   "box": "0,1209,362,291",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "s-head",
+   "box": "0,1209,362,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 16px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "mono mono-lg",
+   "text": "T",
+   "box": "16,1225,30,30",
+   "style": "13px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "box": "58,1221,260,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-title",
+   "text": "Teams",
+   "box": "58,1221,260,22",
+   "style": "14.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-sub",
+   "text": "Bob Smith",
+   "attrs": "title=Bob Smith",
+   "box": "58,1242,260,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "330,1232,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "334,1238,8,4",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "s-body",
+   "box": "0,1272,362,227",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|4px 16px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev typed",
+   "box": "16,1276,330,90",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:03:40 am",
+   "attrs": "title=20/11/2026, 10:03:40 am",
+   "box": "16,1281,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1281,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1286,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "96,1289,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1281,226,80",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Sent to Teams",
+   "box": "120,1283,87,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q",
+   "text": "Yes, the error rate is back under 0.1%. Writing it up now.",
+   "attrs": "title=Click to expand",
+   "box": "120,1307,226,52",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|7px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,1366,330,90",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:03:15 am",
+   "attrs": "title=20/11/2026, 10:03:15 am",
+   "box": "16,1371,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "av i",
+   "text": "BS",
+   "box": "90,1371,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(54, 101, 47)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1371,226,80",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Bob Smith wrote",
+   "box": "120,1373,101,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r4",
+   "cls": "q q-clamp q-in",
+   "box": "120,1397,226,52",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,1406,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,1409,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Did the rollback fix the 502s? Customers are asking.",
+   "box": "144,1404,192,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev nav",
+   "box": "16,1455,330,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:03:01 am",
+   "attrs": "title=20/11/2026, 10:03:01 am",
+   "box": "16,1460,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1460,22,22",
+   "style": "14px|400|rgb(59, 157, 157)|rgb(0, 45, 45)|rgb(59, 157, 157)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1465,12,12",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "97,1468,9,8",
+   "style": "14px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1460,226,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Opened",
+   "box": "120,1462,50,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "b",
+   "text": "Bob Smith",
+   "box": "170,1462,62,17",
+   "style": "14px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "section",
+   "cls": "session",
+   "box": "0,1511,362,576",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "s-head",
+   "box": "0,1511,362,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 16px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "mono mono-lg",
+   "text": "S",
+   "box": "16,1528,30,30",
+   "style": "13px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "box": "58,1523,260,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-title",
+   "text": "Slack",
+   "box": "58,1523,260,22",
+   "style": "14.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "s-sub",
+   "text": "Northwind Ops",
+   "attrs": "title=Northwind Ops",
+   "box": "58,1545,260,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "330,1535,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "334,1541,8,4",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "s-body",
+   "box": "0,1575,362,513",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|4px 16px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev typed",
+   "box": "16,1579,330,71",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:02:10 am",
+   "attrs": "title=20/11/2026, 10:02:10 am",
+   "box": "16,1584,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1584,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1589,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "96,1592,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1584,226,61",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Sent to Slack",
+   "box": "120,1586,80,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q",
+   "text": "On it — rolling back to 4.17 now.",
+   "attrs": "title=Click to expand",
+   "box": "120,1610,226,33",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|7px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev seen",
+   "box": "16,1650,330,26",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|2px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:02:10 am",
+   "attrs": "title=20/11/2026, 10:02:10 am",
+   "box": "16,1652,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "i",
+   "box": "90,1652,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgb(0, 45, 45)|oklab(0.606523 -0.0385551 -0.0111557 / 0.8)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "95,1657,12,12",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-glance",
+   "box": "96,1659,10,7",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1652,226,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "seen-btn",
+   "attrs": "title=Show what was seen",
+   "box": "120,1652,226,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 4px 0px 0px|2px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "seen-v",
+   "text": "Seen",
+   "box": "120,1652,26,22",
+   "style": "12px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "seen-gist",
+   "text": "Slack sidebar: unread badges in #general and #random, a huddle running in #design",
+   "box": "152,1652,172,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic seen-chev",
+   "box": "330,1657,12,12",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "333,1661,6,3",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,1676,330,114",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:01:40 am",
+   "attrs": "title=20/11/2026, 10:01:40 am",
+   "box": "16,1681,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "av i",
+   "text": "PS",
+   "box": "90,1681,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(47, 101, 87)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1681,226,104",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Priya Shah mentioned you",
+   "box": "120,1683,160,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "x",
+   "text": "in Ops Team (5)",
+   "box": "120,1685,198,38",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r3",
+   "cls": "q q-clamp q-in",
+   "box": "120,1731,226,52",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,1740,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,1743,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Agreed. @Sam can you take the rollback? I’ll post in #status.",
+   "box": "144,1738,192,38",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,1789,330,109",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:01:20 am",
+   "attrs": "title=20/11/2026, 10:01:20 am",
+   "box": "16,1794,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "av i",
+   "text": "DW",
+   "box": "90,1794,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(100, 101, 47)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1794,226,99",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Dan Wu wrote",
+   "box": "120,1796,87,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "x",
+   "text": "in Ops Team (5)",
+   "box": "213,1798,80,15",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r2",
+   "cls": "q q-clamp q-in",
+   "box": "120,1821,226,70",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,1831,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,1834,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Looks like the new connection-pool limit. Rolling back would be quickest.",
+   "box": "144,1828,192,56",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,1899,330,72",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:00:50 am",
+   "attrs": "title=20/11/2026, 10:00:50 am",
+   "box": "16,1904,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "av i",
+   "text": "CK",
+   "box": "90,1904,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(47, 101, 67)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1904,226,62",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "v",
+   "text": "Carol King wrote",
+   "box": "120,1906,102,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "x",
+   "text": "in Ops Team (5)",
+   "box": "228,1908,80,15",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r1",
+   "cls": "q q-clamp q-in",
+   "box": "120,1931,226,33",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,1940,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,1943,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Error rate is at 12% and climbing.",
+   "box": "144,1938,192,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "cont ev from-person in",
+   "box": "16,1970,330,79",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 0px 5px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:00:30 am",
+   "attrs": "title=20/11/2026, 10:00:30 am",
+   "box": "16,1970,66,22",
+   "style": "10.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "cont-node i",
+   "box": "90,1970,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "s",
+   "box": "120,1970,226,74",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "sr-only",
+   "text": "Carol King wrote:",
+   "box": "119,1969,1,1",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r0",
+   "cls": "q q-clamp q-in",
+   "box": "120,1972,226,70",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 24px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "128,1982,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "132,1985,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Prod deploy of 4.18 is throwing 502s on the payments API. Anyone looking?",
+   "box": "144,1979,192,56",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "button",
+   "cls": "show-more",
+   "text": "Show 1 earlier in this session",
+   "box": "16,2054,152,22",
+   "style": "12px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|2px 0px|0px"
+  }
+ ],
+ "needs": []
+}

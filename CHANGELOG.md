@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Two-sided Timeline.** What came in for the user reads as inbound: a sea-glass tinted well with a 1px inset ring and
+  an incoming glyph (the user's own typed and sent quotes stay plain wells). People get their initials on the rail
+  (hue from the name, AA in every theme) and a run of one sender's messages in one conversation shares one label, each
+  keeping its time; the channel shows only when it differs from the card's window. AI answers extend the "replied"
+  row: clamped at six lines with Show full reply / Show less (`aria-expanded`, `aria-controls`), a grown answer
+  updates in place and settles once (200 ms, none with `prefers-reduced-motion`). System dialogs "said" (alert or info
+  icon); terminal output sits in a monospace, keyboard-focusable scroll region opened at its newest line. What was
+  only seen in passing is one muted, collapsed line on a dashed node with a disclosure for its items. Card headers
+  count what was received; Event types gain **Received** and **Seen in passing**. Saved sessions show their
+  `received` / `seen` too.
+- **Two-way Engagement view.** Every row carries an in/out glyph and words ("Received message", "Replied to you",
+  "Commented on your post", "Mentioned you", "Reacted to your post"; with an AI assistant "Asked" / "Answered"),
+  received quotes in the inbound wash, person summaries with in / out counts once something came in, a thread chip
+  for group-chat messages on a person's card, an **Agent** plate (sparkle, solid) for AI assistants unlike the dashed
+  "AI" (found by the AI) tag, and an All / People / AI assistants segmented control (`aria-pressed`, arrow keys,
+  `GET /api/engagement?type=`, kept across refreshes, shown once a session has an AI assistant).
+- Tests: `test/ui/two-sided.mjs` (click-through, keyboard, contrast in Deep and Paper, 390 px), fixture
+  `test/fixtures/two-sided-session.json`, and seven new UI regression screens (`timeline-two-sided`,
+  `timeline-seen-open`, `timeline-two-sided-light`, `timeline-two-sided-mobile`, `engagement-two-way`,
+  `engagement-two-way-light`, `engagement-agents`).
+
 ## [0.2.0] - 2026-12-16
 
 Activity Log is now **one flavour, the web container**, with encrypted object storage, retention, hard deletes

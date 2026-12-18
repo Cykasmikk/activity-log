@@ -85,6 +85,7 @@ if (!only) {
   await suite('ui: enterprise UX click-through, keyboard, OIDC, egress', 'test/ui/enterprise-ux.mjs', []);
   await suite('ui: day-to-day journeys (reload, delete, rename, round trip, AI, jump)', 'test/ui/day-to-day.mjs', []);
   await suite('ui: Timeline flush (delete here / elsewhere / open session, new recording, late answers ignored)', 'test/ui/timeline-reset.mjs', []);
+  await suite('ui: two-sided capture (received people/groups/AI/system/terminal, seen, two-way engagements, filter, keyboard, contrast, 390 px)', 'test/ui/two-sided.mjs', []);
   await suite('ui: multi-user segregation & Ping security-group sharing', 'test/ui/segregation.mjs', []);
   await suite('ui: training data admin (no DOM for others, filters, paging, preview, export download, purges, live, keyboard, contrast)', 'test/ui/training-admin.mjs', []);
 }

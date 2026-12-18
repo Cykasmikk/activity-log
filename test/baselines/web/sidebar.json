@@ -4,7 +4,7 @@
    "d": 0,
    "tag": "div",
    "cls": "side-filters-in",
-   "box": "0,0,232,422",
+   "box": "0,0,232,483",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -234,7 +234,7 @@
    "d": 1,
    "tag": "section",
    "cls": "side-sec",
-   "box": "0,224,232,198",
+   "box": "0,224,232,259",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 10px 10px|0px"
   },
   {
@@ -250,7 +250,7 @@
    "tag": "div",
    "id": "kinds",
    "cls": "facets",
-   "box": "10,260,212,152",
+   "box": "10,260,212,213",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -290,7 +290,7 @@
   {
    "d": 3,
    "tag": "label",
-   "cls": "facet k-voice",
+   "cls": "facet k-in",
    "box": "10,291,212,30",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|5px 8px|4px"
   },
@@ -305,26 +305,26 @@
    "tag": "svg",
    "cls": "ic",
    "box": "43,297,16,16",
-   "style": "13px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
+   "style": "13px|400|rgb(105, 187, 186)|rgba(0, 0, 0, 0)|rgb(105, 187, 186)|0px|0px"
   },
   {
    "d": 5,
    "tag": "use",
-   "attrs": "href=#i-mic",
-   "box": "47,299,9,12",
-   "style": "13px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
+   "attrs": "href=#i-incoming",
+   "box": "48,301,7,7",
+   "style": "13px|400|rgb(105, 187, 186)|rgba(0, 0, 0, 0)|rgb(105, 187, 186)|0px|0px"
   },
   {
    "d": 4,
    "tag": "span",
-   "text": "Speech",
+   "text": "Received",
    "box": "68,296,146,20",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "label",
-   "cls": "facet k-typed",
+   "cls": "facet k-voice",
    "box": "10,321,212,30",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|5px 8px|4px"
   },
@@ -339,26 +339,26 @@
    "tag": "svg",
    "cls": "ic",
    "box": "43,328,16,16",
-   "style": "13px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+   "style": "13px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
   },
   {
    "d": 5,
    "tag": "use",
-   "attrs": "href=#i-keyboard",
-   "box": "45,332,13,8",
-   "style": "13px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+   "attrs": "href=#i-mic",
+   "box": "47,330,9,12",
+   "style": "13px|400|rgb(157, 215, 215)|rgba(0, 0, 0, 0)|rgb(157, 215, 215)|0px|0px"
   },
   {
    "d": 4,
    "tag": "span",
-   "text": "Typing & clipboard",
+   "text": "Speech",
    "box": "68,326,146,20",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "label",
-   "cls": "facet k-nav",
+   "cls": "facet k-typed",
    "box": "10,352,212,30",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|5px 8px|4px"
   },
@@ -373,26 +373,26 @@
    "tag": "svg",
    "cls": "ic",
    "box": "43,358,16,16",
-   "style": "13px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+   "style": "13px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
   },
   {
    "d": 5,
    "tag": "use",
-   "attrs": "href=#i-window",
-   "box": "45,361,12,10",
-   "style": "13px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+   "attrs": "href=#i-keyboard",
+   "box": "45,362,13,8",
+   "style": "13px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
   },
   {
    "d": 4,
    "tag": "span",
-   "text": "Windows opened",
+   "text": "Typing & clipboard",
    "box": "68,357,146,20",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "label",
-   "cls": "facet k-act",
+   "cls": "facet k-nav",
    "box": "10,382,212,30",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|5px 8px|4px"
   },
@@ -407,20 +407,88 @@
    "tag": "svg",
    "cls": "ic",
    "box": "43,389,16,16",
+   "style": "13px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-window",
+   "box": "45,392,12,10",
+   "style": "13px|400|rgb(59, 157, 157)|rgba(0, 0, 0, 0)|rgb(59, 157, 157)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Windows opened",
+   "box": "68,387,146,20",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "facet k-act",
+   "box": "10,413,212,30",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|5px 8px|4px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "18,419,16,16",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|2px 2px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "43,419,16,16",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 5,
    "tag": "use",
    "attrs": "href=#i-cursor",
-   "box": "46,391,10,11",
+   "box": "46,421,10,11",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "span",
    "text": "Clicks & scrolls",
-   "box": "68,387,146,20",
+   "box": "68,418,146,20",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "label",
+   "cls": "facet k-seen",
+   "box": "10,443,212,30",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|5px 8px|4px"
+  },
+  {
+   "d": 4,
+   "tag": "input",
+   "box": "18,450,16,16",
+   "style": "13.3333px|400|rgb(255, 255, 255)|rgba(0, 0, 0, 0)|rgb(255, 255, 255)|0px|2px 2px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "43,450,16,16",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-glance",
+   "box": "45,453,13,9",
+   "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Seen in passing",
+   "box": "68,448,146,20",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   }
  ],

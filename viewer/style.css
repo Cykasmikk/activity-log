@@ -1512,3 +1512,101 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .tr-table td.tr-empty { display: block; padding: 24px 10px }
   .tr-pager { flex-wrap: wrap }
 }
+
+/* ---- Two-sided capture on the Timeline: what came in for the user, and what was only seen in passing ------------
+   Inbound reads as inbound without a louder voice: a well tinted toward sea glass with a 1px inset ring and a small
+   incoming glyph (the user's own typed and sent quotes stay plain wells). People get their initials on the rail; a
+   run of one person's messages shares one label. AI answers extend the "replied" row (sparkle) and clamp at six
+   lines. System dialogs say who spoke; console output sits in its own monospace scroll region. Seen is background:
+   one muted line on a hollow, dashed node, its items behind a disclosure. */
+.ev .q.q-in { position: relative; padding-left: 28px; color: var(--ink); overflow-wrap: anywhere;
+  background: color-mix(in oklab, var(--seaglass-wash) 42%, var(--well));
+  box-shadow: var(--shadow-deboss), inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 30%, transparent) }
+.ev .q.q-in:hover { box-shadow: var(--shadow-deboss), inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 55%, transparent) }
+.ev .q .q-dir { position: absolute; left: 10px; top: 9.5px; width: 12px; height: 12px; stroke-width: 2; color: var(--seaglass-ink) }
+.ev .q.q-clamp { max-height: none; cursor: auto }
+.ev .q.q-clamp .q-body { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden }
+.ev .q.q-clamp.open .q-body { display: block; -webkit-line-clamp: unset }
+.ev .q.q-clamp:hover { box-shadow: var(--shadow-deboss), inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 30%, transparent) }
+.q-more { display: inline-flex; align-items: center; margin: 2px 0 0; padding: 2px 0; border: 0; background: none; color: var(--link-ink); font: 500 12px/18px var(--sans); cursor: pointer }
+.q-more:hover { text-decoration: underline; text-underline-offset: 2px }
+.q-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs) }
+.ev.reply .i { color: var(--seaglass-ink) }
+/* people: initials on a small cut plate, hue from the name; a deeper plate keeps the light initials at AA in every theme */
+.ev .i.av { box-shadow: none; border: 0; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
+  background-color: hsl(var(--hue, 180) 36% 29%); color: #fbf8f2; font: 600 9.5px/1 var(--sans); letter-spacing: .02em;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 3.5px), calc(100% - 3.5px) 100%, 0 100%) }
+.ev .i.cont-node { box-shadow: none; border: 0; background: none }
+.ev .i.cont-node::before { content: ""; width: 5px; height: 5px; border-radius: 1px; background: var(--surface-1); box-shadow: 0 0 0 1px var(--line-strong) }
+.ev.in.cont { padding-top: 0 }
+.ev.in.cont .q { margin-top: 2px }
+.ev.sys .i { --c: var(--k-heard) }
+.ev.sys.alerting .i { --c: var(--warning-ink) }
+/* console output: monospace is right for code; its own scroll region, newest line in view */
+.ev pre.term { display: block; margin: 4px 0 2px; padding: 8px 12px; max-height: 232px; overflow: auto; border-radius: var(--radius-sm);
+  background: var(--well); box-shadow: var(--shadow-deboss), inset 0 0 0 1px color-mix(in oklab, var(--line) 45%, transparent);
+  color: var(--ink); font: 11.5px/1.55 var(--mono); white-space: pre; tab-size: 4; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
+.ev pre.term:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+/* seen in passing: never louder than an action */
+.ev.seen { padding: 2px 0 }
+.ev.seen .i { box-shadow: none; border: 1px dashed color-mix(in oklab, var(--line) 80%, transparent); background: var(--surface-1); color: var(--ink-muted) }
+.seen-btn { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 0 4px 0 0; border: 0; border-radius: var(--radius-xs); background: none;
+  color: var(--ink-muted); font: 400 12px/22px var(--sans); text-align: left; cursor: pointer; transition: color var(--t-fast) var(--ease) }
+.seen-btn:hover { color: var(--ink) }
+.seen-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+.seen-v { flex: none; font-weight: 600 }
+.seen-gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.seen-chev { flex: none; width: 12px; height: 12px; transition: transform var(--t) var(--ease) }
+.seen-btn[aria-expanded="true"] .seen-chev { transform: rotate(180deg) }
+.seen-more { margin: 2px 0 4px; padding: 7px 10px; border: 1px dashed color-mix(in oklab, var(--line) 70%, transparent); border-radius: var(--radius-sm);
+  color: var(--ink-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
+.seen-more p { margin: 0 0 4px }
+.seen-more ul { margin: 0; padding-left: 16px }
+.seen-more li + li { margin-top: 1px }
+.facet.k-in { --kc: var(--k-heard) } .facet.k-seen { --kc: var(--ink-muted) }
+@media (prefers-reduced-motion: no-preference) {
+  .ev.grew .q, .ev.grew pre.term { animation: al-settle 220ms var(--pt-ease) }
+  @keyframes al-settle { from { opacity: .55; background-color: var(--seaglass-wash) } }
+}
+@media (max-width: 480px) {
+  .ev .q.q-in { padding-left: 24px }
+  .ev .q .q-dir { left: 8px }
+}
+
+/* ---- Two-way engagements: what came in is marked by an incoming glyph and the inbound wash; what the user did by an
+   outgoing one. AI assistants carry an "Agent" plate with the sparkle (the dashed "AI" tag still means "found by the
+   AI"). Group-chat messages on a person's card name their thread in a small chip. */
+.eng-list li { grid-template-columns: 64px 164px minmax(0, 1fr) auto }
+.eng-list .k { display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
+.eng-dir { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: var(--radius-xs); color: var(--ink-muted); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--line) 70%, transparent) }
+.eng-dir .ic { width: 11px; height: 11px; stroke-width: 2.25; vertical-align: 0 }
+.eng-dir.in { color: var(--seaglass-ink); background: color-mix(in oklab, var(--seaglass-wash) 60%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 35%, transparent) }
+.eng-list li.eng-in .k { color: var(--ink) }
+.eng-q { display: inline; padding: 1px 6px; border-radius: var(--radius-xs); color: var(--ink);
+  background: color-mix(in oklab, var(--seaglass-wash) 42%, var(--well)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 30%, transparent);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone }
+.thread-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 20px; margin-right: 6px; padding: 0 7px 0 5px; vertical-align: 1px;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs); color: var(--ink); font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: linear-gradient(315deg, transparent 4.2px, color-mix(in oklab, var(--ink) 9%, var(--surface-2)) 4.2px) }
+.thread-chip .ic { flex: none; width: 12px; height: 12px; color: var(--ink-muted); vertical-align: 0 }
+.badge-agent { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px; border-radius: var(--radius-xs) var(--radius-xs) 0 var(--radius-xs);
+  color: var(--on-primary); background: linear-gradient(315deg, transparent 4.2px, var(--primary) 4.2px); font-size: 11.5px; font-weight: 600; white-space: nowrap }
+.badge-agent .ic { width: 12px; height: 12px; vertical-align: 0 }
+.avatar.agent { background: var(--seaglass-wash); color: var(--seaglass-ink); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--seaglass-ink) 30%, transparent) }
+.avatar.agent .ic { width: 20px; height: 20px }
+/* the description and its caveat ("Found by the AI: check before relying on it.") always show in full: they wrap, and
+   the filter moves to its own row when space runs out (never an ellipsis, never hidden on small screens) */
+.eng-view .actions-bar { flex-wrap: wrap; row-gap: 8px }
+.eng-view .actions-note { display: block; flex: 1 1 320px; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.45 }
+.eng-type { flex: none }
+.eng-type .seg-btn .ic { width: 13px; height: 13px; color: currentColor }
+.eng-type .seg-btn:disabled { opacity: .5; cursor: not-allowed }
+@media (max-width: 720px) {
+  .eng-list li { grid-template-columns: 56px minmax(0, 1fr); row-gap: 2px }
+  .eng-list .t { grid-column: 1; grid-row: 1 }
+  .eng-list .k { display: inline-flex; grid-column: 2; grid-row: 1 }
+  .eng-list .x { grid-column: 2; grid-row: 2 }
+  .eng-view .actions-tools { flex: 1 1 100%; flex-wrap: wrap }
+  .eng-type { flex: 1 1 100% }
+  .eng-type .seg-btn { flex: 1; justify-content: center; padding: 0 6px; white-space: nowrap }
+}

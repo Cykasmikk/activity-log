@@ -221,7 +221,7 @@ try {
     ok(left, 'C. the other browser leaves it: no rows, strips or drawer of it remain');
   }
 
-  // ======================================================================= D. event kinds from two-sided capture (neutral for now)
+  // ======================================================================= D. event kinds from two-sided capture
   {
     const r = await p.evaluate(() => {
       const t = (s) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
@@ -236,12 +236,13 @@ try {
       ingest([{ id: 'tsd-6', time: t(6), kind: 'received', from: 'ai', speaker: 'Copilot', text: 'Partial answer, now complete.', app: 'Chrome', window: 'Chat', replaces: 'tsd-3', first_seen: t(3) }]);
       render();
       const text = $('#timeline').innerText;
-      const out = { text, bob: /Bob Smith wrote/.test(text) && /Yes, here/.test(text), ai: (text.match(/Copilot wrote/g) ?? []).length, partial: S.events.has('tsd-3'),
-        fakeClick: /Not a click|Clicked/.test(text), seen: /A feed/.test(text) };
+      const seenRow = document.querySelector('#timeline .ev.seen');
+      const out = { text, bob: /Bob Smith wrote/.test(text) && /Yes, here/.test(text), ai: (text.match(/Copilot replied/g) ?? []).length, partial: S.events.has('tsd-3'),
+        fakeClick: /Not a click|Clicked/.test(text), seen: !!seenRow && /A feed/.test(seenRow.textContent) && seenRow.querySelector('.seen-btn')?.getAttribute('aria-expanded') === 'false' };
       resetTimeline(); loadInitial();
       return out;
     });
-    ok(r.bob && r.ai === 1 && !r.partial && !r.fakeClick && !r.seen, `D. received messages show neutrally; a grown AI answer is one row; seen and unknown kinds never render as clicks ${JSON.stringify({ ...r, text: undefined })}`);
+    ok(r.bob && r.ai === 1 && !r.partial && !r.fakeClick && r.seen, `D. received messages show; a grown AI answer is one “replied” row; seen is one collapsed line; unknown kinds never render as clicks ${JSON.stringify({ ...r, text: undefined })}`);
   }
 
   ok(!errors.length, `no page or console errors (${errors.join(' | ')})`);

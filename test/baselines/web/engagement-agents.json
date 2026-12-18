@@ -1,0 +1,410 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "id": "engageView",
+   "cls": "actions-view eng-view",
+   "attrs": "aria-label=Engagement",
+   "box": "0,0,1056,286",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "actions-bar",
+   "box": "0,0,1056,58",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "engCount",
+   "cls": "label",
+   "text": "1 AI assistant · 2 engagements",
+   "box": "16,21,164,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "engNote",
+   "cls": "actions-note",
+   "text": "People you messaged and who messaged you, what you posted, followed or looked up, grouped by person. Found by the AI: check before relying on it.",
+   "box": "192,12,627,35",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "actions-tools",
+   "box": "831,11,213,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engType",
+   "cls": "eng-type seg",
+   "attrs": "aria-label=Show",
+   "box": "831,11,213,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "All",
+   "box": "834,14,35,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "People",
+   "box": "871,14,58,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "AI assistants",
+   "box": "931,14,110,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "941,23,13,13",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "943,24,9,10",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "id": "engBody",
+   "cls": "eng-body",
+   "box": "0,58,1056,228",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "section",
+   "cls": "eng-sec",
+   "attrs": "aria-label=AI assistants",
+   "box": "16,74,1024,196",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "label",
+   "text": "AI assistants",
+   "box": "16,74,1024,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "eng-people",
+   "box": "16,98,1024,172",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "article",
+   "cls": "person",
+   "box": "16,98,1024,172",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|14px 16px|10px"
+  },
+  {
+   "d": 5,
+   "tag": "div",
+   "cls": "person-head",
+   "box": "32,112,992,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "button",
+   "cls": "agent avatar",
+   "attrs": "title=ChatGPT aria-label=ChatGPT: profile picture",
+   "box": "32,112,40,40",
+   "style": "14px|600|rgb(163, 240, 222)|rgb(17, 77, 70)|rgb(163, 240, 222)|0px|4px"
+  },
+  {
+   "d": 7,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "42,122,20,20",
+   "style": "14px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "46,125,14,15",
+   "style": "14px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "div",
+   "box": "84,112,190,41",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "div",
+   "cls": "group-title",
+   "box": "84,112,190,23",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "person-name",
+   "text": "ChatGPT",
+   "box": "84,112,58,23",
+   "style": "15px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "badge-agent",
+   "text": "Agent",
+   "attrs": "title=An AI assistant you used, not a person",
+   "box": "150,113,60,20",
+   "style": "11.5px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px 8px 0px 6px|2px 2px 0px"
+  },
+  {
+   "d": 9,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "156,117,12,12",
+   "style": "11.5px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 10,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "158,119,9,9",
+   "style": "11.5px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "div",
+   "cls": "person-sub",
+   "text": "2 engagements · 1 in · 1 out · ChatGPT",
+   "box": "84,135,190,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "div",
+   "cls": "chips",
+   "box": "32,161,992,26",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "chip",
+   "text": "ChatGPT",
+   "box": "32,161,84,26",
+   "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|3px 10px 3px 3px|2px 2px 0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "avatar sm",
+   "text": "C",
+   "attrs": "title=ChatGPT aria-label=ChatGPT: profile picture",
+   "box": "35,164,20,20",
+   "style": "9px|600|rgb(251, 246, 237)|rgb(52, 178, 125)|rgb(251, 246, 237)|0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "ol",
+   "cls": "eng-list",
+   "box": "32,197,992,59",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "li",
+   "cls": "eng-out",
+   "box": "32,197,992,29",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "t",
+   "text": "10:05 am",
+   "attrs": "title=Show in Actions",
+   "box": "32,205,64,14",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "k",
+   "text": "Asked",
+   "box": "106,202,164,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "eng-dir out",
+   "attrs": "title=You did this",
+   "box": "106,203,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
+  },
+  {
+   "d": 9,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "109,205,11,11",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 10,
+   "tag": "use",
+   "attrs": "href=#i-outgoing",
+   "box": "111,209,5,5",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "x",
+   "text": "“Draft a short incident summary: payments API 502s after 4.18, rolled back to 4.17.”",
+   "box": "280,202,691,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "ai-tag",
+   "text": "AI",
+   "attrs": "title=Found by the AI (90% sure)",
+   "box": "724,203,21,17",
+   "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "chat-tag",
+   "text": "1-on-1",
+   "attrs": "title=A private conversation with one person",
+   "box": "751,203,40,16",
+   "style": "10.5px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 5px|2px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "p",
+   "text": "ChatGPT",
+   "box": "981,203,43,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "li",
+   "cls": "eng-in",
+   "box": "32,227,992,29",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "button",
+   "cls": "t",
+   "text": "10:05 am",
+   "attrs": "title=Show in Actions",
+   "box": "32,236,64,14",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "k",
+   "text": "Answered",
+   "box": "106,232,164,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "eng-dir in",
+   "attrs": "title=Came in for you",
+   "box": "106,234,16,16",
+   "style": "12.5px|400|rgb(163, 240, 222)|oklab(0.381102 -0.0602673 -0.00383046 / 0.6)|rgb(163, 240, 222)|0px|2px"
+  },
+  {
+   "d": 9,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "109,236,11,11",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 10,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "112,239,5,5",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "x",
+   "box": "280,233,691,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "eng-q",
+   "text": "“Incident summary: payments API 502 errors. Release 4.18 lowered the database connection-pool limit…”",
+   "box": "280,233,563,18",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|1px 6px|2px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "ai-tag",
+   "text": "AI",
+   "attrs": "title=Found by the AI (90% sure)",
+   "box": "849,234,21,17",
+   "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
+  },
+  {
+   "d": 8,
+   "tag": "span",
+   "cls": "chat-tag",
+   "text": "1-on-1",
+   "attrs": "title=A private conversation with one person",
+   "box": "876,234,40,16",
+   "style": "10.5px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 5px|2px"
+  },
+  {
+   "d": 7,
+   "tag": "span",
+   "cls": "p",
+   "text": "ChatGPT",
+   "box": "981,234,43,17",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  }
+ ],
+ "needs": []
+}

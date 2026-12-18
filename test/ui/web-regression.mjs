@@ -28,9 +28,11 @@ const BASE = path.join(ROOT, 'test', 'baselines', 'web');
 const OUT = path.join(ROOT, 'test', '.out', 'web-regression');
 const UPDATE = process.argv.includes('--update');
 const FIXTURE = path.join(ROOT, 'test', 'fixtures', 'parity-session-v2.json');   // people, engagements and a summary
+const TWO_SIDED = path.join(ROOT, 'test', 'fixtures', 'two-sided-session.json');   // what came in (person, group, AI, system, terminal), seen, two-way engagements
 // Every screen and dialog that is snapped. A new screen or dialog needs an entry here and a snap() below.
 const SCREENS = ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', 'side-dock', 'engagement', 'summary',
   'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu',
+  'timeline-two-sided', 'timeline-seen-open', 'timeline-two-sided-light', 'timeline-two-sided-mobile', 'engagement-two-way', 'engagement-two-way-light', 'engagement-agents',
   'training-view', 'training-preview', 'training-export', 'training-purge', 'training-view-mobile'];
 
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -204,6 +206,39 @@ try {
   await page.waitForSelector('#startMenu:not([hidden])');
   await snap('start-menu', '#startMenu');
   await page.keyboard.press('Escape');
+  await page.evaluate(() => document.querySelector('.appbar').style.removeProperty('visibility'));
+
+  // two-sided capture: what came in (a 1:1 chat, a group chat with three senders, an AI answer, a system dialog, terminal
+  // output), what was only seen in passing, and two-way engagements with an AI assistant
+  await page.click('#viewSeg [data-view="sessions"]');
+  await page.setInputFiles('#importFile', TWO_SIDED);
+  await page.waitForSelector('.sess .nm:text("Two-sided fixture")', { timeout: 15000 });
+  await page.locator('.sess', { hasText: 'Two-sided fixture' }).locator('button', { hasText: 'Open' }).click();
+  await page.waitForFunction(() => S.openSession && !S.loading && S.sessionMeta?.name === 'Two-sided fixture', null, { timeout: 15000 });
+  await page.click('#viewSeg [data-view="timeline"]');
+  await page.waitForSelector('.ev.in', { timeout: 15000 });
+  await snap('timeline-two-sided', '#timeline');
+  await page.locator('.ev.seen .seen-btn').last().click();
+  await page.waitForSelector('.ev.seen .seen-btn[aria-expanded="true"]');
+  await snap('timeline-seen-open', '.session:has(.seen-btn[aria-expanded="true"])');
+  await page.locator('.ev.seen .seen-btn[aria-expanded="true"]').click();
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await snap('timeline-two-sided-light', '#timeline');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snap('timeline-two-sided-mobile', '#timeline');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.click('#viewSeg [data-view="engagement"]');
+  await page.waitForSelector('#engBody .person .eng-dir', { timeout: 15000 });
+  await snap('engagement-two-way', '#engageView');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await snap('engagement-two-way-light', '#engageView');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await page.click('#engType [data-type="ai_agent"]');
+  await page.waitForFunction(() => EG.data?.people?.length && EG.data.people.every((p) => p.type === 'ai_agent') && document.querySelectorAll('#engBody .person').length === 1);
+  await snap('engagement-agents', '#engageView');
+  await page.click('#engType [data-type=""]');
+  await page.waitForFunction(() => document.querySelectorAll('#engBody .person').length > 1);
   const features = await page.evaluate(() => fetch('/api/status').then((r) => r.json()).then((s) => s.features));
   fs.writeFileSync(path.join(OUT, 'features.json'), JSON.stringify(features, null, 1) + '\n');
 

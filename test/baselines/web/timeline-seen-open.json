@@ -1,0 +1,585 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "cls": "session",
+   "box": "0,0,1056,579",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "button",
+   "cls": "s-head",
+   "box": "0,0,1056,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|12px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "mono mono-lg",
+   "text": "S",
+   "box": "16,17,30,30",
+   "style": "13px|600|rgb(241, 235, 222)|rgba(0, 0, 0, 0)|rgb(241, 235, 222)|0px|2px 2px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "box": "58,12,804,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "s-title",
+   "text": "Slack",
+   "box": "58,12,804,22",
+   "style": "14.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "s-sub",
+   "text": "Northwind Ops",
+   "attrs": "title=Northwind Ops",
+   "box": "58,34,804,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "cls": "s-time",
+   "text": "2 min · 4 received",
+   "box": "874,16,138,31",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "b",
+   "text": "10:00 am – 10:02 am",
+   "box": "874,16,138,15",
+   "style": "12.5px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "1024,24,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "1028,30,8,4",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "s-body",
+   "box": "0,64,1056,515",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|4px 16px 12px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "ev typed",
+   "box": "16,68,1024,71",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:02:10 am",
+   "attrs": "title=20/11/2026, 10:02:10 am",
+   "box": "16,73,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "i",
+   "box": "100,73,22,22",
+   "style": "14px|400|rgb(223, 215, 197)|rgb(0, 45, 45)|rgb(223, 215, 197)|0px|2px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "105,78,12,12",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-keyboard",
+   "box": "106,81,10,6",
+   "style": "14px|400|rgb(223, 215, 197)|rgba(0, 0, 0, 0)|rgb(223, 215, 197)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "s",
+   "box": "132,73,908,61",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "v",
+   "text": "Sent to Slack",
+   "box": "132,75,80,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "q",
+   "text": "On it — rolling back to 4.17 now.",
+   "attrs": "title=Click to expand",
+   "box": "132,99,908,33",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgb(1, 25, 25)|rgb(216, 235, 233)|7px 10px|4px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "ev seen",
+   "box": "16,139,1024,145",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|2px 0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:02:10 am",
+   "attrs": "title=20/11/2026, 10:02:10 am",
+   "box": "16,141,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "i",
+   "box": "100,141,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgb(0, 45, 45)|oklab(0.606523 -0.0385551 -0.0111557 / 0.8)|0px|2px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "105,146,12,12",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "use",
+   "attrs": "href=#i-glance",
+   "box": "106,148,10,7",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "s",
+   "box": "132,141,908,141",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seen-btn",
+   "attrs": "title=Hide what was seen",
+   "box": "132,141,483,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 4px 0px 0px|2px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "seen-v",
+   "text": "Seen",
+   "box": "132,141,26,22",
+   "style": "12px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "seen-gist",
+   "text": "Slack sidebar: unread badges in #general and #random, a huddle running in #design",
+   "box": "164,141,428,22",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic seen-chev",
+   "box": "599,146,12,12",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-chevron-down",
+   "box": "602,150,6,3",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "id": "seen-s_2026-11-20_10-00-00_n0",
+   "cls": "seen-more",
+   "box": "132,165,908,113",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.606523 -0.0385551 -0.0111557 / 0.7)|7px 10px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "p",
+   "text": "Slack sidebar: unread badges in #general and #random, a huddle running in #design",
+   "box": "143,173,886,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "ul",
+   "box": "143,195,886,75",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 0px 0px 16px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "li",
+   "text": "#general: 14 unread",
+   "box": "159,195,870,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "li",
+   "text": "#random: 3 unread",
+   "box": "159,214,870,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "li",
+   "text": "#design: huddle in progress (4 people)",
+   "box": "159,233,870,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "li",
+   "text": "Bob Smith is away until 11:00",
+   "box": "159,252,870,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,284,1024,72",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:01:40 am",
+   "attrs": "title=20/11/2026, 10:01:40 am",
+   "box": "16,289,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "av i",
+   "text": "PS",
+   "box": "100,289,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(47, 101, 87)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "s",
+   "box": "132,289,908,62",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "v",
+   "text": "Priya Shah mentioned you",
+   "box": "132,291,160,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "x",
+   "text": "in Ops Team (5)",
+   "box": "298,293,80,15",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r3",
+   "cls": "q q-clamp q-in",
+   "box": "132,316,908,33",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 28px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "142,325,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "146,328,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Agreed. @Sam can you take the rollback? I’ll post in #status.",
+   "box": "160,323,870,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,355,1024,72",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:01:20 am",
+   "attrs": "title=20/11/2026, 10:01:20 am",
+   "box": "16,360,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "av i",
+   "text": "DW",
+   "box": "100,360,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(100, 101, 47)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "s",
+   "box": "132,360,908,62",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "v",
+   "text": "Dan Wu wrote",
+   "box": "132,362,87,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "x",
+   "text": "in Ops Team (5)",
+   "box": "225,364,80,15",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r2",
+   "cls": "q q-clamp q-in",
+   "box": "132,387,908,33",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 28px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "142,397,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "146,400,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Looks like the new connection-pool limit. Rolling back would be quickest.",
+   "box": "160,394,870,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "ev from-person in",
+   "box": "16,427,1024,72",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|5px 0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:00:50 am",
+   "attrs": "title=20/11/2026, 10:00:50 am",
+   "box": "16,432,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "av i",
+   "text": "CK",
+   "box": "100,432,22,22",
+   "style": "9.5px|600|rgb(251, 248, 242)|rgb(47, 101, 67)|rgb(251, 248, 242)|0px|2px 2px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "s",
+   "box": "132,432,908,62",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "v",
+   "text": "Carol King wrote",
+   "box": "132,434,102,17",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "x",
+   "text": "in Ops Team (5)",
+   "box": "240,436,80,15",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r1",
+   "cls": "q q-clamp q-in",
+   "box": "132,459,908,33",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 28px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "142,469,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "146,472,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Error rate is at 12% and climbing.",
+   "box": "160,466,870,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "cont ev from-person in",
+   "box": "16,499,1024,42",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 0px 5px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "t",
+   "text": "10:00:30 am",
+   "attrs": "title=20/11/2026, 10:00:30 am",
+   "box": "16,499,74,22",
+   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "cont-node i",
+   "box": "100,499,22,22",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
+  },
+  {
+   "d": 3,
+   "tag": "span",
+   "cls": "s",
+   "box": "132,499,908,37",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "sr-only",
+   "text": "Carol King wrote:",
+   "box": "131,498,1,1",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "id": "q-s_2026-11-20_10-00-00_r0",
+   "cls": "q q-clamp q-in",
+   "box": "132,501,908,33",
+   "style": "12.5px|400|rgb(251, 246, 237)|oklab(0.272547 -0.0430403 -0.00631221)|rgb(251, 246, 237)|7px 10px 7px 28px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic q-dir",
+   "box": "142,510,12,12",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-incoming",
+   "box": "146,513,6,6",
+   "style": "12.5px|400|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "cls": "q-body",
+   "text": "Prod deploy of 4.18 is throwing 502s on the payments API. Anyone looking?",
+   "box": "160,508,870,19",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "cls": "show-more",
+   "text": "Show 1 earlier in this session",
+   "box": "132,545,152,22",
+   "style": "12px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|2px 0px|0px"
+  }
+ ],
+ "needs": []
+}
