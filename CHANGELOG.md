@@ -6,28 +6,82 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+Two-sided capture: the record now holds the other side of the conversation (what people, AI assistants and the
+system said to the analyst) and, apart from it, what was only seen in passing. Still zero runtime npm dependencies,
+zero public egress, no new settings.
+
 ### Added
 
-- **Two-sided Timeline.** What came in for the user reads as inbound: a sea-glass tinted well with a 1px inset ring and
-  an incoming glyph (the user's own typed and sent quotes stay plain wells). People get their initials on the rail
-  (hue from the name, AA in every theme) and a run of one sender's messages in one conversation shares one label, each
+- **Received messages** (`web/vision.mjs`). Each look of the screen reader now returns, next to the user's actions,
+  what came in for them: `incoming[]` from a **person** (chat, e-mail, a reply, comment, mention or reaction aimed at
+  the user), an **AI** assistant, or the **system** (a dialog, alert, toast, or the output of a command the user ran).
+  They are stored as events `kind: 'received'` `{ from, speaker, text, channel, message_kind?, first_seen?, replaces? }`
+  after the look's actions. A message on screen for many looks is logged once; an AI answer that streams in and
+  terminal output that grows stay **one** event, replaced in place (new id, `replaces`, `first_seen`). The user's own
+  sent messages stay their actions, never incoming. The dedupe memory is bounded, emptied when a recording starts and
+  forgotten when its session is deleted.
+- **Received text is kept verbatim in the user's own events** (owner decision, 2026-12-18): type-checked, stripped of
+  control characters and capped, never redacted there. In training it is redacted like all other text
+  (`trainingLook`: `redactCap` on texts, speakers, channels and the seen note before anything is stored; rule 29).
+- **Seen notes**: each look's low-priority background (others' feed posts, sidebars, search results), events
+  `kind: 'seen'` `{ gist, items[] }` (≤ 10 items, ≤ 1500 characters), redacted like OCR text and not repeated look
+  to look.
+- **Session format**: `received[]` and `seen[]` on saved, downloaded (JSON and text) and imported sessions
+  (`session-format.mjs`; a grown message kept once; ≤ 20000 received, ≤ 5000 seen; old files load unchanged). Deleting
+  a session cascades its received and seen events.
+- **Two-sided Ask AI and summaries**: `my_actions` (kind `all`) gives the conversation both ways in time order, with
+  the background in its own labelled block; the AI summary request carries both sides within its budget.
+- **Training trajectories**: an observation carries `incoming` (redacted, then capped) and the latest `seen` gist
+  (redacted) when something came in since the previous step; additive in `al-trajectory/1`. The training admin `format=chat`
+  export puts them in the step's prompt ("Received since the last action", "Background").
+- **Two-way engagements** (`engage.mjs`): every engagement has a `direction` (`out` | `in`); new inbound kinds
+  `message_received`, `reply_received`, `comment_received`, `mention`, `reaction_received`, built **deterministically**
+  from received messages (`applyReceived`), never by the model, by platform: chat and e-mail messages are
+  `message_received`; on forums and social sites only what is aimed at the user counts (others' posts are
+  background). AI assistants are `ai_agent` participants (never joined with a person); the user's prompt to one is a
+  `message_sent` to it. `GET /api/engagement` returns direction, participant type, in/out counts and threads, and
+  takes `?type=person|ai_agent` (400 otherwise). Group chats are found from several senders in one conversation.
+- **Two-sided Timeline.** What came in reads as inbound: a sea-glass tinted well with a 1px inset ring and an
+  incoming glyph (the user's own typed and sent quotes stay plain wells). People get their initials on the rail (hue
+  from the name, AA in every theme) and a run of one sender's messages in one conversation shares one label, each
   keeping its time; the channel shows only when it differs from the card's window. AI answers extend the "replied"
-  row: clamped at six lines with Show full reply / Show less (`aria-expanded`, `aria-controls`), a grown answer
-  updates in place and settles once (200 ms, none with `prefers-reduced-motion`). System dialogs "said" (alert or info
-  icon); terminal output sits in a monospace, keyboard-focusable scroll region opened at its newest line. What was
-  only seen in passing is one muted, collapsed line on a dashed node with a disclosure for its items. Card headers
-  count what was received; Event types gain **Received** and **Seen in passing**. Saved sessions show their
-  `received` / `seen` too.
+  row. Long received messages clamp on whole lines with Show full reply / Show full message / Show less
+  (`aria-expanded`, `aria-controls`); a grown answer updates in place and settles once (200 ms, none with
+  `prefers-reduced-motion`). System dialogs "said" (alert or info icon); terminal output sits in a monospace,
+  keyboard-focusable scroll region opened at its newest line. What was only seen in passing is one muted, collapsed
+  line on a dashed node with a disclosure for its items. Card headers count what was received. Saved sessions show
+  their `received` / `seen` too.
 - **Two-way Engagement view.** Every row carries an in/out glyph and words ("Received message", "Replied to you",
   "Commented on your post", "Mentioned you", "Reacted to your post"; with an AI assistant "Asked" / "Answered"),
   received quotes in the inbound wash, person summaries with in / out counts once something came in, a thread chip
   for group-chat messages on a person's card, an **Agent** plate (sparkle, solid) for AI assistants unlike the dashed
   "AI" (found by the AI) tag, and an All / People / AI assistants segmented control (`aria-pressed`, arrow keys,
   `GET /api/engagement?type=`, kept across refreshes, shown once a session has an AI assistant).
-- Tests: `test/ui/two-sided.mjs` (click-through, keyboard, contrast in Deep and Paper, 390 px), fixture
-  `test/fixtures/two-sided-session.json`, and seven new UI regression screens (`timeline-two-sided`,
-  `timeline-seen-open`, `timeline-two-sided-light`, `timeline-two-sided-mobile`, `engagement-two-way`,
-  `engagement-two-way-light`, `engagement-agents`).
+- Tests: `test/unit/two-sided.mjs` (capture, dedupe and joins, verbatim storage, order, format round trip, Ask AI,
+  summaries, redacted trajectories, two-way engagements, delete cascade, per-user isolation), `test/ui/timeline-reset.mjs`
+  (the Timeline flush), `test/ui/two-sided.mjs` (click-through, keyboard, contrast in Deep and Paper, 390 px),
+  fixture `test/fixtures/two-sided-session.json`, two-way cases in `test/unit/engage.mjs`,
+  `test/unit/s3-and-segregation.mjs` and `test/ui/day-to-day.mjs`, and seven new UI regression screens
+  (`timeline-two-sided`, `timeline-seen-open`, `timeline-two-sided-light`, `timeline-two-sided-mobile`,
+  `engagement-two-way`, `engagement-two-way-light`, `engagement-agents`).
+
+### Changed
+
+- **Engagement header**: "People you messaged and who messaged you, what you posted, followed or looked up, grouped by
+  person. Found by the AI: check before relying on it." It wraps instead of being cut off (the caveat is always
+  visible, also on phones); the filter moves to its own row when space runs out.
+- **Event types** (Timeline filters): **Received** and **Seen in passing** join the list (seven in all); AI replies
+  count as Received, no longer as Screen content. Clear filters turns all seven back on.
+- Engagement labels for inbound kinds read as plain words ("Received message", "Mentioned you", ...).
+- UI regression baselines `timeline`, `engagement` and `sidebar` regenerated for the above.
+
+### Fixed
+
+- **The Timeline empties when its session goes**: deleted in this tab, in another tab or browser (told by the
+  `/api/stream` live push), or by an admin, its rows, screenshot strips, open drawer, counts and cached captures go
+  at once; and when a new recording starts, it empties before the first frame. `resetTimeline()` is the one clearing
+  path; a generation token drops any feed, poll or session answer still on its way for what was showing (late answers
+  are never rendered).
 
 ## [0.2.0] - 2026-12-16
 

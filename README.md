@@ -9,10 +9,16 @@ any browser. It records what you **share** from the page (a screen, a window or 
 share dialog): the page sends a picture when the view changes, the container reads its text (tesseract) and, with a
 vision model, what you did. Browsers can install it as an app (PWA).
 
+The vision model also records the other side of the conversation: what people, AI assistants and the system said to
+you (chat messages, replies and mentions, an AI's answer, a dialog or terminal output), kept word for word in your own
+record. What was only on screen in passing (a feed, a sidebar, search results) is kept apart as a short, collapsed
+**Seen** note, never mixed in with what you did.
+
 With an AI model connected (any OpenAI-compatible endpoint: LiteLLM with vLLM behind it in production, Ollama for
 testing) it also shows:
 
-- **Engagement**: who you messaged, posted to, followed or looked up, grouped by person across platforms.
+- **Engagement**: who you messaged and who messaged you, what you posted, followed or looked up, grouped by person
+  across platforms (AI assistants apart from people).
 - **AI summary**: a short account of each session, written when recording stops.
 - **Ask AI**: questions about your activity, or about the one session you have open.
 
@@ -86,7 +92,8 @@ Lines) that administrators can use to build fine-tuning datasets.
 - **Redaction at capture** (`redact.mjs`): private keys, JWTs, Bearer tokens, cloud keys, API tokens, passwords in
   URLs, secret-looking URL parameters, card numbers and other high-entropy strings become `[redacted:<kind>]` before
   anything is stored, for your own events and the training data alike. Password fields are `[redacted]`. Names and
-  e-mail addresses are kept.
+  e-mail addresses are kept. Messages that came in for you are the one exception: verbatim in your own record,
+  redacted like everything else in training.
 - **Pseudonymity**: operators appear as `op-<16 hex>` (HMAC-SHA256 of the sign-in id with `TRAINING_PSEUDONYM_KEY`),
   trajectories as `ts-<24 hex>`; the real sign-in id and session id stay only in SQLite.
 - **Retention**: deleting a session does not delete its trajectory; `RETENTION_TRAINING_DAYS` and

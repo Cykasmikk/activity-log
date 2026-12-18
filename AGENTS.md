@@ -162,6 +162,9 @@ deploy/gitops/argocd    AppProject + ApplicationSet       deploy/gitops/flux   G
 build/build.mjs         builds dist/web + build guards    test/              unit, UI and UI-regression tests
 test/baselines/web/     UI regression baselines (DOM, styles, pixels; regenerate with --update)
 test/lib/               browser launcher, mock IdP (mock-idp.mjs), mock S3 (mock-s3.mjs), image diff, fake AI
+test/unit/two-sided.mjs two-sided capture: received + seen, dedupe/joins, verbatim, format, Ask AI, two-way engagements
+test/ui/two-sided.mjs   two-sided Timeline + Engagement UI: click-through, keyboard, contrast, 390 px
+test/ui/timeline-reset.mjs  Timeline flush: session deleted (here / elsewhere), new recording, late answers dropped
 docs/jira-onboarding.md onboarding epic + stories         .env.example / .npmrc.example  templates (no secrets)
 docs/architecture.md    Mermaid diagrams (runtime, OIDC, egress, CI/GitOps, regions, security-group
                         segregation, virtual buckets + keys, delete + live push, training
@@ -181,8 +184,11 @@ node test/unit/session-lifecycle.mjs          # one-session scope, delete cascad
 node test/unit/virtual-buckets.mjs            # vb keys + ALVB envelope, Ceph/Oracle profiles, legacy migration, retention
 node test/unit/training.mjs                   # redaction, validated vision, trajectories, training vb, pseudonyms
 node test/unit/training-admin.mjs             # training admin API: access, export (raw/chat, capped, resumable), purges, audit
+node test/unit/two-sided.mjs                  # received + seen capture, verbatim storage, format, Ask AI, two-way engagements
 node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a real browser (needs Chromium)
 node test/ui/training-admin.mjs               # Training data view: access, export download, purges, live, keyboard, contrast
+node test/ui/timeline-reset.mjs               # Timeline flush on delete (here / other tab) and new recording (needs Chromium)
+node test/ui/two-sided.mjs                    # two-sided Timeline + Engagement: controls, keyboard, contrast, 390 px (needs Chromium)
 kustomize build deploy/k8s/overlays/east   > /dev/null
 kustomize build deploy/k8s/overlays/central > /dev/null
 kustomize build deploy/k8s/overlays/west   > /dev/null

@@ -1,7 +1,7 @@
 # Activity Log architecture
 
 How the web container is put together, how it runs and signs people in, how it stores, deletes and pushes changes,
-how training data flows from capture to export, and how it is built and delivered to three regions. Everything here
+how training data flows from capture to export (with what came in for the user), how engagements go both ways, and how it is built and delivered to three regions. Everything here
 matches the code; file names link the diagram boxes to the source.
 
 - [1. One UI, one core](#1-one-ui-one-core)
@@ -15,6 +15,7 @@ matches the code; file names link the diagram boxes to the source.
 - [9. Hybrid storage: SQLite + encrypted virtual buckets](#9-hybrid-storage-sqlite--encrypted-virtual-buckets)
 - [10. Delete and live push](#10-delete-and-live-push)
 - [11. Training data: capture → trajectory → admin export](#11-training-data-capture--trajectory--admin-export)
+- [12. Two-way engagements: what came in vs what the user did](#12-two-way-engagements-what-came-in-vs-what-the-user-did)
 
 ## 1. One UI, one core
 
@@ -486,6 +487,11 @@ person could not read. `training.changed` goes only to streams opened by trainin
 Every recording also becomes one pseudonymous training trajectory (`web/trajectory.mjs`, `al-trajectory/1`). Admins
 in `TRAINING_ADMIN_GROUPS` read, export and purge it through `web/training-admin.mjs`.
 
+Each look of the screen reader returns three things: the user's **actions**, what came **in** for them (from a
+person, an AI assistant or the system) and a **seen** note (background not aimed at them). Actions and seen notes
+are redacted at capture. What came in is kept **verbatim** in the user's own events (owner decision, 2026-12-18) and
+is redacted only on its way into training (`trainingLook`, rule 29).
+
 ```mermaid
 flowchart TB
   subgraph CAP["Capture (while recording)"]
@@ -493,12 +499,17 @@ flowchart TB
     CAPI --> OCR["tesseract OCR (minimal env)"]
     CAPI --> VM["vision model: validateLook<br/>11 action types, 0-1000 grid points/boxes"]
     OCR --> RED["redact.mjs: redactText / redactCap<br/>before anything is stored"]
-    VM --> RED
+    VM -- "actions + seen note" --> RED
+    VM -- "incoming[]: person · ai · system" --> HEARD["dedupe + join (per recording)<br/>a message on screen for many looks: once<br/>a streamed AI answer / growing terminal output:<br/>ONE event, replaced in place (replaces, first_seen)"]
   end
-  RED --> EV["the user's own events<br/>(no training-only fields)"]
-  RED --> ROWS[("SQLite training_looks + training_obs<br/>training_frames (random image ids)<br/>caps: 6000 looks, 12000 pictures")]
+  RED --> EV["the user's own events<br/>input · screen · seen (redacted)<br/>(no training-only fields)"]
+  HEARD -- "kind received, VERBATIM<br/>(type-checked, control characters out, capped)" --> EV
+  EV --> SFILE["session file (session-format.mjs)<br/>actions · received[] · seen[]<br/>download · import · Ask AI · summary"]
+  HEARD -- "what came in this look, verbatim" --> TL["trainingLook: redactCap on texts,<br/>speakers, channels and the seen note"]
+  RED --> TL
+  TL --> ROWS[("SQLite training_looks + training_obs<br/>training_frames (random image ids)<br/>caps: 6000 looks, 12000 pictures")]
   subgraph FIN["At Stop (finalizeLater, off the Stop path)"]
-    BUILD["buildTrajectory<br/>header · frame records · steps<br/>source vision-inferred · ≤ 20000 steps, ≤ 64 MiB"]
+    BUILD["buildTrajectory<br/>header · frame records · steps<br/>observation incoming + seen (redacted)<br/>source vision-inferred · ≤ 20000 steps, ≤ 64 MiB"]
     INF["one text-only model call<br/>instruction, episodes, outcome"]
     PSE["pseudonyms: op- = HMAC(TRAINING_PSEUDONYM_KEY, sub)<br/>ts- = HMAC(key, session id); groups as vb ids"]
     BUILD --> INF --> PSE
@@ -525,6 +536,29 @@ flowchart TB
   PUR --> AUD
   UIV["viewer: Training data view<br/>only when status.account.trainingAdmin"] --> GATE
   API2["API client: Bearer JWT with a training admin group<br/>(read + export only)"] --> GATE
+```
+
+## 12. Two-way engagements: what came in vs what the user did
+
+Engagements go both ways. What the user did (messages sent, posts, comments, follows, profile views) is found by the
+model from their actions. What was aimed at them is never asked of the model: `applyReceived` turns received
+messages into inbound engagements deterministically, by platform kind. An AI assistant is an `ai_agent` participant,
+never joined with a person.
+
+```mermaid
+flowchart LR
+  ACTS["the user's actions<br/>(session or recording)"] --> MODEL["engage.mjs pass: model extraction<br/>OUT kinds only: message_sent · post · comment<br/>reply · reaction · follow · connect · profile_view"]
+  REC["received messages<br/>(session-format.mjs receivedOf)"] --> AR{"applyReceived (deterministic)<br/>from · platform kind · kind hint"}
+  AR -- "person on messaging / work chat / e-mail" --> MR["message_received<br/>(several senders in one channel: group chat)"]
+  AR -- "person on forum / social: only what is aimed at the user" --> SOC["reply_received · comment_received<br/>mention · reaction_received<br/>(no hint: background, seen)"]
+  AR -- "ai" --> AG["message_received from an ai_agent<br/>+ the user's prompt as message_sent to it"]
+  AR -- "system" --> NONE["never an engagement"]
+  MODEL --> ST[("engagement state<br/>people (type person | ai_agent)<br/>engagements (direction out | in)")]
+  MR --> ST
+  SOC --> ST
+  AG --> ST
+  ST --> VIEW["GET /api/engagement?type=person|ai_agent<br/>direction, in/out counts, threads"]
+  VIEW --> UI["viewer: Engagement view<br/>in/out glyphs · Agent plate · All / People / AI assistants"]
 ```
 
 Related: [web/README.md](../web/README.md) (settings, running it, the training admin API),
