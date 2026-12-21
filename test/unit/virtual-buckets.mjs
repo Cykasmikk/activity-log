@@ -547,6 +547,45 @@ try {
     db.close();
   }
 
+  // ---------------------------------------------------------------- slice 3 (A): a big sweep runs in batches and lets the event loop breathe
+  {
+    const db = openDb(path.join(TMP, 'retention-big.db'));
+    const NOW = Date.parse('2026-12-16T12:00:00.000Z'), OLD = NOW - 100 * DAY;
+    const A = db.forActor({ sub: 'alice', name: 'Alice', holdingGroups: [] });
+    const N = 130;
+    for (let i = 0; i < N; i++) {
+      const t0 = OLD + i * 120_000;
+      await A.put('events', { id: `big-${i}-a`, time: iso(t0 + 1000), app: 'Chrome', action: 'click' });
+      await A.put('events', { id: `big-${i}-s`, time: iso(t0 + 2000), app: 'Screen', kind: 'screen', frame: 90000 + i });
+      await A.put('events', { id: `big-${i}-q`, time: iso(t0 + 3000), app: 'Screen', kind: 'screen', frame: String(95000 + i) });   // a frame id written as digits
+      await A.put('frames', { id: 90000 + i, time: iso(t0 + 2000), blob: new Blob([Buffer.from([0xff, 0xd8, i & 255])], { type: 'image/jpeg' }) });
+      await A.put('frames', { id: 95000 + i, time: iso(t0 + 3000), blob: new Blob([Buffer.from([0xff, 0xd8, 1])], { type: 'image/jpeg' }) });
+      await A.put('sessions', { id: `BIG-${String(i).padStart(4, '0')}`, name: 'old', started_at: iso(t0), ended_at: iso(t0 + 60_000), captures: [] });
+    }
+    // the batches the sweeper asked for
+    const calls = [];
+    const orig = db.expiredSessions.bind(db);
+    db.expiredSessions = (cutoff, opts) => { const r = orig(cutoff, opts); calls.push({ limit: opts?.limit, n: r.length }); return r; };
+    const sweeper = createRetentionSweeper({ db, retention: { sessionsDays: 30, trainingDays: 730, trainingFramesDays: 180 }, log: capture(), now: () => NOW });
+    // the event loop keeps turning while the sweep runs (/healthz answers): count macrotask turns until it resolves
+    let turns = 0, done = false;
+    const spin = () => { if (!done) { turns++; setImmediate(spin); } };
+    setImmediate(spin);
+    const res = await sweeper.sweep();
+    done = true;
+    const left = (await db.forActor({ sub: 'x', admin: true }).all('sessions')).length;
+    ok(res.sessions.deleted === N && left === 0, `retention (big): every expired session is deleted (${res.sessions.deleted}/${N}, ${left} left)`);
+    ok(calls.length >= 3 && calls.every((c) => Number.isInteger(c.limit) && c.limit > 0 && c.limit <= 50 && c.n <= c.limit), `retention (big): sessions are fetched in batches of at most 50 (${JSON.stringify(calls)})`);
+    ok(turns >= N / 2, `retention (big): the event loop gets a turn between sessions (${turns} turns for ${N} sessions)`);
+    ok((await A.count('events')) === 0 && (await A.count('frames')) === 0, 'retention (big): the cascade still removes the events and both kinds of frame ids in each window');
+    // a per-sweep cap: the rest waits for the next sweep
+    for (let i = 0; i < 12; i++) await A.put('sessions', { id: `CAP-${i}`, name: 'old', started_at: iso(OLD + i), ended_at: iso(OLD + i + 1), captures: [] });
+    const capped = createRetentionSweeper({ db, retention: { sessionsDays: 30, trainingDays: 730, trainingFramesDays: 180 }, log: capture(), now: () => NOW, maxPerSweep: 5 });
+    const r1 = await capped.sweep(), r2 = await capped.sweep(), r3 = await capped.sweep();
+    ok(r1.sessions.deleted === 5 && r2.sessions.deleted === 5 && r3.sessions.deleted === 2, `retention (big): at most maxPerSweep deletes per sweep, the rest at the next one (${r1.sessions.deleted},${r2.sessions.deleted},${r3.sessions.deleted})`);
+    db.close();
+  }
+
   // ---------------------------------------------------------------- [R4] imported sessions expire by when they were imported
   {
     const NOW = Date.now(), OLD = NOW - 400 * DAY;

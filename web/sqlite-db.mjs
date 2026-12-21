@@ -230,7 +230,13 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     // started_at. Never undated ones.
     seExpired: q(`SELECT id, owner, vb FROM sessions WHERE (CASE WHEN json_valid(data) THEN (CASE WHEN json_extract(data, '$.imported')
         THEN (CASE WHEN json_type(data, '$.imported_at') = 'text' THEN json_extract(data, '$.imported_at') END)
-        ELSE COALESCE(json_extract(data, '$.ended_at'), json_extract(data, '$.saved_at'), json_extract(data, '$.started_at')) END) END) < ? ORDER BY id`),
+        ELSE COALESCE(json_extract(data, '$.ended_at'), json_extract(data, '$.saved_at'), json_extract(data, '$.started_at')) END) END) < ? AND id > ? ORDER BY id LIMIT ?`),
+    // the screenshot ids an owner's events in a window refer to (a session's delete cascade), read in SQL: no event is parsed in JS
+    evTimeOf: q('SELECT time FROM events WHERE id = ? AND owner = ?'),
+    // a picture's stored size, never its bytes (the autosave's running total)
+    frSizeOwn: q('SELECT size FROM frames WHERE id = ? AND owner = ?'),
+    evFrameIds: q(`SELECT DISTINCT json_extract(data, '$.frame') AS f FROM events WHERE owner = ? AND time >= ? AND time <= ? AND json_valid(data)
+      AND json_type(data, '$.frame') IN ('integer', 'text')`),
     sfDel: q('DELETE FROM session_frames WHERE session = ?'),
     sfPut: q('INSERT OR IGNORE INTO session_frames (frame, session) VALUES (?, ?)'),
     // durable object storage deletes (created_at tells a newer delete of the same id apart from the one that finished)
@@ -420,6 +426,22 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     list.push({ start, end, at: now });
     deletedWindows.set(owner, list.slice(-DELETED_WINDOWS_MAX));
   }
+  // Event watchers (the autosave's incremental rebuild): each knows the earliest event time written or removed for its
+  // owner since it last looked ('' = anything may have changed), so a live session is re-read from there only. Held
+  // weakly: a watcher whose runtime is gone just drops out.
+  const watchers = new Map();                     // owner -> Set<WeakRef<watcher>>
+  function touched(owner, time) {
+    const set = watchers.get(owner);
+    if (!set) return;
+    const t = typeof time === 'string' ? time : '';
+    for (const ref of set) {
+      const w = ref.deref();
+      if (!w) { set.delete(ref); continue; }
+      if (w.from === null || t < w.from) w.from = t;
+    }
+    if (!set.size) watchers.delete(owner);
+  }
+  const touchedAll = () => { for (const owner of [...watchers.keys()]) touched(owner, ''); };
   function inDeletedWindow(owner, time) {
     const list = deletedWindows.get(owner);
     if (!list || typeof time !== 'string') return false;
@@ -469,7 +491,9 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
       async put(name, v, { update = false } = {}) {
         if (name === 'events') {
           if (inDeletedWindow(me, v.time)) { log.debug('activity for a deleted session dropped (it arrived after the delete)'); return; }
+          const before = watchers.has(me) ? S.evTimeOf.get(v.id, me)?.time : undefined;   // an update may move it in time
           if (S.evPut.run(v.id, v.time, JSON.stringify(v), me).changes === 0) throw conflict('event');
+          if (watchers.has(me)) touched(me, before !== undefined && before < v.time ? before : v.time);
         } else if (name === 'sessions') {
           const row = S.seRow.get(v.id);                   // check and write with no await between them
           if (!row && update) throw httpError(404, 'no such session');
@@ -513,7 +537,7 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         }
       },
       async del(name, k) {
-        if (name === 'events') S.evDel.run(k, me);
+        if (name === 'events') { const t = watchers.has(me) ? S.evTimeOf.get(k, me)?.time : undefined; if (S.evDel.run(k, me).changes) touched(me, t); }
         else if (name === 'frames') (actor.admin ? S.frDelAny.run(k) : S.frDel.run(k, me));
         else if (name === 'sessions') {
           const row = S.seRow.get(k);
@@ -545,12 +569,12 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
           const frames = new Set(frameIdsOf(s));
           let events = 0;
           if (!s.imported && start && end) {
-            for (const r of S.evAsc.all(row.owner, start, end)) {
-              let e; try { e = JSON.parse(r.data); } catch { continue; }
-              const f = typeof e.frame === 'string' && /^\d{1,17}$/.test(e.frame) ? Number(e.frame) : e.frame;
+            for (const { f: raw } of S.evFrameIds.all(row.owner, start, end)) {
+              const f = typeof raw === 'string' && /^\d{1,17}$/.test(raw) ? Number(raw) : raw;
               if (Number.isSafeInteger(f) && f >= 0) frames.add(f);
             }
             events = S.evWindowDel.run(row.owner, start, end).changes;
+            if (events) touched(row.owner, start);
           }
           S.seDel.run(id); S.sfDel.run(id);
           let gone = 0;
@@ -584,7 +608,21 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         }
         return { list: out, more: false };
       },
-      async deleteBefore(time) { return S.evBefore.run(me, time).changes; },
+      async deleteBefore(time) { const n = S.evBefore.run(me, time).changes; if (n) touched(me, ''); return n; },
+      // watchEvents(): { take() } → the earliest event time written or removed for this user since the last take ('' =
+      // anything), or null when nothing changed. For the autosave's incremental rebuild of the live session.
+      watchEvents() {
+        const w = { from: null, take() { const f = w.from; w.from = null; return f; } };
+        if (!watchers.has(me)) watchers.set(me, new Set());
+        watchers.get(me).add(new WeakRef(w));
+        return w;
+      },
+      // a picture of this user's: its stored size (no picture data read), else undefined
+      frameSize(k) {
+        const id = typeof k === 'string' && /^\d{1,17}$/.test(k) ? Number(k) : k;
+        const r = Number.isSafeInteger(id) ? S.frSizeOwn.get(id, me) : undefined;
+        return r ? (r.size ?? 0) : undefined;
+      },
       // recording state (what the extension keeps in chrome.storage), one per user
       getState(defaults) { const r = S.kvGet.get(stateKey); return { ...defaults, ...(r ? JSON.parse(r.v) : {}) }; },
       setState(defaults, x) { S.kvPut.run(stateKey, JSON.stringify({ ...view.getState(defaults), ...x })); },
@@ -634,7 +672,9 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     // Retention for every user at once: raw activity older than `cutoffIso`, and screenshots older than
     // `framesBeforeIso` (default: two days ago) that no saved session shows. Returns { events, frames } deleted.
     async pruneAll(cutoffIso, { framesBeforeIso = new Date(Date.now() - 2 * 864e5).toISOString() } = {}) {
-      return tx(() => ({ events: S.evPruneAll.run(String(cutoffIso)).changes, frames: S.frPruneAll.run(String(framesBeforeIso)).changes }));
+      const out = tx(() => ({ events: S.evPruneAll.run(String(cutoffIso)).changes, frames: S.frPruneAll.run(String(framesBeforeIso)).changes }));
+      if (out.events) touchedAll();
+      return out;
     },
     // Signed-in users whose recording state says they are recording (after a restart nobody is sharing any more).
     recordingOwners() {
@@ -648,8 +688,12 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     forActor: (actor) => scoped(actor, { plain: false }),
     // The virtual bucket a session lives in (server-side only: audit, retention), or undefined.
     vbOf(id) { const r = typeof id === 'string' ? S.seVb.get(id) : undefined; return r ? vbOfRow(r) : undefined; },
-    // Sessions whose window ended before `cutoffIso` (retention): [{ id, owner, vb }]. No content.
-    expiredSessions(cutoffIso) { return S.seExpired.all(String(cutoffIso)).map((r) => ({ id: r.id, owner: r.owner, vb: vbOfRow(r) })); },
+    // Sessions whose window ended before `cutoffIso` (retention): [{ id, owner, vb }], by id. No content.
+    // limit: at most this many; after: only ids after this one (the next batch). Without them: all of them.
+    expiredSessions(cutoffIso, { limit = -1, after = '' } = {}) {
+      const n = Number.isSafeInteger(limit) && limit > 0 ? limit : -1;
+      return S.seExpired.all(String(cutoffIso), String(after ?? ''), n).map((r) => ({ id: r.id, owner: r.owner, vb: vbOfRow(r) }));
+    },
     // Load durable sessions from object storage into SQLite (sessions already here are kept as they are).
     async hydrateFromS3() {
       if (!s3) return { loaded: 0, skipped: 0, deleted: 0 };

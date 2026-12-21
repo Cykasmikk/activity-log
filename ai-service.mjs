@@ -339,7 +339,9 @@ export function createAiService(host) {
     if (!list.length) return null;
     return Promise.all(list.map(async (x) => ({ id: x.id, name: (await Promise.resolve().then(() => host.sessions.get(x.id)).catch(() => null))?.name || null, stage: x.stage, remaining: x.remaining })));
   }
-  return { api, live, pending, stopped, build, forget, reloadAi, activeBuilds, asking: () => asking, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+  // resolves once no pass over any session (build, live pass, edit) is queued or running (shutdown waits for it)
+  async function settled() { while (chains.size) await Promise.allSettled([...chains.values()]); }
+  return { api, live, pending, stopped, build, forget, reloadAi, activeBuilds, settled, asking: () => asking, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
 }
 
 // engagement.actions = indexes of the session actions at the same moment (for linking back).

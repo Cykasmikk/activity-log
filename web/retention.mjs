@@ -16,10 +16,14 @@
 // counts per virtual bucket. No session content is ever logged.
 const DAY_MS = 864e5;
 export const SWEEP_EVERY_MS = 6 * 3600_000;
+export const SWEEP_BATCH = 50;              // expired sessions read per query
+export const SWEEP_MAX = 5000;              // sessions looked at per sweep (the rest at the next one)
+// one turn of the event loop: probes and requests are answered between two deletes
+const yieldLoop = () => new Promise((r) => setImmediate(r));
 export const RETENTION_ACTOR = Object.freeze({ sub: 'system:retention', name: 'Retention', holdingGroups: Object.freeze([]), admin: true });
 const SILENT = Object.freeze({ debug() {}, info() {}, warn() {}, error() {} });
 
-export function createRetentionSweeper({ db, retention, log = SILENT, notify = null, training = null, now = () => Date.now(), everyMs = SWEEP_EVERY_MS } = {}) {
+export function createRetentionSweeper({ db, retention, log = SILENT, notify = null, training = null, now = () => Date.now(), everyMs = SWEEP_EVERY_MS, maxPerSweep = SWEEP_MAX } = {}) {
   if (!db || typeof db.forActor !== 'function' || typeof db.expiredSessions !== 'function') throw new TypeError('the retention sweeper needs the SQLite store');
   const r = { sessionsDays: 0, trainingDays: 730, trainingFramesDays: 180, ...(retention ?? {}) };
   let trainingHook = typeof training === 'function' ? training : null;
@@ -30,22 +34,30 @@ export function createRetentionSweeper({ db, retention, log = SILENT, notify = n
     if (!(r.sessionsDays > 0)) return out;
     const cutoffIso = new Date(nowMs - r.sessionsDays * DAY_MS).toISOString();
     const system = db.forActor(RETENTION_ACTOR);
-    for (const { id, vb } of db.expiredSessions(cutoffIso)) {
-      try {
-        const res = await system.deleteSession(id);
-        if (!res) continue;                                                 // gone meanwhile
-        const v = res.vb ?? vb ?? 'personal';
-        const counts = { events: Number(res.counts?.events) || 0, frames: Number(res.counts?.frames) || 0 };
-        out.deleted++;
-        const per = (out.byVb[v] ??= { sessions: 0, events: 0, frames: 0 });
-        per.sessions++; per.events += counts.events; per.frames += counts.frames;
-        log.info('audit', { event: 'audit', action: 'session.retention_delete', actor: RETENTION_ACTOR.sub, session: id, vb: v, counts });
-        try { notify?.('deleted', id, res); } catch (e) { log.warn('retention: the delete notice failed', { session: id, err: e?.message }); }
-      } catch (e) {
-        if (e?.status === 409) { out.skipped++; continue; }                 // its owner is still recording it
-        out.failed++;
-        log.warn('retention: a session could not be deleted (retried at the next sweep)', { session: id, err: e?.message });
+    // in batches by id (a skipped or failed one isn't read again this sweep), at most maxPerSweep, yielding after each
+    // session so a big first sweep never holds the event loop (a blocked /healthz gets the pod killed and the sweep restarts)
+    let after = '', seen = 0;
+    for (;;) {
+      const batch = db.expiredSessions(cutoffIso, { limit: Math.min(SWEEP_BATCH, maxPerSweep - seen), after });
+      for (const { id, vb } of batch) {
+        seen++; after = id;
+        try {
+          const res = await system.deleteSession(id);
+          if (!res) continue;                                                 // gone meanwhile
+          const v = res.vb ?? vb ?? 'personal';
+          const counts = { events: Number(res.counts?.events) || 0, frames: Number(res.counts?.frames) || 0 };
+          out.deleted++;
+          const per = (out.byVb[v] ??= { sessions: 0, events: 0, frames: 0 });
+          per.sessions++; per.events += counts.events; per.frames += counts.frames;
+          log.info('audit', { event: 'audit', action: 'session.retention_delete', actor: RETENTION_ACTOR.sub, session: id, vb: v, counts });
+          try { notify?.('deleted', id, res); } catch (e) { log.warn('retention: the delete notice failed', { session: id, err: e?.message }); }
+        } catch (e) {
+          if (e?.status === 409) { out.skipped++; continue; }                 // its owner is still recording it
+          out.failed++;
+          log.warn('retention: a session could not be deleted (retried at the next sweep)', { session: id, err: e?.message });
+        } finally { await yieldLoop(); }
       }
+      if (batch.length < SWEEP_BATCH || seen >= maxPerSweep) break;
     }
     log.info('audit', { event: 'audit', action: 'retention.sweep', scope: 'sessions', actor: RETENTION_ACTOR.sub, days: r.sessionsDays, cutoff: cutoffIso,
       deleted: out.deleted, skipped: out.skipped, failed: out.failed, by_vb: out.byVb });

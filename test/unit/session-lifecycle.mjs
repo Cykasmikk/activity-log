@@ -512,6 +512,135 @@ try {
     ok(await until(() => /event: session\.deleted/.test(tab1.text) && /event: session\.deleted/.test(tab2.text)), 'single user: session.deleted reaches every tab');
     tab1.close(); tab2.close();
   }
+  // ======================================================================= slice 3 (B): autosave is incremental and never reads pictures
+  {
+    const store = openDb(path.join(TMP, 'autosave.db'));
+    cleanups.push(() => store.close());
+    const counts = { events: 0, frameGets: 0 };
+    // the store as event-api sees it, counting every event it hands back and every picture it is asked for
+    const spy = { ...store,
+      range: async (...a) => { const r = await store.range(...a); counts.events += r.list.length; return r; },
+      get: async (name, ...a) => { if (name === 'frames') counts.frameGets++; return store.get(name, ...a); } };
+    const state = { get: async () => store.getState(STATE_DEFAULTS), set: async (x) => store.setState(STATE_DEFAULTS, x) };
+    const recorder = { name: 'web-container', started() {}, stopped() {}, restarted() {}, windows: async () => [], storage: async () => ({ kind: 'server', label: 'vol' }) };
+    const mk = (db) => createEventApi({ db, state, flavour: 'web', kv: store.kv, recorder, log: { debug() {}, info() {}, warn() {}, error() {} } });
+    const ev = mk(spy);
+    await ev.setRecording('start', { screenshots: true });
+    const t0 = Date.parse((await store.get('sessions', store.getState(STATE_DEFAULTS).current)).started_at);
+    let n = 0;
+    const addEvents = async (k) => {
+      for (let i = 0; i < k; i++, n++) {
+        const time = new Date(t0 + 1 + n).toISOString();
+        if (n % 3 === 0) {
+          await store.put('frames', { id: 70000 + n, time, blob: new Blob([Buffer.alloc(10 + (n % 7), 1)], { type: 'image/jpeg' }) });
+          await store.put('events', { id: `as-${n}`, time, app: 'Chrome', kind: 'screen', window: `Page ${n}`, text: `text ${n}`, frame: 70000 + n });
+        } else if (n % 3 === 1) await store.put('events', { id: `as-${n}`, time, app: 'Chrome', action: 'click', element: `Button ${n}`, window: `Page ${n}` });
+        else await store.put('events', { id: `as-${n}`, time, kind: 'received', from: 'person', person: 'Bob Smith', platform: 'slack', text: `hello ${n}` });
+      }
+    };
+    await sleep(800);
+    await addEvents(300);
+    const same = (x, y) => JSON.stringify(['actions', 'received', 'seen', 'captures', 'captures_bytes', 'count'].map((k) => x?.[k])) === JSON.stringify(['actions', 'received', 'seen', 'captures', 'captures_bytes', 'count'].map((k) => y?.[k]));
+    const fresh = () => mk(store).snapshot();                       // a full rebuild from scratch (a new event API, no cache)
+    const s1 = await ev.snapshot();
+    const full1 = await fresh();
+    ok(s1?.captures?.length === 100 && s1.captures_bytes > 0 && same(s1, full1), `autosave: the first save equals a full rebuild (${s1?.count} actions, ${s1?.captures?.length} pictures, ${s1?.captures_bytes} bytes)`);
+    ok(counts.frameGets === 0, `autosave: picture sizes come from a size-only query, never by loading the picture (${counts.frameGets} picture reads)`);
+    counts.events = 0;
+    const s2 = await ev.snapshot();
+    ok(same(s2, s1) && counts.events <= 2, `autosave: a tick with no new activity reads (almost) nothing again (${counts.events} events read)`);
+    await addEvents(30);
+    counts.events = 0;
+    const s3 = await ev.snapshot();
+    ok(same(s3, await fresh()) && counts.events <= 32, `autosave: new activity is added to what was read before (${counts.events} events read, ${s3.count} actions)`);
+    // the screen reader relabels an old picture's row and drops an earlier one (both in the past): still a faithful rebuild
+    await store.put('events', { ...(await store.get('events', 'as-297')), app: 'Slack', window: 'Relabelled' });
+    await store.del('events', 'as-300');
+    counts.events = 0;
+    const s4 = await ev.snapshot();
+    ok(same(s4, await fresh()) && s4.captures.find((c) => c.frame === 70297)?.app === 'Slack' && !s4.captures.some((c) => c.frame === 70300),
+      `autosave: an earlier event changed or removed is re-read from there (${counts.events} events read)`);
+    ok(counts.events <= 40, `autosave: …from that point only, not from the session start (${counts.events} events read)`);
+    ok(counts.frameGets === 0, 'autosave: still no picture loaded to count bytes');
+    // a new session starts over
+    await ev.setRecording('start', { screenshots: true });
+    await ev.finished();
+    const s5 = await ev.snapshot();
+    ok(s5 && s5.id !== s1.id && same(s5, await fresh()), 'autosave: a new session is rebuilt from its own start');
+    await ev.setRecording('stop');
+    await ev.finished();
+  }
+
+  // ======================================================================= slice 3 (C): the server's loops survive a bad tenant; no overlapping autosave
+  {
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'loops-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', TRAINING_ENABLED: '0' });
+    const { lg, lines } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const seen = [];
+    const good = (name) => ({ sub: name, state: { get: async () => { seen.push(name); return { recording: true }; } }, getLastBeat: () => Date.now(),
+      events: { snapshot: async () => { seen.push(`${name}:saved`); }, setRecording: async () => {}, live: async () => { seen.push(`${name}:live`); } } });
+    const bad = { sub: 'broken', state: { get: async () => { throw new Error('state read failed'); } }, getLastBeat: () => 0,
+      events: { snapshot: async () => { throw new Error('x'); }, setRecording: async () => {}, live: () => Promise.reject(new Error('live failed')) } };
+    const unhandled = [];
+    const onUnhandled = (e) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await srv.ticks.watchdog([bad, good('ann')]);
+      await srv.ticks.autosave([bad, good('ben')]);
+      await srv.ticks.live([bad, good('cat')]);
+      await sleep(50);
+      ok(seen.includes('ann') && seen.includes('ben:saved') && seen.includes('cat:live'), `server loops: a tenant whose state read throws doesn't stop the next one (${seen.join(',')})`);
+      ok(!unhandled.length && lines.filter((l) => /broken|failed/.test(JSON.stringify(l))).length >= 3, `server loops: each failure is logged, no unhandled rejection (${unhandled.length})`);
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      let runs = 0;
+      const slow = { sub: 'slow', state: { get: async () => ({ recording: true }) }, getLastBeat: () => Date.now(), events: { snapshot: async () => { runs++; await gate; } } };
+      const p1 = srv.ticks.autosave([slow]), p2 = srv.ticks.autosave([slow]);
+      await sleep(30);
+      release(); await Promise.all([p1, p2]);
+      ok(runs === 1, `server loops: an autosave tick is skipped while the previous one still runs (${runs} run)`);
+    } finally { process.off('unhandledRejection', onUnhandled); }
+    await srv.shutdown('test');
+  }
+
+  // ======================================================================= slice 3 (C): shutdown waits for a summary being written
+  {
+    let releaseSummary, summaryAsked = false;
+    const summaryGate = new Promise((r) => { releaseSummary = r; });
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      const answer = (o) => send({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
+      if (/^Write a short, plain summary/.test(sys)) { summaryAsked = true; await summaryGate; return answer({ text: 'Summary written during shutdown.', bullets: [] }); }
+      answer({});
+    });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise((r) => ai.close(r)));
+    const dir = fs.mkdtempSync(path.join(TMP, 'sd-'));
+    const cfg = loadConfig({ AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', TRAINING_ENABLED: '0', AL_SHUTDOWN_GRACE_MS: '15000',
+      AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION: '0' });
+    const { lg } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    const H = { host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'content-type': 'application/json' };
+    await call(srv.port, '/api/recording', { method: 'POST', headers: H, body: JSON.stringify({ action: 'start' }) });
+    const id = srv.runtimeOf(null) && (await call(srv.port, '/api/status', { headers: H })).j?.current?.id;
+    await sleep(300);
+    await call(srv.port, '/api/recording', { method: 'POST', headers: H, body: JSON.stringify({ action: 'stop' }) });
+    ok(await until(() => summaryAsked, 10000), 'shutdown: the post-Stop summary is being written (slow model)');
+    const down = srv.shutdown('test');
+    let finished = false; down.then(() => { finished = true; });
+    await sleep(600);
+    ok(!finished, 'shutdown: waits for the summary being written before closing the database');
+    releaseSummary();
+    await down;
+    const db2 = openDb(path.join(dir, 'activity-log.db'));
+    const saved = (await db2.all('sessions')).find((x) => !id || x.id === id);
+    db2.close();
+    ok(saved?.summary?.text === 'Summary written during shutdown.', `shutdown: the summary finished during shutdown is saved (${JSON.stringify(saved?.summary?.text)})`);
+  }
 } catch (e) {
   ok(false, `unexpected error: ${e.stack}`);
 } finally {

@@ -259,6 +259,8 @@ export async function startServer(cfg, {
       count: (...a) => curDb.count(...a),
       range: (...a) => curDb.range(...a),
       deleteBefore: (...a) => curDb.deleteBefore(...a),
+      watchEvents: () => curDb.watchEvents(),
+      frameSize: (id) => curDb.frameSize(id),
       getState: (...a) => curDb.getState(...a),
       setState: (...a) => curDb.setState(...a),
       kv: { get: (k) => curDb.kv.get(k), set: (k, v) => curDb.kv.set(k, v) },
@@ -409,24 +411,40 @@ export async function startServer(cfg, {
   training.recover({ isRecording: (who, id) => db.isRecordingSession(who, id), endedAtOf: (id) => db.sessionEndedAt(id) })
     .catch((e) => log.warn('training telemetry: recovery failed (retried at the next start)', { err: e?.message }));
 
-  const timers = [
+  // The background loops, one tenant at a time: a tenant that fails (its state unreadable, its save refused) is logged
+  // and the next one still runs; nothing is left as an unhandled rejection. rts: the runtimes (tests pass their own).
+  const each = async (rts, what, fn) => {
+    for (const rt of rts) {
+      try { await fn(rt); } catch (e) { log.warn(`${what} failed`, { user: rt.sub ?? undefined, err: e }); }
+    }
+  };
+  let saving = null;                                  // the autosave tick still running (the next one is skipped meanwhile)
+  const ticks = {
     // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
-    setInterval(async () => {
-      for (const rt of activeRuntimes()) {
-        const st = await rt.state.get();
-        if (st.recording && Date.now() - rt.getLastBeat() > 45_000) {
-          log.info('screen share stopped reporting: session ended', { user: rt.sub ?? undefined });
-          await rt.events.setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e }));
-        }
+    watchdog: (rts = activeRuntimes()) => each(rts, 'the screen share check', async (rt) => {
+      const st = await rt.state.get();
+      if (st.recording && Date.now() - rt.getLastBeat() > 45_000) {
+        log.info('screen share stopped reporting: session ended', { user: rt.sub ?? undefined });
+        await rt.events.setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e }));
       }
-    }, 10_000),
-    setInterval(async () => {
-      for (const rt of activeRuntimes()) {
+    }),
+    autosave(rts = activeRuntimes()) {
+      if (saving) return saving;
+      saving = each(rts, 'session autosave', async (rt) => {
         const st = await rt.state.get();
-        if (st.recording) await rt.events.snapshot().catch((e) => log.warn('session autosave failed', { err: e }));
-      }
-    }, 30_000),
-    setInterval(() => { for (const rt of activeRuntimes()) rt.events.live(); }, LIVE_EVERY_MS),          // engagements while recording
+        if (st.recording) await rt.events.snapshot();
+      }).finally(() => { saving = null; });
+      return saving;
+    },
+    // engagements while recording (each tenant's pass runs in the background; a failure is logged)
+    live: (rts = activeRuntimes()) => each(rts, 'engagements (live)', (rt) => {
+      Promise.resolve().then(() => rt.events.live()).catch((e) => log.warn('engagements (live) failed', { user: rt.sub ?? undefined, err: e }));
+    }),
+  };
+  const timers = [
+    setInterval(() => { ticks.watchdog(); }, 10_000),
+    setInterval(() => { ticks.autosave(); }, 30_000),
+    setInterval(() => { ticks.live(); }, LIVE_EVERY_MS),
     setInterval(() => pruneAll().catch((e) => log.warn('pruning old activity failed', { err: e })), 6 * 3600_000),
   ];
   for (const t of timers) t.unref();
@@ -695,6 +713,10 @@ export async function startServer(cfg, {
         const rest = Math.max(0, deadline - Date.now());
         const finished = await Promise.race([rt.events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
         if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { user: rt.sub ?? undefined, waited_ms: rest });
+        // engagements and the summary written after Stop (or asked for): saved before the database closes, within the grace period
+        const left = Math.max(0, deadline - Date.now());
+        const built = await Promise.race([rt.events.builds().then(() => true, () => true), sleep(left).then(() => false)]);
+        if (!built) log.warn('shutdown: a summary or engagements build did not finish in time', { user: rt.sub ?? undefined, waited_ms: left });
       }
       {
         const rest = Math.max(0, deadline - Date.now());
@@ -721,7 +743,8 @@ export async function startServer(cfg, {
   // retention: the sweeper (sweep(), idle(), setTrainingHook()), for tests and the training telemetry slice
   // trainingAdmin: the training data admin (stats(): exports running, trajectories read), for tests
   // started: resolves once the object storage start-up work is done (at once without object storage), for tests
-  return { server, port, shutdown, auth, retention, training, trainingAdmin, isDraining: () => draining, started: startup.then(() => undefined),
+  // ticks: the background loops' bodies (watchdog, autosave, live), each optionally given the runtimes: for tests
+  return { server, port, shutdown, auth, retention, training, trainingAdmin, ticks, isDraining: () => draining, started: startup.then(() => undefined),
     runtimeOf: (sub) => (multiUser ? tenants.get(sub) : localRuntime)?.events ?? null };
 }
 

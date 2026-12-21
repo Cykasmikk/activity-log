@@ -85,9 +85,39 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     return s;
   }
   // Rebuild the current session from the events recorded so far (also the autosave).
+  // The live session's events are kept between autosaves: with a store that can watch its events (db.watchEvents), the
+  // next one reads only what came in or changed since (from the earliest event written or removed), not every event
+  // from the start again. Any other session (refinish) is read whole, as is the live one when it changes.
+  const MAX_EVENTS = 200_000;
+  let live = null;                                 // { id, start, until, list, watch, sizes }
+  async function eventsOf(s, end) {
+    if (!s.id || typeof db.watchEvents !== 'function') return (await db.range(s.started_at, end, { newestFirst: false, limit: MAX_EVENTS })).list;
+    if (live?.id !== s.id || live.start !== s.started_at) live = { id: s.id, start: s.started_at, until: null, list: null, watch: db.watchEvents(), sizes: new Map() };
+    const changed = live.watch.take();             // taken and read with no await between them: nothing slips through
+    let list;
+    if (!live.list) list = (await db.range(s.started_at, end, { newestFirst: false, limit: MAX_EVENTS })).list;
+    else {
+      const cut = changed !== null && changed < live.until ? changed : live.until;
+      let i = live.list.length;
+      while (i > 0 && live.list[i - 1].time >= cut) i--;          // the list is in (time, id) order, as the store reads it
+      const kept = live.list.slice(0, i);
+      const { list: more } = await db.range(cut > s.started_at ? cut : s.started_at, end, { newestFirst: false, limit: MAX_EVENTS - kept.length });
+      list = kept.concat(more);
+    }
+    live.list = list; live.until = end;
+    return list;
+  }
+  // a kept picture's size: the store's size-only lookup (never the picture itself), else the picture as before
+  async function frameSizeOf(f, cache) {
+    if (cache?.has(f)) return cache.get(f);
+    let n = typeof db.frameSize === 'function' ? db.frameSize(f) : undefined;
+    if (n === undefined) { const fr = await db.get('frames', f); n = fr ? (fr.size ?? 0) : undefined; }
+    if (n !== undefined) cache?.set(f, n);
+    return n;
+  }
   // a session's actions (and kept screenshots) from the activity between its start and `end`
   async function fill(s, end) {
-    const { list } = await db.range(s.started_at, end, { newestFirst: false, limit: 200_000 });
+    const list = await eventsOf(s, end);
     s.actions = toActions(list);
     // what came in for the user and what else was seen (two-sided capture): kept on the session, verbatim (session-format.mjs)
     const two = twoSidedOf(list);
@@ -96,10 +126,11 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (s.screenshots) {
       s.captures = [];
       let bytes = 0;
+      const cache = s.id && live?.id === s.id ? live.sizes : null;
       for (const e of list) if (e.kind === 'screen' && e.frame != null) {
-        const fr = await db.get('frames', e.frame);
-        if (!fr) continue;
-        bytes += fr.size ?? 0; s._sizes?.set(e.frame, fr.size ?? 0);
+        const size = await frameSizeOf(e.frame, cache);
+        if (size === undefined) continue;
+        bytes += size; s._sizes?.set(e.frame, size);
         s.captures.push({ time: e.time, app: e.app, window: e.window, url: e.url, text: e.text, frame: e.frame, file: `${e.frame}.jpg` });
       }
       s.captures_bytes = bytes; s.captures_until = end;
@@ -123,7 +154,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     // update-only: a session deleted since it was read is not brought back. On Stop it is still the current
     // recording while this final save runs (nothing deletes a session that is recording); only then is it not.
     try { await db.put('sessions', s, { update: true }); } catch (e) { if (e?.status === 404) return null; throw e; }   // gone: as above
-    finally { if (final) await setState({ current: null }); }
+    finally { if (final) { await setState({ current: null }); if (live?.id === s.id) live = null; } }
     if (final) emit('changed', s.id);
     return s;
   });
@@ -339,6 +370,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // a deleted session: its build state, and the pictures still in memory from its window (window: { start, end } or null)
   function forgetSession(id, window) {
     svc.forget?.(id);
+    if (live?.id === id) live = null;
     if (window?.start && window?.end) forgetRecent(window.start, window.end);
   }
   const svc = createAiService({
@@ -525,6 +557,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   }
 
   return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames,
+    // engagements / summaries still being written (after Stop, or asked for): resolves when none is left
+    builds: () => svc.settled(),
     // the web container's per-user runtimes: Settings › AI model changed by another user; nothing left to finish
     reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length && !svc.asking(),
     // is this session still being finished after Stop (the host's store refuses to delete it meanwhile, 409)
