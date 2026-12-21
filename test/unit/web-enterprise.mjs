@@ -575,8 +575,10 @@ try {
     const r404 = await ev.api(new Request('http://local/api/sessions/2020-01-01_00-00-00', { method: 'POST', body: '{"name":"x"}' }));
     ok(r404.status === 404, 'DD-04: renaming a missing session is 404');
     const src = fs.readFileSync(path.join(ROOT, 'event-api.mjs'), 'utf8');
-    ok(/const name = await locked\(async \(\) => \{\s*const s = await db\.get\('sessions', id\);/.test(src),
-      'DD-04: event-api.mjs renames inside locked()');
+    // (slice 5: locked() plus the session's own write lock, shared by every person's runtime)
+    ok(/const name = await lockedSession\(id, async \(\) => \{\s*const s = await db\.get\('sessions', id\);/.test(src)
+      && /const lockedSession = \(id, fn\) => locked\(\(\) => sessionWrite\(id, fn\)\)/.test(src),
+      'DD-04: event-api.mjs renames inside locked() (and the session write lock)');
     ok(/shareable\([sf], \{ avatars: /.test(src) && /fileBase\(/.test(src) && !/withoutAvatars/.test(src),
       'DD-05: the export goes through session-format shareable() with fileBase() names');
   }
@@ -722,7 +724,7 @@ try {
     for (let i = 0; i < 230; i++) { svc.build(`e-${i}`); await new Promise((r) => setTimeout(r, 2)); }   // 230 sessions whose build fails
     for (let i = 0; i < 100 && !(await eng('e-229'))?.error; i++) await new Promise((r) => setTimeout(r, 20));
     const src = fs.readFileSync(path.join(ROOT, 'ai-service.mjs'), 'utf8');
-    ok(/MAX_ERRORS = 200/.test(src) && /chains\.delete\(id\)/.test(src) && /forget = \(id\)/.test(src), 'A1-07: failed builds are capped (200) and expire; finished per-session chains are dropped; deleting a session forgets it');
+    ok(/MAX_ERRORS = 200/.test(src) && /map\.delete\(id\)/.test(src) && /const queue = keyedChain\(chains\)/.test(src) && /forget = \(id\)/.test(src), 'A1-07: failed builds are capped (200) and expire; finished per-session chains are dropped; deleting a session forgets it');
     const errs = await Promise.all([0, 100, 229].map((i) => eng(`e-${i}`).catch(() => 'n/a')));
     ok(errs[0] == null && errs[2]?.error, `A1-07: only the newest 200 failed builds are remembered (oldest gone: ${JSON.stringify(errs[0])}, newest: ${errs[2]?.error ? 'error kept' : JSON.stringify(errs[2])})`);
     svc.forget('e-229');

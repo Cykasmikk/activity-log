@@ -21,7 +21,7 @@
 // AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs.
 import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable, twoSidedOf } from './session-format.mjs';
-import { createAiService, withProcessing } from './ai-service.mjs';
+import { createAiService, withProcessing, createSessionShared, keyedChain } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
 import { platformKeys, isOwnScreen, isOwnFrame, OWN_PLATFORM } from './engage.mjs';
 
@@ -52,7 +52,7 @@ const genericWindow = replaceableWindow;
 // notify(type, id, info): optional, told when a session changed ('changed': started, imported, renamed, shared,
 // finished; info.before = who could read it before a sharing change) or was deleted ('deleted'; info = the store's
 // answer, with who could read it). The web container pushes these to open tabs (web/live.mjs).
-export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console, notify = null, requestId = null }) {
+export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console, notify = null, requestId = null, shared = null }) {
   const emit = (type, id, info) => { try { notify?.(type, id, info); } catch (e) { log.warn(`session ${type} notice failed: ${e.message}`); } };
   const getState = () => state.get();
   const setState = (x) => state.set(x);
@@ -60,6 +60,12 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // ---------------------------------------------------------------- sessions
   let chain = Promise.resolve();
   const locked = (fn) => (chain = chain.then(fn, fn));
+  // A session's own read-modify-write saves, keyed by its id and shared with every other person's runtime on the server
+  // (`shared`: ai-service createSessionShared()): an admin's rename never overwrites, nor is overwritten by, the owner's
+  // refresh or engagement save. Always taken inside `locked`, never the other way round (no lock-order deadlock).
+  const sh = shared ?? createSessionShared();
+  const sessionWrite = keyedChain(sh.writes);
+  const lockedSession = (id, fn) => locked(() => sessionWrite(id, fn));
   // ids are start times: with several people on one store, an id someone else holds (unreadable here) is taken too
   const taken = async (id) => (db.sessionIdTaken ? db.sessionIdTaken(id) : !!(await db.get('sessions', id)));
   async function freeId(d) {
@@ -145,6 +151,9 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   const snapshot = ({ final = false, apps = null } = {}) => locked(async () => {
     const st = await getState();
     if (!st.current) return null;
+    return sessionWrite(st.current, () => saveCurrent(st, { final, apps }));
+  });
+  async function saveCurrent(st, { final, apps }) {
     const s = await db.get('sessions', st.current);
     if (!s) { await setState({ current: null }); return null; }
     const end = new Date().toISOString();
@@ -161,13 +170,13 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     finally { if (final) { await setState({ current: null }); if (live?.id === s.id) live = null; } }
     if (final) emit('changed', s.id);
     return s;
-  });
+  }
   // A finished session again from the activity store: actions the screen reader wrote after Stop (it reads
   // pictures well behind real time) and screen rows it relabelled. Keeps everything else (name, engagements…).
   // Never destructive: raw activity older than keepDays is pruned, so rebuilding an old session finds less than it
   // has. Its actions are replaced only by at least as many; its screenshots are merged by frame, never dropped.
   // finalize: the post-Stop refresh (finishLater) is done, so a later rebuild ("Look again") doesn't refresh it again.
-  const refinish = (id, { finalize = false } = {}) => locked(async () => {
+  const refinish = (id, { finalize = false } = {}) => lockedSession(id, async () => {
     const s = await db.get('sessions', id);
     if (!s?.ended_at || s.imported || !(await isOwn(id))) return s ?? null;
     const fresh = await fill({ started_at: s.started_at, screenshots: s.screenshots, _sizes: new Map() }, s.ended_at);
@@ -228,7 +237,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // too. Answers the counts, or null when there is no such (readable) session.
   async function removeSession(id) {
     if (db.deleteSession) {
-      const r = await locked(() => db.deleteSession(id));
+      const r = await lockedSession(id, () => db.deleteSession(id));
       if (!r) return null;
       forgetSession(id, r.window);
       emit('deleted', id, r);
@@ -245,7 +254,12 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   }
 
   // ---------------------------------------------------------------- start / stop
-  async function setRecording(action, { mode = 'all', apps = null, typing = false, screenshots = false, name = '' } = {}) {
+  // One Start / Stop / Restart at a time per person (another tab, the stale-share watchdog): each reads the state the
+  // previous one left, so a session is finished once and a Stop never ends the recording a concurrent Start began.
+  // Its own chain: setRecording takes `locked` (snapshot) inside, so sharing that chain would deadlock.
+  let recChain = Promise.resolve();
+  const setRecording = (...a) => { const p = recChain.then(() => changeRecording(...a)); recChain = p.catch(() => {}); return p; };
+  async function changeRecording(action, { mode = 'all', apps = null, typing = false, screenshots = false, name = '' } = {}) {
     const st = await getState();
     if (action === 'stop') {
       const id = st.current;
@@ -379,10 +393,10 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (window?.start && window?.end) forgetRecent(window.start, window.end);
   }
   const svc = createAiService({
-    flavour, kv, log, requestId: requestId ?? undefined, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
+    flavour, kv, log, shared: sh, requestId: requestId ?? undefined, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
     sessions: {
       get: (id) => db.get('sessions', id),
-      update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s, { update: true }); } }),
+      update: (id, fn) => lockedSession(id, async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s, { update: true }); } }),
       currentId: async () => (await getState()).current,
       ...(db.access ? { canWrite, isOwn, access: accessOf } : {}),
     },
@@ -534,7 +548,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
         const b = await request.json().catch(() => ({}));
         if (db.access && (await accessOf(id)) && !(await canWrite(id))) return readOnly();
         // read-modify-write under the session lock: an autosave or engagement save in flight would otherwise put the old name back
-        const name = await locked(async () => {
+        const name = await lockedSession(id, async () => {
           const s = await db.get('sessions', id);
           if (!s) return null;
           s.name = cleanName(b.name); await db.put('sessions', s, { update: true });

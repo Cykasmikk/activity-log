@@ -6,6 +6,9 @@
 //   B. Start a new recording → the Timeline empties at once (before the first frame), shows only the new session's
 //      activity, and a feed answer for the previous one that lands after Start is ignored
 //   C. delete the session open in another browser (session mode) → its rows, strips and drawer go there too
+//   E. late or failed answers never win: a stale /api/status doesn't flip the control or announce, a 503 fallback that
+//      ends after a newer Actions load is dropped, a failed rename / delete / build / engagement edit shows a toast (no
+//      stuck input, no unhandled error), anything left unhandled shows one generic toast
 //   node test/ui/timeline-reset.mjs          (needs Chromium: npx playwright-core install chromium-headless-shell)
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -244,6 +247,104 @@ try {
     });
     ok(r.bob && r.ai === 1 && !r.partial && !r.fakeClick && r.seen, `D. received messages show; a grown AI answer is one “replied” row; seen is one collapsed line; unknown kinds never render as clicks ${JSON.stringify({ ...r, text: undefined })}`);
   }
+
+  // ======================================================================= E. [slice 5] late or failed answers never win
+  // (the failures below are made here: the browser's own "Failed to load resource" lines for them are expected)
+  const induced = (m) => /^Failed to load resource: (net::ERR_CONNECTION_RESET|the server responded with a status of 50[03])/.test(m);
+  const e0 = errors.length;
+  {
+    await p.goto(BASE); await ready(p);
+    await p.evaluate(() => {
+      window.__ann = [];
+      new MutationObserver(() => { const t = $('#announcer').textContent; if (t) window.__ann.push(t); }).observe($('#announcer'), { childList: true, characterData: true, subtree: true });
+    });
+    // C. a slow /api/status answer from before Stop (still recording) lands after a newer one (stopped)
+    {
+      let release, held = false;
+      const gate = new Promise((r) => { release = r; });
+      const stale = async (route) => {
+        if (held) return route.continue();
+        held = true;
+        const resp = await route.fetch(), j = await resp.json();
+        await gate;
+        await route.fulfill({ response: resp, json: { ...j, recording: true, session: { id: '2026-01-01_0000', name: 'Old', started_at: '2026-01-01T00:00:00.000Z' } } }).catch(() => {});
+      };
+      await p.route('**/api/status', stale);
+      await p.evaluate(() => { window.__first = refreshStatus(); });
+      for (let i = 0; i < 50 && !held; i++) await sleep(50);
+      await p.evaluate(() => refreshStatus());
+      release();
+      await p.evaluate(() => window.__first);
+      await sleep(300);
+      await p.unroute('**/api/status', stale);
+      const r = await p.evaluate(() => ({ rec: !!S.status?.recording, stopShown: !$('#stopBtn') || $('#stopBtn').hidden || getComputedStyle($('#stopBtn')).display === 'none', ann: window.__ann.slice() }));
+      ok(held && !r.rec && !r.ann.includes('Recording started'), `E. a stale status answer doesn't flip the control back to recording or announce it (${JSON.stringify(r)})`);
+    }
+    // D. Actions, live, the recorder gone (503): the fallback's own lookups end after a newer load; its error never replaces it
+    {
+      await view(p, 'actions');
+      await p.evaluate(() => loadActions());
+      let firstActions = true, release, held = false;
+      const gate = new Promise((r) => { release = r; });
+      const down = async (route) => { if (!firstActions) return route.continue(); firstActions = false; await route.fulfill({ status: 503, json: { error: 'recorder not running' } }); };
+      const slowList = async (route) => {
+        if (held || new URL(route.request().url()).pathname !== '/api/sessions') return route.continue();
+        held = true; await gate; await route.fulfill({ status: 500, json: { error: 'internal server error' } }).catch(() => {});
+      };
+      await p.route('**/api/actions**', down);
+      await p.route('**/api/sessions**', slowList);
+      await p.evaluate(() => { window.__stale = loadActions(); });
+      for (let i = 0; i < 50 && !held; i++) await sleep(50);
+      await p.evaluate(() => loadActions());                         // the newer load: answered normally
+      const fresh = await p.evaluate(() => !!S.actions && !S.actions.error);
+      release();
+      await p.evaluate(() => window.__stale);
+      await p.unroute('**/api/actions**', down); await p.unroute('**/api/sessions**', slowList);
+      const r = await p.evaluate(() => ({ error: S.actions?.error ?? null, shown: $('#actionsView')?.innerText?.includes('internal server error') ?? false }));
+      ok(held && fresh && !r.error && !r.shown, `E. a 503 fallback that ends after a newer Actions load leaves the newer one shown (${JSON.stringify({ held, fresh, ...r })})`);
+    }
+    // F. rename / delete / build / engagement edit whose request fails: a toast, no stuck input, no unhandled error
+    {
+      const before = errors.length;
+      await view(p, 'timeline');
+      const st = await record('Race F', ['Race F: a note']);
+      await stop();
+      await view(p, 'sessions');
+      const r1 = row('Race F');
+      await r1.waitFor();
+      const cut = async (route) => { const m = route.request().method(); if (m === 'POST' || m === 'DELETE') return route.abort('connectionreset'); return route.continue(); };
+      const mine = (u) => u.pathname === `/api/sessions/${st.id}` || u.pathname.startsWith(`/api/sessions/${st.id}/`);
+      await p.route(mine, cut);
+      await r1.getByRole('button', { name: /^Rename/ }).click();
+      await p.fill('.s-name-input', 'Race F renamed');
+      await p.press('.s-name-input', 'Enter');
+      const renameToast = await p.waitForFunction(() => !$('#toast').hidden && /rename/i.test($('#toast').textContent) && $('#toast').textContent, null, { timeout: 5000 }).then((h) => h.jsonValue(), () => null);
+      const stuck = await until(async () => (await p.locator('.s-name-input').count()) === 0, 5000);
+      ok(!!renameToast && !!stuck && await row('Race F').count() === 1, `E. a failed rename shows a toast and the row comes back, not a stuck input (${JSON.stringify(renameToast)})`);
+      await p.evaluate(() => { $('#toast').hidden = true; });
+      await row('Race F').getByRole('button', { name: /^Delete/ }).click();
+      const delToast = await p.waitForFunction(() => !$('#toast').hidden && /delete/i.test($('#toast').textContent) && $('#toast').textContent, null, { timeout: 5000 }).then((h) => h.jsonValue(), () => null);
+      ok(!!delToast && await row('Race F').count() === 1, `E. a failed delete shows a toast and keeps the row (${JSON.stringify(delToast)})`);
+      const eng = await p.evaluate(async (id) => {
+        const out = {};
+        EG.id = id;
+        $('#toast').hidden = true; await buildEngagement('summary'); out.build = $('#toast').hidden ? null : $('#toast').textContent;
+        $('#toast').hidden = true; await engEdit({ op: 'dismiss', person: 'x', other: 'y' }); out.edit = $('#toast').hidden ? null : $('#toast').textContent;
+        return out;
+      }, st.id).catch((e) => ({ threw: e.message }));
+      ok(!eng.threw && !!eng.build && !!eng.edit, `E. a failed build / engagement edit shows a toast instead of throwing (${JSON.stringify(eng)})`);
+      await p.unroute(mine, cut);
+      const left = errors.slice(before).filter((m) => !induced(m));
+      ok(!left.length, `E. none of those left an unhandled error (${left.join(' | ')})`);
+      // anything else that slips through: one generic toast, never the error's own text
+      await p.evaluate(() => { $('#toast').hidden = true; Promise.reject(new Error('synthetic-unhandled detail 7f3a')); });
+      const generic = await p.waitForFunction(() => !$('#toast').hidden && $('#toast').textContent, null, { timeout: 3000 }).then((h) => h.jsonValue(), () => null);
+      ok(!!generic && !generic.includes('7f3a'), `E. an unhandled rejection shows a generic toast without its detail (${JSON.stringify(generic)})`);
+      for (let i = errors.length - 1; i >= before; i--) if (errors[i].includes('synthetic-unhandled')) errors.splice(i, 1);
+      await api(`/api/sessions/${st.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
+    }
+  }
+  for (let i = errors.length - 1; i >= e0; i--) if (induced(errors[i])) errors.splice(i, 1);
 
   ok(!errors.length, `no page or console errors (${errors.join(' | ')})`);
 } catch (e) {

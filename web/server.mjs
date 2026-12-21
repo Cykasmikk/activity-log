@@ -49,7 +49,7 @@ import { createTrainingPipeline, ocrLines, jpegSize, APP_VERSION } from './traje
 import { createTrainingAdmin } from './training-admin.mjs';
 import { redactText, redactCap } from '../redact.mjs';
 import { createEventApi, STATE_DEFAULTS, newEventId, json, replaceableWindow } from '../event-api.mjs';
-import { LIVE_EVERY_MS } from '../ai-service.mjs';
+import { LIVE_EVERY_MS, createSessionShared } from '../ai-service.mjs';
 import { traceOnly } from '../ai-client.mjs';
 import { cropJpeg } from '../crop.mjs';
 import { createScreenReader } from './vision.mjs';
@@ -249,6 +249,9 @@ export async function startServer(cfg, {
   // what the data volume can hold for us: what we use plus what is still free (null if the platform can't say)
   const volumeSize = (usage) => { try { const v = fs.statfsSync(cfg.dataDir); return usage + Number(v.bavail) * Number(v.bsize); } catch { return null; } };
 
+  // one session lock + build map for every person's runtime (single-user: the one runtime's): an admin's rename or
+  // "Look again" on someone else's session waits for the owner's own save / build instead of racing it
+  const sessionShared = createSessionShared();
   function createRuntime(initialDb, sub = null) {
     let curDb = initialDb;
     const proxyDb = {
@@ -330,7 +333,7 @@ export async function startServer(cfg, {
       return json(200, { ok: true, text: ev.text.length });
     }
     events = createEventApi({
-      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice, requestId: () => als.getStore()?.trace?.['x-request-id'] ?? null,
+      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice, shared: sessionShared, requestId: () => als.getStore()?.trace?.['x-request-id'] ?? null,
       recorder: {
         name: 'web-container',
         async started(st) {
@@ -419,15 +422,20 @@ export async function startServer(cfg, {
     }
   };
   let saving = null;                                  // the autosave tick still running (the next one is skipped meanwhile)
+  let watching = null;                                // the same for the screen share check
   const ticks = {
     // The share lives in a browser tab: if it stops reporting (tab closed, computer asleep), end the session.
-    watchdog: (rts = activeRuntimes()) => each(rts, 'the screen share check', async (rt) => {
-      const st = await rt.state.get();
-      if (st.recording && Date.now() - rt.getLastBeat() > 45_000) {
-        log.info('screen share stopped reporting: session ended', { user: rt.sub ?? undefined });
-        await rt.events.setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e }));
-      }
-    }),
+    watchdog(rts = activeRuntimes()) {
+      if (watching) return watching;
+      watching = each(rts, 'the screen share check', async (rt) => {
+        const st = await rt.state.get();
+        if (st.recording && Date.now() - rt.getLastBeat() > 45_000) {
+          log.info('screen share stopped reporting: session ended', { user: rt.sub ?? undefined });
+          await rt.events.setRecording('stop').catch((e) => log.warn('ending the session failed', { err: e }));
+        }
+      }).finally(() => { watching = null; });
+      return watching;
+    },
     autosave(rts = activeRuntimes()) {
       if (saving) return saving;
       saving = each(rts, 'session autosave', async (rt) => {

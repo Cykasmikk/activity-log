@@ -177,6 +177,63 @@ try {
   await A.keyboard.press('Escape');
   ok(await A.locator('#trScrim').isHidden() && await A.evaluate(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Preview')), 'preview: Escape closes it and focus returns to its Preview button');
 
+  // ---- [slice 5 E] races: a slow preview answer never opens over a later one; "Show more steps" loads once at a time
+  {
+    const tids = await A.evaluate(() => [...document.querySelectorAll('#trRows tr[data-tid]')].slice(0, 2).map((r) => r.dataset.tid));
+    // route.fetch() replays the request outside the browser: the Sec-Fetch-Site the browser sent goes with it explicitly
+    const refetch = (route) => route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } });
+    const isDetail = (u, tid) => new URL(u).pathname === `/api/admin/training/trajectories/${encodeURIComponent(tid)}`;
+    let releaseFirst, heldFirst = false;
+    const gateFirst = new Promise((r) => { releaseFirst = r; });
+    const slowFirst = async (route) => { if (!isDetail(route.request().url(), tids[0])) return route.continue(); heldFirst = true; const resp = await refetch(route); await gateFirst; await route.fulfill({ response: resp }).catch(() => {}); };
+    await A.route('**/api/admin/training/trajectories/**', slowFirst);
+    await A.locator(`#trRows tr[data-tid="${tids[0]}"]`).getByRole('button', { name: /^Preview/ }).click();
+    await A.waitForFunction(() => true);
+    for (let i = 0; i < 50 && !heldFirst; i++) await A.waitForTimeout(50);
+    await A.locator(`#trRows tr[data-tid="${tids[1]}"]`).getByRole('button', { name: /^Preview/ }).click();
+    await A.waitForSelector('#trScrim:not([hidden]) .tr-step');
+    releaseFirst();
+    await A.waitForTimeout(600);
+    await A.unroute('**/api/admin/training/trajectories/**', slowFirst);
+    const firstOk = (await A.evaluate((t) => fetch(`/api/admin/training/trajectories/${encodeURIComponent(t)}?limit=50`).then((r) => r.status), tids[0])) === 200;
+    const opened = await A.evaluate(() => ({ open: TR.open, sub: document.querySelector('#trScrim .tr-preview, #trScrim [role=dialog]')?.textContent ?? '', dialogs: document.querySelectorAll('#trScrim [role=dialog]').length }));
+    ok(firstOk && heldFirst && opened.open === tids[1] && opened.sub.includes(tids[1]) && !opened.sub.includes(tids[0]) && opened.dialogs === 1,
+      `preview: a slow answer for the first Preview doesn't replace the one opened after it (${JSON.stringify({ heldFirst, open: opened.open === tids[1], dialogs: opened.dialogs })})`);
+    await A.keyboard.press('Escape');
+
+    // "Show more steps": the first page says there is more; the next page is slow; clicking again while it loads adds nothing twice
+    let moreReqs = 0, releaseMore, firstSteps = [];
+    const gateMore = new Promise((r) => { releaseMore = r; });
+    const paged = async (route) => {
+      const u = new URL(route.request().url());
+      if (!isDetail(u.href, tids[1])) return route.continue();
+      const resp = await refetch(route), j = await resp.json();
+      if (!u.searchParams.has('offset')) { firstSteps = j.steps; return route.fulfill({ response: resp, json: { ...j, next_offset: j.steps.length } }); }
+      moreReqs++;
+      await gateMore;
+      return route.fulfill({ response: resp, json: { ...j, steps: firstSteps.map((s) => ({ ...s, index: (s.index ?? 0) + 100 })), next_offset: null } });   // (the fixture has 2 steps: page 2 repeats them)
+    };
+    await A.route('**/api/admin/training/trajectories/**', paged);
+    await A.locator(`#trRows tr[data-tid="${tids[1]}"]`).getByRole('button', { name: /^Preview/ }).click();
+    const more = A.locator('#trScrim button', { hasText: 'Show more steps' });
+    await more.waitFor({ state: 'visible' });
+    const before = await A.locator('#trScrim .tr-step').count();
+    await more.click();
+    await A.waitForTimeout(150);
+    const busy = await more.evaluate((b) => b.disabled || b.getAttribute('aria-disabled') === 'true');
+    await more.click({ force: true }).catch(() => {});
+    await more.press('Enter').catch(() => {});
+    await A.waitForTimeout(150);
+    releaseMore();
+    await A.waitForFunction(() => ![...document.querySelectorAll('#trScrim button')].some((b) => b.textContent === 'Show more steps' && !b.hidden), null, { timeout: 5000 }).catch(() => {});
+    await A.waitForTimeout(300);
+    const after = await A.locator('#trScrim .tr-step').count();
+    ok(busy && moreReqs === 1 && after === before * 2, `preview: "Show more steps" is disabled while it loads and adds the next steps once (${JSON.stringify({ busy, moreReqs, before, after })})`);
+    await A.unroute('**/api/admin/training/trajectories/**', paged);
+    await A.keyboard.press('Escape');
+    await A.waitForTimeout(200);
+  }
+
   // ---- contrast: the view and the preview in all 10 themes
   const THEMES = [['', 'dark'], ['', 'light'], ['black', 'dark'], ['black', 'light'], ['burgundy', 'dark'], ['burgundy', 'light'], ['ink', 'dark'], ['ink', 'light'], ['neon', 'dark'], ['neon', 'light']];
   await A.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important }' });   // settled colours

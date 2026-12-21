@@ -13,6 +13,9 @@
 //     streams closed by graceful shutdown.
 // (e) [C3] delete right after Stop: 409 "this session is still being finished" while the recorder drains (owner, admin,
 //     retention), activity recorded into a deleted window afterwards is dropped.
+// (f) races: Start / Stop serialised per person (Stop + Stop finishes once; Stop racing Start keeps the new recording),
+//     the stale-share watchdog never overlaps itself, and one session lock + build map shared by every person's
+//     runtime (an admin's rename during the owner's refresh / build is kept; an admin's build doesn't start a second).
 // Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -640,6 +643,128 @@ try {
     const saved = (await db2.all('sessions')).find((x) => !id || x.id === id);
     db2.close();
     ok(saved?.summary?.text === 'Summary written during shutdown.', `shutdown: the summary finished during shutdown is saved (${JSON.stringify(saved?.summary?.text)})`);
+  }
+
+  // ======================================================================= slice 5 (A): Start / Stop are serialised per person
+  {
+    const store = openDb(path.join(TMP, 'rec-lock.db'));
+    cleanups.push(() => store.close());
+    const state = { get: async () => store.getState(STATE_DEFAULTS), set: async (x) => store.setState(STATE_DEFAULTS, x) };
+    const finishedIds = [], stops = [];
+    const recorder = { name: 'web-container', async started() {}, async stopped() { stops.push(1); }, async restarted() {}, async windows() { return []; },
+      async storage() { return { kind: 'server', label: 'vol' }; }, async finished(id) { finishedIds.push(id); } };
+    const ev = createEventApi({ db: store, state, flavour: 'web', kv: store.kv, recorder, log: { debug() {}, info() {}, warn() {}, error() {} } });
+    const times = (id) => finishedIds.filter((x) => x === id).length;
+    await ev.setRecording('start', { name: 'One' });
+    const a = (await state.get()).current;
+    await sleep(5);
+    await Promise.all([ev.setRecording('stop'), ev.setRecording('stop')]);
+    await ev.finished();
+    ok(times(a) === 1 && !(await state.get()).recording, `recording lock: Stop + Stop at once finish the session once (${times(a)} finishes, ${stops.length} recorder stops)`);
+    // Stop (this tab) racing Start (another tab): as if one ran after the other, the new session keeps recording
+    await sleep(1100);                                                // ids are start times: a new second, a new id
+    await ev.setRecording('start', { name: 'Two' });
+    const b = (await state.get()).current;
+    await sleep(1100);
+    await Promise.all([ev.setRecording('stop'), ev.setRecording('start', { name: 'Three' })]);
+    await ev.finished();
+    const st = await state.get(), c = st.current;
+    const sb = await store.get('sessions', b), sc = c ? await store.get('sessions', c) : null;
+    ok(st.recording && c && c !== b && sc?.name === 'Three' && !sc.ended_at, `recording lock: Stop racing Start leaves the new session recording (${JSON.stringify({ recording: st.recording, c, b })})`);
+    ok(!!sb?.ended_at && times(b) === 1, `recording lock: …and the old one finished exactly once (${times(b)} finishes)`);
+    await ev.setRecording('stop');
+    await ev.finished();
+    ok(times(c) === 1, `recording lock: the new session is finished once when it stops (${times(c)})`);
+  }
+
+  // ======================================================================= slice 5 (A): the stale-share watchdog never overlaps itself
+  {
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'wd-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', TRAINING_ENABLED: '0' });
+    const { lg } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    let release, runs = 0;
+    const gate = new Promise((r) => { release = r; });
+    const stale = { sub: 'stale', state: { get: async () => ({ recording: true }) }, getLastBeat: () => 0, events: { setRecording: async () => { runs++; await gate; } } };
+    const p1 = srv.ticks.watchdog([stale]), p2 = srv.ticks.watchdog([stale]);
+    await sleep(30);
+    release(); await Promise.all([p1, p2]);
+    ok(runs === 1, `watchdog: a tick is skipped while the previous one still runs (${runs} stop)`);
+    await srv.shutdown('test');
+  }
+
+  // ======================================================================= slice 5 (B): one session lock + one build map for every person's runtime
+  {
+    // event-api level: the owner's post-Stop refresh is saving while an admin renames the session from their own runtime
+    const { createSessionShared } = await import('../../ai-service.mjs').catch(() => ({}));
+    const store = openDb(path.join(TMP, 'shared-lock.db'));
+    cleanups.push(() => store.close());
+    const OWNER = { sub: 'olga', name: 'Olga', holdingGroups: [], admin: false }, ADMIN = { sub: 'root-admin', name: 'Admin', holdingGroups: [], admin: true };
+    const od = store.forActor(OWNER), ad = store.forActor(ADMIN);
+    let releasePut, gated = false;
+    const putGate = new Promise((r) => { releasePut = r; });
+    const ownerDb = { ...od, put: async (n, v, o) => { if (n === 'sessions' && v?.finalized && !gated) { gated = true; await putGate; } return od.put(n, v, o); } };
+    const rec = { name: 'web-container', async started() {}, async stopped() {}, async restarted() {}, async windows() { return []; }, async storage() { return { kind: 'server', label: 'v' }; } };
+    const shared = typeof createSessionShared === 'function' ? createSessionShared() : undefined;
+    const mk = (d) => createEventApi({ db: d, state: { get: async () => d.getState(STATE_DEFAULTS), set: async (x) => d.setState(STATE_DEFAULTS, x) }, flavour: 'web', kv: store.kv,
+      recorder: rec, log: { debug() {}, info() {}, warn() {}, error() {} }, shared });
+    const evO = mk(ownerDb), evA = mk(ad);
+    ok(typeof createSessionShared === 'function', 'shared lock: ai-service.mjs exports createSessionShared() (injected into every runtime)');
+    await evO.setRecording('start', { name: 'Owner name' });
+    const sid = (await od.getState(STATE_DEFAULTS)).current;
+    await od.put('events', { id: 'sh-1', time: new Date().toISOString(), app: 'Chrome', action: 'click', element: 'x' });
+    await evO.setRecording('stop');
+    ok(await until(() => gated, 3000), 'shared lock: the owner\'s post-Stop refresh is saving the session');
+    const renamed = evA.api(new Request(`http://local/api/sessions/${sid}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sp-viewer': '1' }, body: JSON.stringify({ name: 'Admin name' }) }));
+    await sleep(60);
+    releasePut();
+    const rr = await renamed;
+    await evO.finished();
+    const saved = await od.get('sessions', sid);
+    ok(rr.status === 200 && saved?.name === 'Admin name' && saved?.finalized === true,
+      `shared lock: an admin's rename during the owner's refresh is kept, and so is the refresh (${JSON.stringify({ status: rr.status, name: saved?.name, finalized: saved?.finalized })})`);
+  }
+  {
+    // end to end (proxy sign-in): the owner's post-Stop build is writing the summary (slow model) when an admin renames
+    // the session and asks for a build of it from their own runtime
+    let releaseSummary, summaries = 0;
+    const summaryGate = new Promise((r) => { releaseSummary = r; });
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ object: 'list', data: [{ id: 'fake-model', object: 'model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      const answer = (o) => send({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
+      if (/^Write a short, plain summary/.test(sys)) { summaries++; await summaryGate; return answer({ text: 'Owner summary.', bullets: [] }); }
+      answer({});
+    });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise((r) => ai.close(r)));
+    const cfg = loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'shb-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', AI_VISION: '0',
+      AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', TRAINING_ENABLED: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins' });
+    const { lg } = memLog();
+    const srv = await startServer(cfg, { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const as = (sub, groups) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups, 'content-type': 'application/json' });
+    const OLGA = as('olga', 'al-users'), ADMIN = as('audit-admin', 'al-users,al-admins');
+    await call(srv.port, '/api/recording', { method: 'POST', headers: OLGA, body: JSON.stringify({ action: 'start', name: 'Before' }) });
+    const id = (await call(srv.port, '/api/status', { headers: OLGA })).j.session.id;
+    await call(srv.port, '/api/recording', { method: 'POST', headers: OLGA, body: JSON.stringify({ action: 'stop' }) });
+    ok(await until(() => summaries >= 1, 8000), 'shared builds: the owner\'s post-Stop build is writing the summary');
+    const ren = await call(srv.port, `/api/sessions/${id}`, { method: 'POST', headers: ADMIN, body: JSON.stringify({ name: 'Renamed by admin' }) });
+    const bld = await call(srv.port, `/api/sessions/${id}/build`, { method: 'POST', headers: ADMIN, body: JSON.stringify({ what: 'summary' }) });
+    const seenByAdmin = (await call(srv.port, `/api/engagement?session=${id}`, { headers: ADMIN })).j?.building;
+    ok(bld.status === 202 && bld.j?.started === false, `shared builds: an admin's build while the owner's runs starts no second one (${bld.status} ${JSON.stringify(bld.j)})`);
+    ok(!!seenByAdmin && !seenByAdmin.error, `shared builds: the admin sees the owner's build as running (${JSON.stringify(seenByAdmin)})`);
+    const adminStatus = (await call(srv.port, '/api/status', { headers: ADMIN })).j;
+    ok(!(adminStatus?.processing ?? []).some((x) => x.id === id), 'shared builds: the owner\'s build is not listed in the admin\'s own "Finishing…" (processing)');
+    releaseSummary();
+    await srv.runtimeOf('olga').finished();
+    ok(await until(async () => (await call(srv.port, `/api/engagement?session=${id}`, { headers: OLGA })).j?.building == null, 8000), 'shared builds: the build ends');
+    const s = (await call(srv.port, `/api/sessions/${id}`, { headers: OLGA })).j;
+    ok(ren.status === 200 && s?.name === 'Renamed by admin' && s?.summary?.text === 'Owner summary.' && summaries === 1,
+      `shared builds: the admin's rename and the owner's summary both persist, one summary written (${JSON.stringify({ name: s?.name, summary: s?.summary?.text, summaries })})`);
+    await srv.shutdown('test');
   }
 } catch (e) {
   ok(false, `unexpected error: ${e.stack}`);

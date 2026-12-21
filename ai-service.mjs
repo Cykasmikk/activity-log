@@ -25,6 +25,8 @@
 //   screens?(start, end), frames?({platform, thread, names, time}), crop?(buf, box)
 //   askSource(ai) → ask-agent source
 //   requestId?() → the current request's id (sent with an Ask AI error so support can find the log line)
+//   shared?    → createSessionShared(): the per-session chains and build map, shared by every person's service on one
+//                server (an admin acting on someone else's session waits for, and never doubles, the owner's own work)
 // }
 import { createAiClient, publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS, aiErrorCode, aiErrorText } from './ai-client.mjs';
 import { createAskAgent, sessionSource } from './ask-agent.mjs';
@@ -34,6 +36,28 @@ import { featuresFor } from './features.mjs';
 const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const json = (code, body) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR } });
 export const LIVE_EVERY_MS = 2 * 60_000;
+
+// One chain per key: fn runs once everything queued before it under the same key is done (whether it failed or not).
+// The key's entry goes once nothing more is queued behind it (no map growing with every session).
+export function keyedChain(map) {
+  return (id, fn) => {
+    const p = (map.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = p.catch(() => {}).finally(() => { if (map.get(id) === tail) map.delete(id); });
+    map.set(id, tail);
+    return p;
+  };
+}
+// What every person's runtime on one server shares, keyed by session id (web/server.mjs makes one and hands it to each
+// createEventApi; single-user it is just the one runtime's). Without it, an admin's rename / engagement edit / "Look
+// again" on someone else's session ran in the admin's runtime alongside the owner's post-Stop build: lost updates,
+// two builds.
+//   writes   short read-modify-write saves of a session (event-api: snapshot, refresh, rename, engagement saves, delete)
+//   passes   AI passes and engagement edits over a session, one at a time
+//   building session id -> { what, started, waiting?, error?, by } (by: the service that started it, for its own
+//            "Finishing…" list); reruns: session id -> the build to run once the one in flight is done
+export function createSessionShared() {
+  return { writes: new Map(), passes: new Map(), building: new Map(), reruns: new Map() };
+}
 
 export function createAiService(host) {
   const log = host.log ?? console;
@@ -105,19 +129,16 @@ export function createAiService(host) {
 
   // ---------------------------------------------------------------- passes over a session
   // One at a time per session: passes and the analyst's edits never overwrite each other.
-  // one chain per session; its entry goes once nothing more is queued behind it (no map growing with every session)
-  const chains = new Map();
-  const queue = (id, fn) => {
-    const p = (chains.get(id) ?? Promise.resolve()).then(fn, fn);
-    const tail = p.catch(() => {}).finally(() => { if (chains.get(id) === tail) chains.delete(id); });
-    chains.set(id, tail);
-    return p;
-  };
-  const building = new Map();          // session id -> { what, started, waiting?, error? }
+  // one chain per session, shared with every other person's service on this server (host.shared)
+  const shared = host.shared ?? createSessionShared();
+  const chains = shared.passes;
+  const queue = keyedChain(chains);
+  const building = shared.building;    // session id -> { what, started, waiting?, error?, by }
+  const me = {};                       // this service, as `by` in the build entries it starts
   // a failed build's error is shown until a new build (or a day goes by); at most this many sessions remember one
   const MAX_ERRORS = 200, ERROR_TTL_MS = 864e5;
   function failed(id, entry) {
-    building.set(id, { ...entry, at: Date.now() });
+    building.set(id, { ...entry, by: me, at: Date.now() });
     const errs = [...building].filter(([, b]) => b.error);
     for (const [k, b] of errs) if (Date.now() - (b.at ?? 0) > ERROR_TTL_MS) building.delete(k);
     for (const [k] of errs.slice(0, Math.max(0, errs.length - MAX_ERRORS))) building.delete(k);
@@ -126,10 +147,10 @@ export function createAiService(host) {
     const b = building.get(id);
     if (b?.error && Date.now() - (b.at ?? 0) > ERROR_TTL_MS) { building.delete(id); return null; }
     if (!b) return null;
-    const { at, ...shown } = b;
+    const { at, by, ...shown } = b;
     return shown;
   };
-  const reruns = new Map();            // session id -> the build to run once the one in flight is done
+  const reruns = shared.reruns;        // session id -> { what, rescan, run } (run: the asking service's build)
 
   async function withState(id, fn) {
     const s = await host.sessions.get(id);
@@ -165,10 +186,10 @@ export function createAiService(host) {
   const running = (id) => { const b = building.get(id); return !!b && !b.error && !b.waiting; };
   function build(id, what = 'all', { rescan = false, again = false } = {}) {
     if (running(id)) {
-      if (again) { const r = reruns.get(id); reruns.set(id, { what: r?.what === 'all' || what === 'all' ? 'all' : what, rescan: !!(r?.rescan || rescan) }); }
+      if (again) { const r = reruns.get(id); reruns.set(id, { what: r?.what === 'all' || what === 'all' ? 'all' : what, rescan: !!(r?.rescan || rescan), run: build }); }
       return false;
     }
-    building.set(id, { what, started: new Date().toISOString() });   // takes over a `waiting` entry
+    building.set(id, { what, started: new Date().toISOString(), by: me });   // takes over a `waiting` entry
     queue(id, async () => {
       try {
         await withState(id, async (st, s) => {
@@ -185,7 +206,7 @@ export function createAiService(host) {
         failed(id, { what, error: aiErrorText(aiErrorCode(err)) });
       }
       const r = reruns.get(id);
-      if (r) { reruns.delete(id); build(id, r.what, { rescan: r.rescan }); }
+      if (r) { reruns.delete(id); (r.run ?? build)(id, r.what, { rescan: r.rescan }); }
     });
     return true;
   }
@@ -193,7 +214,7 @@ export function createAiService(host) {
   // so say a build is on its way (the viewer shows "Writing…" and keeps polling) unless one is running already.
   async function pending(id) {
     if (!id || running(id) || !(await ai())) return false;
-    building.set(id, { what: 'all', started: new Date().toISOString(), waiting: true });
+    building.set(id, { what: 'all', started: new Date().toISOString(), waiting: true, by: me });
     return true;
   }
   async function stopped(id) {
@@ -328,7 +349,8 @@ export function createAiService(host) {
   const forget = (id) => { building.delete(id); reruns.delete(id); };
   // Builds in flight (not failed ones), including a `waiting` one (Stop pressed, the host still draining):
   // what the viewer's "Finishing…" pill and banner show after Stop.
-  const activeBuilds = () => [...building].filter(([, b]) => !b.error).map(([id, b]) => ({ id, what: b.what, waiting: !!b.waiting, started: b.started }));
+  // Only this service's own: the map is shared, and someone else's build is theirs to show (and to wait for).
+  const activeBuilds = () => [...building].filter(([, b]) => !b.error && b.by === me).map(([id, b]) => ({ id, what: b.what, waiting: !!b.waiting, started: b.started }));
   // After Stop, what is still being worked on, for GET /api/status (`processing`, null when idle) and the Sessions
   // rows. stages: the host's own post-Stop steps [{ id, stage: 'reading'|'saving', remaining }]; a session in one of
   // those isn't listed again as 'building'. Every flavour answers with this same shape.

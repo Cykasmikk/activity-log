@@ -169,6 +169,9 @@ function toast(msg, ms_ = 2600) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false; announce(msg);
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms_);
 }
+// Backstop: a request or step that failed where nothing caught it says so once, in general words (its own text may be
+// a server or browser detail); the browser still logs it for whoever is debugging.
+window.addEventListener('unhandledrejection', () => toast('Something went wrong. Please try again.', 5000));
 
 // ------------------------------------------------------------------ app naming & colour
 const APPS = {
@@ -228,6 +231,7 @@ const S = {
   collapsed: new Set(), expanded: new Set(),
   openQuotes: new Set(), openDetails: new Set(),
   status: null,
+  statusReq: 0,            // the latest /api/status asked for: an older answer landing after it is dropped
   captures: [],            // visible screen captures, chronological (for drawer prev/next)
   detailIdx: -1,
   sawTyping: false,
@@ -361,8 +365,11 @@ async function catchUp() {
 // ------------------------------------------------------------------ status / recording control
 async function refreshStatus() {
   let st;
+  const g = ++S.statusReq;
   // unreachable: keep what this version can do (features), so wording and capabilities stay right
-  try { st = await api('/api/status'); signedIn(); } catch { st = { reachable: false, recording: false, viewerDown: true, signedOut: S.signedOut, features: S.status?.features }; }
+  try { st = await api('/api/status'); } catch { st = { reachable: false, recording: false, viewerDown: true, signedOut: S.signedOut, features: S.status?.features }; }
+  if (g !== S.statusReq) return;                   // a newer status was asked for meanwhile: this answer (or failure) is stale
+  if (!st.viewerDown) signedIn();
   if (S.status && !st.viewerDown && !!S.status.recording !== !!st.recording && !recAction) announce(st.recording ? 'Recording started' : 'Recording stopped');
   S.status = st;
   if (!st.viewerDown) S.account = st.account ?? null;
@@ -1352,6 +1359,7 @@ async function loadActions() {
           return;
         }
       } catch { /* fall through to the error */ }
+      if (id !== actionsReq) return;                  // a newer load started while the fallback looked for the last session
     }
     S.actions = { error: e.message, actions: [] }; renderActions(); renderSessionBanner();
   }
@@ -1573,12 +1581,14 @@ function renameSession(s, nm) {
   let done = false;
   const finish = async (save) => {
     if (done) return; done = true; SS.renaming = false;
-    if (save && input.value.trim() !== (s.name || '')) {
-      const r = await post(`/api/sessions/${s.id}`, { name: input.value }), j = await r.json().catch(() => ({}));
-      if (!r.ok) toast(`Couldn’t rename: ${j.error || r.status}`);
-      else { toast('Session renamed'); renamed(s.id, j.name ?? input.value.trim()); refreshStatus(); }
-    }
-    loadSessions();
+    try {
+      if (save && input.value.trim() !== (s.name || '')) {
+        const r = await post(`/api/sessions/${s.id}`, { name: input.value }), j = await r.json().catch(() => ({}));
+        if (!r.ok) toast(`Couldn’t rename: ${j.error || r.status}`);
+        else { toast('Session renamed'); renamed(s.id, j.name ?? input.value.trim()); refreshStatus(); }
+      }
+    } catch { toast('Couldn’t rename: the server can’t be reached'); }
+    finally { loadSessions(); }                      // the row again, whatever happened: never a stuck input
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') { e.stopPropagation(); finish(false); } });
   input.addEventListener('blur', () => finish(true));
@@ -1591,9 +1601,11 @@ function renamed(id, name) {
 }
 async function deleteSession(s) {
   if (!confirm(`Delete “${sessLabel(s)}”? ${T('deleteSession', 'This permanently deletes the session, its activity and screenshots, for everyone it is shared with.')}`)) return;
-  const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
-  if (r.ok) { sessionGone(s.id, { why: 'local' }); return; }
-  toast(`Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
+  try {
+    const r = await net(`/api/sessions/${s.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
+    if (r.ok) { sessionGone(s.id, { why: 'local' }); return; }
+    toast(`Couldn’t delete: ${(await r.json().catch(() => ({}))).error || r.status}`);
+  } catch { toast('Couldn’t delete: the server can’t be reached'); }
   loadSessions();
 }
 // A session is gone (deleted here, in another tab, by its owner or an admin, or no longer shared with us): nothing on
@@ -2302,14 +2314,17 @@ const settingsBtn = () => h('button', { class: 'btn', type: 'button', onclick: (
 const buildBtn = (what = 'all', label = 'Build summary and engagements') => h('button', { class: 'btn btn-primary', type: 'button', onclick: () => buildEngagement(what) }, icon('sparkle'), label);
 async function buildEngagement(what = 'all') {
   if (!EG.id) return;
-  const r = await post(`/api/sessions/${encodeURIComponent(EG.id)}/build`, { what });
+  let r;
+  try { r = await post(`/api/sessions/${encodeURIComponent(EG.id)}/build`, { what }); } catch { toast('Couldn’t start the build: the server can’t be reached', 5000); return; }
   if (!r.ok) { toast((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`, 5000); return; }
   toast(what === 'summary' ? 'Writing the summary…' : 'Building the summary and engagements…');
   loadEngagement();
 }
 async function engEdit(body) {
-  const r = await post(`/api/sessions/${encodeURIComponent(EG.id)}/engagement`, body);
-  if (!r.ok) toast((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`, 5000);
+  try {
+    const r = await post(`/api/sessions/${encodeURIComponent(EG.id)}/engagement`, body);
+    if (!r.ok) toast((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`, 5000);
+  } catch { toast('Couldn’t save the change: the server can’t be reached', 5000); }
   await loadEngagement();
 }
 // "Show in Actions": Actions for the session the engagement came from (kept as it is when that session is already
@@ -2696,7 +2711,7 @@ async function loadPlatforms() {
 // ids); identity export appears only with status.account.trainingIdentity. Dates are shown in UTC, as recorded.
 const TR_API = '/api/admin/training';
 const TR = { on: false, wanted: false, identity: false, f: { since: '', until: '', operator: '', outcome: '' }, cursors: [null], page: 0, limit: 25,
-  list: null, sum: null, operators: [], seq: 0, open: null, lastFocus: null, reloadT: null };
+  list: null, sum: null, operators: [], seq: 0, previewSeq: 0, open: null, lastFocus: null, reloadT: null };
 const TR_OUTCOMES = { done: 'Done', partial: 'Partial', abandoned: 'Abandoned', unknown: 'Unknown' };
 const trUtc = (t) => (typeof t === 'string' && t.length >= 16 ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : '–');
 const trBytes = (n) => (!Number.isFinite(n) ? '–' : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
@@ -2858,9 +2873,11 @@ function trClose({ restore = true } = {}) {
 }
 // ---- preview: header facts, then each step with its before / after screenshots (the action point marked)
 async function trPreview(tid, opener) {
+  const seq = ++TR.previewSeq;                     // the latest Preview asked for: a slower earlier answer never opens over it
   TR.lastFocus = opener ?? document.activeElement;
   let j;
-  try { j = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?limit=50`); } catch (e) { toast(`Couldn’t open the trajectory: ${e.message}`); return; }
+  try { j = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?limit=50`); } catch (e) { if (seq === TR.previewSeq) toast(`Couldn’t open the trajectory: ${e.message}`); return; }
+  if (seq !== TR.previewSeq || !TR.on) return;
   const t = j.trajectory, frames = new Map(j.frames.map((f) => [f.frame, f]));
   const facts = [['Operator', h('code', { class: 'tr-op' }, t.operator)], ['Started', trUtc(t.started_at)], ['Ended', trUtc(t.ended_at)], ['Steps', trNum(j.total_steps)],
     ['Outcome', TR_OUTCOMES[t.outcome] ?? t.outcome], ['Instruction', t.instruction ?? 'Not inferred'], ['Source', t.source ?? '–'], ['Region', t.region ?? '–']];
@@ -2870,12 +2887,16 @@ async function trPreview(tid, opener) {
   const add = (steps) => list.append(...steps.map((s) => trStep(s, frames, tid)));
   add(j.steps);
   more.addEventListener('click', async () => {
+    if (more.disabled) return;
+    more.disabled = true;                          // one page at a time: a second click while it loads adds nothing twice
     try {
       const n = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?offset=${next}&limit=50`);
+      if (seq !== TR.previewSeq || TR.open !== tid) return;   // closed, or another preview opened meanwhile
       const firstNew = list.children.length;
       add(n.steps); next = n.next_offset; more.hidden = next == null;
       list.children[firstNew]?.focus();
-    } catch (e) { toast(`Couldn’t load more steps: ${e.message}`); }
+    } catch (e) { if (seq === TR.previewSeq) toast(`Couldn’t load more steps: ${e.message}`); }
+    finally { more.disabled = false; }
   });
   TR.open = tid;
   trDialog({ title: 'Trajectory', sub: `${tid} · ${t.schema}`, cls: 'tr-preview',
