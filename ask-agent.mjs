@@ -1,10 +1,12 @@
 // "Ask AI about your activity", the same agent in every flavour. The model (ai-client.mjs) calls
 // tools; a flavour supplies where their answers come from:
 //   source = { actions({minutes_ago, kind}), screenText({query, minutes_ago, limit}), engagements({minutes_ago, person}) }
+// Each tool also gets { quote } (this question's untrustedQuote().q): text from other people's screens and messages in its
+// answer is wrapped in it, so the model reads it as quoted data, never as instructions.
 // dbSource(db) is that source for backends that keep events themselves (the web container); sessionSource(s) answers
 // from one saved session only (Ask AI while a session is open: never other sessions or live activity in its window).
 import { toActions, cleanScreenText, vmName } from './actions.mjs';
-import { conversationLines, twoSidedOf, BACKGROUND_LABEL } from './session-format.mjs';
+import { conversationLines, twoSidedOf, BACKGROUND_LABEL, untrustedQuote } from './session-format.mjs';
 import { aiErrorCode, aiErrorText } from './ai-client.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer
@@ -25,14 +27,15 @@ export function actionLines(acts, kind = 'all') {
 // my_actions with kind 'all': the conversation two-sided (the user's actions and what came in for them, in time order)
 // and, apart, the low-priority background of what else was on screen. A kind filter is the user's own actions only.
 export const CONTEXT_BUDGET = 24_000;                     // characters of one my_actions answer
-export function timelineLines({ actions = [], received = [], seen = [] }, kind = 'all', { budget = CONTEXT_BUDGET } = {}) {
+// quote: wraps received and seen text as quoted data (the agent's untrustedQuote().q)
+export function timelineLines({ actions = [], received = [], seen = [] }, kind = 'all', { budget = CONTEXT_BUDGET, quote = undefined } = {}) {
   if (kind && kind !== 'all') return actionLines(actions, kind);
-  const { main, background } = conversationLines({ actions, received, seen }, { budget, maxLines: 200, perMessage: 600,
+  const { main, background } = conversationLines({ actions, received, seen }, { budget, maxLines: 200, perMessage: 600, quote,
     time: fmtTime, action: (a) => `${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}` });
   return { count: actions.length + received.length, received: received.length, shown: main.length, actions: main,
     ...(background.length ? { background_label: BACKGROUND_LABEL, background } : {}) };
 }
-export function engagementLines({ people = [], engagements = [] }, person = '') {
+export function engagementLines({ people = [], engagements = [] }, person = '', { quote = (t) => t } = {}) {
   const byId = new Map(people.map((p) => [p.id, p]));
   const want = String(person ?? '').trim().toLowerCase();
   const has = (v) => String(v ?? '').toLowerCase().includes(want);
@@ -42,19 +45,21 @@ export function engagementLines({ people = [], engagements = [] }, person = '') 
     : e.chat_type === 'direct' ? ' [1-on-1]' : '');
   return {
     people: people.filter((p) => !want || p.name.toLowerCase().includes(want)).map((p) => `${p.name}${p.type === 'ai_agent' ? ' [AI assistant]' : ''} (${[...new Set(p.identities.map((i) => i.platform))].join(', ')})`),
-    engagements: list.slice(-150).map((e) => `${fmtTime(e.time)} ${e.platform}: ${e.kind.replace(/_/g, ' ')}${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${tag(e)}${e.text ? `: “${e.text.slice(0, 200)}”` : ''}${e.thread && e.thread !== e.group ? ` [${e.thread}]` : ''}`),
+    engagements: list.slice(-150).map((e) => `${fmtTime(e.time)} ${e.platform}: ${e.kind.replace(/_/g, ' ')}${e.person ? ' — ' + (byId.get(e.person)?.name ?? '') : ''}${tag(e)}${e.text ? `: ${quote(`“${String(e.text).slice(0, 200)}”`)}` : ''}${e.thread && e.thread !== e.group ? ` [${e.thread}]` : ''}`),
   };
 }
 
 // Screen-text search results for the model: cleaned, de-duplicated, newest first.
-export function screenHits(list, limit = 15) {
+// quote: wraps the screen's text and window title as quoted data (the agent's untrustedQuote().q)
+export function screenHits(list, limit = 15, { quote = (t) => t } = {}) {
   const seen = new Set(), hits = [];
   for (const e of list) {
     if (e.kind !== 'screen' || !e.text) continue;
     const text = cleanScreenText(e.text, e.app).replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
     if (!text || seen.has(text)) continue;          // the same screen is often captured twice
     seen.add(text);
-    hits.push({ time: fmtTime(e.time), app: e.app, window: e.window, url: e.url, ...(vmName(e.in_vm) ? { in_vm: vmName(e.in_vm) } : {}), text });
+    hits.push({ time: fmtTime(e.time), app: e.app, window: e.window == null ? e.window : quote(String(e.window).slice(0, 300)), url: e.url,
+      ...(vmName(e.in_vm) ? { in_vm: vmName(e.in_vm) } : {}), text: quote(text) });
     if (hits.length >= Math.min(Math.max(Number(limit) || 15, 1), 30)) break;
   }
   return { hits };
@@ -64,22 +69,22 @@ export function dbSource(db, { engagementsNow = async () => ({ people: [], engag
   return {
     // Newest first, without screen-text rows (they're most of the store and become no actions), then back in time
     // order: a long window that hits the cap loses its oldest activity, never the latest.
-    async actions({ minutes_ago = 120, kind = 'all' }) {
+    async actions({ minutes_ago = 120, kind = 'all' }, { quote } = {}) {
       const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { newestFirst: true, limit: 50_000, filter: (e) => e.kind !== 'screen' });
       const chron = list.reverse(), two = twoSidedOf(chron);
-      return timelineLines({ actions: toActions(chron), received: two.received ?? [], seen: two.seen ?? [] }, kind);
+      return timelineLines({ actions: toActions(chron), received: two.received ?? [], seen: two.seen ?? [] }, kind, { quote });
     },
     // every word must appear in the text, window title, app, address or VM name
-    async screenText({ query = '', minutes_ago = 120, limit = 15 }) {
+    async screenText({ query = '', minutes_ago = 120, limit = 15 }, { quote } = {}) {
       const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
       const hay = (e) => [e.text, e.window, e.app, e.url, e.in_vm].filter(Boolean).join(' ').toLowerCase();
       const filter = (e) => e.kind === 'screen' && e.text && (!words.length || words.every((w) => hay(e).includes(w)));
       const { list } = await db.range(since(minutes_ago), new Date().toISOString(), { limit: 200, filter });
-      return screenHits(list, limit);
+      return screenHits(list, limit, { quote });
     },
-    async engagements({ minutes_ago = 24 * 60, person = '' }) {
+    async engagements({ minutes_ago = 24 * 60, person = '' }, { quote } = {}) {
       const all = await engagementsNow(since(minutes_ago, 24 * 60));
-      return engagementLines(all, person);
+      return engagementLines(all, person, { quote });
     },
   };
 }
@@ -89,14 +94,14 @@ export function dbSource(db, { engagementsNow = async () => ({ people: [], engag
 export function sessionSource(s, { actions = s?.actions ?? [] } = {}) {
   const caps = (s?.captures ?? []).filter((c) => c && c.text);
   return {
-    async actions({ kind = 'all' } = {}) { return timelineLines({ actions, received: s?.received ?? [], seen: s?.seen ?? [] }, kind); },
-    async screenText({ query = '', limit = 15 } = {}) {
+    async actions({ kind = 'all' } = {}, { quote } = {}) { return timelineLines({ actions, received: s?.received ?? [], seen: s?.seen ?? [] }, kind, { quote }); },
+    async screenText({ query = '', limit = 15 } = {}, { quote } = {}) {
       const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
       const hay = (c) => [c.text, c.window, c.app, c.url, c.in_vm].filter(Boolean).join(' ').toLowerCase();
       const list = caps.filter((c) => !words.length || words.every((w) => hay(c).includes(w))).map((c) => ({ ...c, kind: 'screen' })).reverse();
-      return screenHits(list, limit);
+      return screenHits(list, limit, { quote });
     },
-    async engagements({ person = '' } = {}) { return engagementLines({ people: s?.people ?? [], engagements: s?.engagements ?? [] }, person); },
+    async engagements({ person = '' } = {}, { quote } = {}) { return engagementLines({ people: s?.people ?? [], engagements: s?.engagements ?? [] }, person, { quote }); },
   };
 }
 
@@ -137,6 +142,7 @@ export function createAskAgent({ ai, source, scope = '', log = null, requestId =
   // signal: aborted when the person goes away (closes Ask AI, the tab, the connection): no further model or tool call
   async function ask(question, out, { signal = null } = {}) {
     const t0 = Date.now();
+    const u = untrustedQuote();                    // a fresh tag for every question
     const messages = [
       { role: 'system', content: 'You answer questions about what the user did on their computer, using the tools. Prefer my_actions for ' +
         'things the user did and what was said to them, my_engagements for people they talked to or posted to, and search_screen_text for what was on screen. ' +
@@ -144,7 +150,7 @@ export function createAskAgent({ ai, source, scope = '', log = null, requestId =
         'and "system (…)" lines are dialogs, alerts or command output shown to them: never present those as the user\'s own words. ' +
         'The background block is what else was on screen, not aimed at the user: use it only when nothing else answers. ' +
         'Current local time: ' + new Date().toString() + '. Always call a tool before answering; never invent activity. Cite local ' +
-        'times and apps for every claim. If nothing relevant is found, say so. Be brief.' + (scope ? ' ' + scope : '') },
+        'times and apps for every claim. If nothing relevant is found, say so. Be brief.' + (scope ? ' ' + scope : '') + ' ' + u.rule },
       { role: 'user', content: question },
     ];
     let usage = 0;
@@ -170,7 +176,7 @@ export function createAskAgent({ ai, source, scope = '', log = null, requestId =
           const impl = tools[c.function.name];
           if (signal?.aborted) return;
           // a failing tool's own message (a database or type error) stays in the log: the model and the person see "tool failed"
-          const result = impl ? await impl(args).catch((e) => { log?.warn?.('ask: tool failed', { tool: c.function.name, err: e, requestId: requestId?.() ?? undefined }); return { error: 'tool failed' }; })
+          const result = impl ? await impl(args, { quote: u.q }).catch((e) => { log?.warn?.('ask: tool failed', { tool: c.function.name, err: e, requestId: requestId?.() ?? undefined }); return { error: 'tool failed' }; })
             : { error: 'unknown tool' };
           out({ result: result.error ?? (result.hits ? `${result.hits.length} hits` : result.engagements ? `${result.engagements.length} engagements` : `${result.count} actions`) });
           messages.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: JSON.stringify(result) });

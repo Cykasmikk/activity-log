@@ -40,17 +40,19 @@ const VM_HOSTS = [
   [/^vmrc\.exe$/i, 'VMware', (t) => t.replace(/ - VMware Remote Console.*$/i, '') || null],
 ];
 export function vmOf(app, title = '') {
-  for (const [re, kind, name] of VM_HOSTS) if (re.test(app ?? '')) return { kind, name: (name(title ?? '') ?? '').trim() || null };
+  const t = String(title ?? '').slice(0, 400);                  // a window title, cut before any regex
+  for (const [re, kind, name] of VM_HOSTS) if (re.test(String(app ?? '').slice(0, 200))) return { kind, name: (name(t) ?? '').trim() || null };
   return null;
 }
 
 // a VM's name as the screen reader gave it: short, trimmed, or nothing
-export const vmName = (v) => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, 80) : undefined);
+export const vmName = (v) => { const t = typeof v === 'string' ? v.trimStart().slice(0, 400).trim() : ''; return t ? t.replace(/\s+/g, ' ').slice(0, 80) : undefined; };   // cut before the regex
 
 // Display name for an app: raw Windows process names ("slack.exe", "vmconnect.exe") and display names ("Slack",
 // "Hyper-V") come out the same, so a platform or VM is one key whichever recorder named it.
 export function appName(a) {
   if (!a) return null;
+  a = String(a).slice(0, 200);                                   // an app name: cut before any regex
   if (APP_NAMES[a.toLowerCase()]) return APP_NAMES[a.toLowerCase()];
   const exe = /\.exe$/i.test(a) ? a : `${a}.exe`;
   for (const [re, kind] of VM_HOSTS) if (re.test(exe)) return kind;
@@ -58,12 +60,13 @@ export function appName(a) {
 }
 
 const TITLE_SUFFIX = /\s+[-–—]\s+(Google Chrome|Microsoft​? Edge|Mozilla Firefox|Brave|Opera|Discord|Visual Studio Code|Cursor|Notepad|Spotify Premium|Claude)$/i;
-const cleanTitle = (w) => (w ?? '').replace(TITLE_SUFFIX, '').replace(/^[^\p{L}\p{N}(\[#*]+/u, '').trim();
-const cleanText = (s) => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+const cleanTitle = (w) => String(w ?? '').slice(0, 1000).replace(TITLE_SUFFIX, '').replace(/^[^\p{L}\p{N}(\[#*]+/u, '').trim();
+const cleanText = (s) => String(s ?? '').slice(0, MAX_TEXT * 4).replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
 
 // https://www.facebook.com/messages/t/123?ref=x#y -> { url: 'https://www.facebook.com/messages/t/123', site: 'facebook.com' }
 export function cleanUrl(u) {
   if (!u) return null;
+  u = String(u).slice(0, 4096);                                   // an address: cut before parsing (browsers stop near 2 MB, we need the site)
   try {
     const x = new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : `https://${u}`);
     if (!/^https?:$/.test(x.protocol)) return null;
@@ -73,7 +76,7 @@ export function cleanUrl(u) {
 }
 
 const SECRET_FIELD = /pass(word|code|phrase)?|pwd|\bpin\b|one[- ]?time|otp|2fa|mfa|verification code|security code|cvv|cvc|secret|api[ _-]?key|token/i;
-export const isSecretField = (ev) => SECRET_FIELD.test(`${ev.element ?? ''} ${ev.role ?? ''}`);
+export const isSecretField = (ev) => SECRET_FIELD.test(`${String(ev.element ?? '').slice(0, 400)} ${String(ev.role ?? '').slice(0, 100)}`);   // cut before the regex
 
 const TYPING = /^(text|key|keypress|keyboard|type|typing|text_input)$/i;
 const kindOf = (ev) => {
@@ -394,8 +397,9 @@ const A11Y_NOISE = [
   /\bHas access to this site\b/g, /\bZoom: \d+%/g,
 ];
 
+export const SCREEN_TEXT_MAX = 20_000;          // characters of one picture's text looked at (cut before any regex)
 export function cleanScreenText(text, app = '') {
-  let s = (text ?? '').replace(/\s+/g, ' ').trim();
+  let s = String(text ?? '').slice(0, SCREEN_TEXT_MAX).replace(/\s+/g, ' ').trim();
   if (!s) return '';
   if (BROWSER_APP.test(app ?? '') && BROWSER_START.test(s.slice(0, 300))) {
     let cut = 0;

@@ -90,7 +90,11 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // from the start again. Any other session (refinish) is read whole, as is the live one when it changes.
   const MAX_EVENTS = 200_000;
   let live = null;                                 // { id, start, until, list, watch, sizes }
-  async function eventsOf(s, end) {
+  // one reader of the cache at a time (the autosave and the engagement pass both use it): a second caller never sees a
+  // half-updated cache or misses a change the first one took
+  let reading = Promise.resolve();
+  const eventsOf = (s, end) => { const p = reading.then(() => readEvents(s, end)); reading = p.catch(() => {}); return p; };
+  async function readEvents(s, end) {
     if (!s.id || typeof db.watchEvents !== 'function') return (await db.range(s.started_at, end, { newestFirst: false, limit: MAX_EVENTS })).list;
     if (live?.id !== s.id || live.start !== s.started_at) live = { id: s.id, start: s.started_at, until: null, list: null, watch: db.watchEvents(), sizes: new Map() };
     const changed = live.watch.take();             // taken and read with no await between them: nothing slips through
@@ -354,15 +358,16 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     }
     return n;
   }
-  // a session's actions: saved, or for the one recording, fresh from its own activity so far
+  // a session's actions: saved, or for the one recording, fresh from its own activity so far (the live events cache: a
+  // pass while recording reads only what came in or changed since the last one)
   async function svcActionsOf(s, st = null) {
     if (s.id !== (st ?? await getState()).current) return s.actions ?? [];
-    return toActions((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000 })).list);
+    return toActions(await eventsOf(s, new Date().toISOString()));
   }
   // what came in for the user in a session: saved, or for the one recording, fresh from its received events so far
   async function svcReceivedOf(s) {
     if (s.id !== (await getState()).current) return s.received ?? [];
-    return twoSidedOf((await db.range(s.started_at, new Date().toISOString(), { newestFirst: false, limit: 200_000, filter: (e) => e.kind === 'received' })).list).received ?? [];
+    return twoSidedOf((await eventsOf(s, new Date().toISOString())).filter((e) => e.kind === 'received')).received ?? [];
   }
   const noteFrame = (f) => { recent.push(f); if (recent.length > 40) recent.shift(); };
   // a deleted session's pictures still in memory go too

@@ -72,6 +72,7 @@ if (!only || only === 'unit') {
   await suite('unit: virtual buckets (client-side encryption, Ceph/Oracle profiles, legacy migration, retention)', 'test/unit/virtual-buckets.mjs', []);
   await suite('unit: training telemetry (redaction, validated vision, trajectories, training vb, pseudonyms, frame ownership)', 'test/unit/training.mjs', []);
   await suite('unit: two-sided capture (incoming person/ai/system + seen: validation, dedupe, AI join, verbatim, order, delete cascade, isolation)', 'test/unit/two-sided.mjs', []);
+  await suite('unit: sanitizer time budget (every text cleaner on 1 MB of hostile input)', 'test/unit/sanitizer-budget.mjs', []);
   await suite('unit: training data admin (access matrix, summary/list/cursor, raw + chat export streamed and capped, identity, purges, audit, live)', 'test/unit/training-admin.mjs', []);
 }
 

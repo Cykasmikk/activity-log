@@ -11,7 +11,7 @@
 // be tested without a model. The state lives in the session (format 2):
 //   { people, engagements, platforms, summary, engage: { cursor, keep_apart, dismissed } }
 import { appName, cleanUrl } from './actions.mjs';
-import { conversationLines, BACKGROUND_LABEL, OUT_KINDS, IN_KINDS, ENGAGEMENT_KINDS, PARTICIPANT_TYPES, directionOf, participantType } from './session-format.mjs';
+import { conversationLines, untrustedQuote, BACKGROUND_LABEL, OUT_KINDS, IN_KINDS, ENGAGEMENT_KINDS, PARTICIPANT_TYPES, directionOf, participantType } from './session-format.mjs';
 
 export const KINDS = ENGAGEMENT_KINDS;                  // what the user did (OUT_KINDS) and what was aimed at them (IN_KINDS)
 export { OUT_KINDS, IN_KINDS, PARTICIPANT_TYPES, directionOf, participantType };
@@ -26,8 +26,10 @@ const MAX_ENGAGEMENTS = 2000;
 // seen in that browser; failing that, the last part of the window title ("Messenger | Facebook").
 // A browser tab whose address isn't known: web apps that name themselves in the tab title ("Messenger - Emily M",
 // "Inbox - Outlook") are keyed by that name, so they never borrow the site of the tab before.
-const titleTail = (t) => (t ?? '').split(/\s+[|·•–—-]\s+/).map((x) => x.trim()).filter(Boolean).pop() ?? '';
-const titleParts = (t) => String(t ?? '').replace(/^\(\d+\+?\)\s*/, '').split(/\s+[|·•–—-]\s+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+// (a title is cut, and its gaps made one space, before the split: a long whitespace run would make it quadratic)
+const shortTitle = (t) => String(t ?? '').slice(0, 400).replace(/\s+/g, ' ');
+const titleTail = (t) => shortTitle(t).split(/\s+[|·•–—-]\s+/).map((x) => x.trim()).filter(Boolean).pop() ?? '';
+const titleParts = (t) => shortTitle(t).replace(/^\(\d+\+?\)\s*/, '').split(/\s+[|·•–—-]\s+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
 // web apps that name themselves in their tab titles, and the sites they live on
 const WEB_APPS = { messenger: ['facebook.com', 'messenger.com'], facebook: ['facebook.com'], slack: ['slack.com'], 'microsoft teams': ['teams.microsoft.com', 'teams.live.com', 'cloud.microsoft'],
   teams: ['teams.microsoft.com', 'teams.live.com', 'cloud.microsoft'], outlook: ['outlook.office.com', 'outlook.office365.com', 'outlook.live.com', 'outlook.com', 'office.com', 'cloud.microsoft'],
@@ -160,6 +162,7 @@ function listedPeople(name) {
   return null;
 }
 export function chatOf(f, name = '') {
+  name = String(name ?? '').slice(0, 640).replace(/\s+/g, ' ').trim();   // a name is at most 160 characters: cut, and one space per gap, before any regex
   const given = cleanParticipants(f?.participants);
   const listed = listedPeople(name);
   const channel = /^#\S/.test(name);
@@ -350,9 +353,9 @@ export function engagementView(st, { type = null } = {}) {
 // Could these two plausibly be one person, by name or handle? ("Bob S." ~ "Bob Smith", "A. Nguyen" ~ "Alice Nguyen",
 // "@bsmith" ~ "Bob Smith"). Guards the model's suggestions; it never merges anything by itself.
 export function namesCompatible(p, q) {
-  const toks = (x) => norm(x).replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean);
+  const toks = (x) => norm(String(x ?? '').slice(0, 400)).replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(Boolean);
   const names = (x) => [x.name, ...x.identities.map((i) => i.display_name)].map(toks).filter((t) => t.length);
-  const handles = (x) => x.identities.flatMap((i) => [i.handle, i.profile_url?.split('/').filter(Boolean).pop()]).filter(Boolean).map((h) => norm(h).replace(/[^a-z0-9]+/g, ''));
+  const handles = (x) => x.identities.flatMap((i) => [i.handle, i.profile_url?.split('/').filter(Boolean).pop()]).filter(Boolean).map((h) => norm(String(h).slice(0, 400)).replace(/[^a-z0-9]+/g, ''));
   const tokMatch = (a, b) => a === b || (a.length === 1 && b.startsWith(a)) || (b.length === 1 && a.startsWith(b));
   for (const a of names(p)) for (const b of names(q)) {
     if (!tokMatch(a[0], b[0])) continue;                                   // first names (or initials) must agree
@@ -544,14 +547,15 @@ export function createEngager(host) {
     for (let i = 0; i < todo.length; i += MAX_LINES) {
       const chunk = todo.slice(i, i + MAX_LINES);
       const start = chunk[0].a.time, end = chunk[chunk.length - 1].a.time;
-      const lines = chunk.map(({ a, key }) => `${a.time} [${key}] ${a.app ?? ''}: ${a.summary}${a.url && !a.summary.includes(a.url) ? ` <${a.url}>` : ''}${a.target && !a.summary.includes(a.target) ? ` (in “${a.target}”)` : ''}${a.window ? ` (window “${a.window}”)` : ''}`);
+      const u = untrustedQuote();                  // window titles and screen text are other people's words: quoted data
+      const lines = chunk.map(({ a, key }) => `${a.time} [${key}] ${a.app ?? ''}: ${a.summary}${a.url && !a.summary.includes(a.url) ? ` <${a.url}>` : ''}${a.target && !a.summary.includes(a.target) ? ` (in ${u.q(`“${String(a.target).slice(0, 300)}”`)})` : ''}${a.window ? ` (window ${u.q(`“${String(a.window).slice(0, 300)}”`)})` : ''}`);
       const screens = host.screens ? await host.screens(new Date(Date.parse(start) - 60_000).toISOString(), new Date(Date.parse(end) + 30_000).toISOString()).catch(() => []) : [];
-      const ctx = pickScreens(screens, chunk.map((c) => c.key));
+      const ctx = pickScreens(screens, chunk.map((c) => c.key), { quote: u.q });
       const known = st.people.slice(0, 60).map((p) => `${p.name} (${p.identities.map((x) => x.platform + (x.handle ? ' ' + x.handle : '')).join(', ')})`);
       const content = `ACTIONS (time [platform key] app: what they did):\n${lines.join('\n')}` +
         (ctx.length ? `\n\nSCREEN TEXT at the time (for context: names, handles, who a chat is with):\n${ctx.join('\n---\n')}` : '') +
         (known.length ? `\n\nPEOPLE ALREADY KNOWN this session (reuse these exact names):\n${known.join('\n')}` : '');
-      const j = await host.ai.json(EXTRACT_PROMPT, content);
+      const j = await host.ai.json(`${EXTRACT_PROMPT}\n${u.rule}`, content);
       added += applyExtraction(st, j, { source, kindOf });
       st.engage.cursor = end;
     }
@@ -569,12 +573,13 @@ export function createEngager(host) {
   async function fromScreens(st, range, { source, sessionId = null }) {
     if (!host.screens || !range?.start || !range?.end) return 0;
     const screens = await host.screens(range.start, range.end, { limit: 240 }).catch(() => []);
-    const ctx = pickScreens(screens, [], { max: 10, withTime: true });
+    const u = untrustedQuote();
+    const ctx = pickScreens(screens, [], { max: 10, withTime: true, quote: u.q });
     if (!ctx.length) return 0;
     const known = st.people.slice(0, 60).map((p) => `${p.name} (${p.identities.map((x) => x.platform).join(', ')})`);
     const content = `SCREEN TEXT (time [app — window] what was on screen):\n${ctx.join('\n---\n')}` +
       (known.length ? `\n\nPEOPLE ALREADY KNOWN this session (reuse these exact names):\n${known.join('\n')}` : '');
-    const j = await host.ai.json(EXTRACT_PROMPT + SCREEN_EXTRACT, content);
+    const j = await host.ai.json(`${EXTRACT_PROMPT}${SCREEN_EXTRACT}\n${u.rule}`, content);
     const found = (Array.isArray(j?.engagements) ? j.engagements : []).map((f) => ({ ...f, platform: siteKey(f?.platform) })).filter((f) => f.platform);
     const keep = await socialOnly(st, found);
     let added = applyExtraction(st, { engagements: keep }, { source, kindOf });
@@ -708,7 +713,8 @@ export function createEngager(host) {
   // received / seen: what came in for the analyst and what else was on screen (session-format.mjs), in the same budget
   async function summarise(st, actions, { range = null, received = [], seen = [], budget = SUMMARY_BUDGET } = {}) {
     if (!host.ai) throw Object.assign(new Error('No AI model is connected.'), { status: 409 });
-    const conv = conversationLines({ actions, received, seen }, { budget, maxLines: 400, perMessage: 600,
+    const u = untrustedQuote();                    // received messages, seen notes and screen text: quoted data
+    const conv = conversationLines({ actions, received, seen }, { budget, maxLines: 400, perMessage: 600, quote: u.q,
       action: (a) => `${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}` });
     const lines = conv.main;
     const eng = engagementLine(st);
@@ -717,8 +723,8 @@ export function createEngager(host) {
     const realActions = actions.filter((a) => !ownAction(a) && a.action !== 'switched_app');
     // (and a VM in the session: the host only logged "Used VMware"; what was done inside is on screen)
     const screens = (realActions.length < 3 || actions.some(isVmAction)) && host.screens && range?.start && range?.end
-      ? pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true }) : [];
-    const j = await host.ai.json(SUMMARY_PROMPT, `ACTIONS:\n${lines.join('\n') || '(nothing recorded)'}${eng ? `\n\nENGAGEMENTS: ${eng}` : ''}` +
+      ? pickScreens(await host.screens(range.start, range.end, { limit: 240 }).catch(() => []), [], { max: 10, withTime: true, quote: u.q }) : [];
+    const j = await host.ai.json(`${SUMMARY_PROMPT}\n${u.rule}`, `ACTIONS:\n${lines.join('\n') || '(nothing recorded)'}${eng ? `\n\nENGAGEMENTS: ${eng}` : ''}` +
       (screens.length ? `\n\nSCREEN TEXT (time [app — window] what was on screen):\n${screens.join('\n---\n')}` : '') +
       (conv.background.length ? `\n\nBACKGROUND — ${BACKGROUND_LABEL}:\n${conv.background.join('\n')}` : ''));
     const bullets = (Array.isArray(j.bullets) ? j.bullets : []).filter((b) => b && str(b.text, 300)).slice(0, 8)
@@ -786,8 +792,11 @@ export const isOwnScreen = (s) => {
 const OWN_URL = /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i;
 export const OWN_PLATFORM = /^(localhost|127\.0\.0\.1)(:\d+)?$|\bactivity log\b/i;
 export const isOwnFrame = (f) => isOwnScreen(f ?? {}) || OWN_URL.test(String(f?.url ?? '').trim());
-export function pickScreens(screens, keys = [], { max = 10, withTime = false } = {}) {
-  const list = [...(screens ?? [])].filter((s) => s?.text && String(s.text).trim() && !isOwnScreen(s))
+// quote: wraps each screen (its window title and text) as quoted data for the model (untrustedQuote().q)
+export function pickScreens(screens, keys = [], { max = 10, withTime = false, quote = null } = {}) {
+  // each screen's text and title cut to what a prompt can use before anything else looks at them
+  const list = [...(screens ?? [])].filter((s) => s?.text).map((s) => ({ ...s, text: String(s.text).slice(0, 3200), window: s.window == null ? s.window : String(s.window).slice(0, 300) }))
+    .filter((s) => s.text.trim() && !isOwnScreen(s))
     .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   const kept = [];
   for (const s of list) {
@@ -803,7 +812,9 @@ export function pickScreens(screens, keys = [], { max = 10, withTime = false } =
     pick = [];
     for (let i = 0; i < max; i++) pick.push(kept[Math.round(i * (kept.length - 1) / (max - 1))]);
   }
-  return pick.map(({ s }) => `${withTime && s.time ? `${s.time} ` : ''}[${appName(s.app) ?? s.app ?? ''} — ${s.window ?? ''}${s.url ? ` <${s.url}>` : ''}]\n${String(s.text).replace(/\s+/g, ' ').slice(0, 1600)}`);
+  // (cut before the whitespace pass: a picture's text can be long)
+  const body = (s) => `[${appName(s.app) ?? s.app ?? ''} — ${String(s.window ?? '').slice(0, 300)}${s.url ? ` <${s.url}>` : ''}]\n${String(s.text).slice(0, 3200).replace(/\s+/g, ' ').slice(0, 1600)}`;
+  return pick.map(({ s }) => `${withTime && s.time ? `${s.time} ` : ''}${quote ? quote(body(s)) : body(s)}`);
 }
 
 // a platform key from what the model saw: "https://www.facebook.com/messages" -> "facebook.com"

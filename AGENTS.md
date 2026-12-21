@@ -57,7 +57,8 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 12. **HTTP 500** answers are only `{ "error": "internal server error", "requestId": "..." }`; the detail goes to
     the log. MUST NOT return `e.message` or stacks to clients.
 13. **SQLite** only through prepared statements with `?` parameters (`web/sqlite-db.mjs`). Never build SQL from input.
-14. **Validate all input** at the boundary (size caps, types, allowed values), as the existing routes do.
+14. **Validate all input** at the boundary (size caps, types, allowed values), as the existing routes do. Cut untrusted
+    text to its size cap before any regex; `test/unit/sanitizer-budget.mjs` times every sanitizer on 1 MB of hostile input.
 15. **No secrets in git**: not in code, manifests, `.env.example`, `.npmrc.example` or tests (tests generate
     throwaway keys at run time). Secrets come from the secret store via External Secrets.
 
@@ -188,6 +189,7 @@ node test/unit/virtual-buckets.mjs            # vb keys + ALVB envelope, Ceph/Or
 node test/unit/training.mjs                   # redaction, validated vision, trajectories, training vb, pseudonyms
 node test/unit/training-admin.mjs             # training admin API: access, export (raw/chat, capped, resumable), purges, audit
 node test/unit/two-sided.mjs                  # received + seen capture, verbatim storage, format, Ask AI, two-way engagements
+node test/unit/sanitizer-budget.mjs           # every text sanitizer on 1 MB of hostile input within its time budget
 node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a real browser (needs Chromium)
 node test/ui/training-admin.mjs               # Training data view: access, export download, purges, live, keyboard, contrast
 node test/ui/timeline-reset.mjs               # Timeline flush on delete (here / other tab) and new recording (needs Chromium)
