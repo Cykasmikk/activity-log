@@ -229,6 +229,7 @@ const S = {
   canLoadMore: true,
   pending: 0,              // live events buffered while scrolled down
   collapsed: new Set(), expanded: new Set(),
+  upTo: new Map(),         // card -> the folded row the time ruler went to: rows show down to a few past it
   openQuotes: new Set(), openDetails: new Set(),
   status: null,
   statusReq: 0,            // the latest /api/status asked for: an older answer landing after it is dropped
@@ -269,8 +270,9 @@ let feedGen = 0;
 function resetTimeline({ loading = false } = {}) {
   feedGen++;
   S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0; S.sawTyping = false;
-  S.collapsed.clear(); S.expanded.clear(); S.openQuotes.clear(); S.grew.clear(); S.termScroll.clear(); $('#newPill').hidden = true;
+  S.collapsed.clear(); S.expanded.clear(); S.upTo.clear(); S.openQuotes.clear(); S.grew.clear(); S.termScroll.clear(); $('#newPill').hidden = true;
   closeDetail();                     // its screenshot belongs to what was showing
+  rulerReset();
   S.captures = []; S.detailIdx = -1;
   S.loading = loading;
   if (loading) renderSkeleton(); else { $('#timeline').setAttribute('aria-busy', 'false'); render(); }
@@ -345,8 +347,8 @@ async function poll() {
     if (gen !== feedGen || S.mode !== 'live') return;
     const added = ingest(list);
     if (!added) return;
-    if (window.scrollY > 250) { S.pending += added; $('#newCount').textContent = S.pending; $('#newPill').hidden = false; return; }
-    render();
+    if (window.scrollY > 250) { S.pending += added; $('#newCount').textContent = S.pending; $('#newPill').hidden = false; rulerReload(); return; }
+    keepPlace(render);
   } catch { /* status pill reports connectivity */ }
 }
 
@@ -358,7 +360,7 @@ async function catchUp() {
   try {
     const { list } = await feedApi(`/api/feed?start=${S.rangeStart.toISOString()}&limit=${PAGE}`);
     if (gen !== feedGen || S.mode !== 'live') return;
-    if (ingest(list)) render();
+    if (ingest(list)) keepPlace(render);
   } catch { /* status pill reports connectivity */ }
 }
 
@@ -928,7 +930,7 @@ function buildRows(session) {
     if (type === 'act') {
       const isScroll = (ev.action || '').toLowerCase() === 'scroll';
       if (last && last.type === 'act' && t - last.tEnd < 90_000) {
-        last.tEnd = t; isScroll ? last.scrolls++ : (last.clicks += ev.count || 1);
+        last.tEnd = t; (last.ts ??= [last.t]).push(t); isScroll ? last.scrolls++ : (last.clicks += ev.count || 1);
         if (ev.element && !last.targets.includes(ev.element) && last.targets.length < 4) last.targets.push(ev.element);
         continue;
       }
@@ -948,7 +950,7 @@ function buildRows(session) {
       if (!ev.text) continue;
       if (last && last.type === type && t - last.tEnd < 60_000) {
         if (!last.text.endsWith(ev.text)) last.text += ' ' + ev.text;   // same chunk re-transcribed: don't repeat it
-        last.tEnd = t; continue;
+        last.tEnd = t; (last.ts ??= [last.t]).push(t); continue;
       }
       rows.push({ type, t, tEnd: t, ev, text: ev.text }); continue;
     }
@@ -976,6 +978,7 @@ function rowVisible(r, needle) {
   if (r.type === 'saw' && !r.primary) return false;      // later captures of the same window live in the strip
   return true;
 }
+const shownRows = (s, needle) => (s.shown ??= s.rows.filter((r) => rowVisible(r, needle)));   // (sessions are built anew for every render)
 function hl(text, needle) {
   if (!needle || !text) return text || '';
   const frag = document.createDocumentFragment(), lower = text.toLowerCase();
@@ -1020,8 +1023,8 @@ const sameSender = (a, b) => a && b && a.type === 'in' && b.type === 'in' && a.e
   && lc(a.ev.speaker) && lc(a.ev.speaker) === lc(b.ev.speaker) && lc(a.ev.channel || a.win) === lc(b.ev.channel || b.win)
   && (a.ev.message_kind ?? 'message') === (b.ev.message_kind ?? 'message') && Math.abs(a.t - b.t) < 10 * 60_000;
 // after a render: a clamped answer shows its button only when it doesn't fit; terminal output opens at its newest line
-function fitTimeline() {
-  for (const w of document.querySelectorAll('#timeline .q-clamp')) {
+function fitTimeline(root = $('#timeline')) {
+  for (const w of root.querySelectorAll('.q-clamp')) {
     const b = w.nextElementSibling, body = w.querySelector('.q-body');
     if (!b?.classList.contains('q-more') || !body) continue;
     const open = w.classList.contains('open');
@@ -1030,14 +1033,14 @@ function fitTimeline() {
     if (open) w.classList.add('open');
     b.hidden = !long;
   }
-  for (const t of document.querySelectorAll('#timeline pre.term:not([data-fit])')) {
+  for (const t of root.querySelectorAll('pre.term:not([data-fit])')) {
     t.dataset.fit = '1';
     t.scrollTop = S.termScroll.get(t.dataset.tid) ?? t.scrollHeight;
     t.addEventListener('scroll', () => S.termScroll.set(t.dataset.tid, t.scrollTop), { passive: true });
   }
 }
 let fitT;
-addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(fitTimeline, 120); });
+addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => fitTimeline(), 120); });
 function rowEl(r, needle) {
   const ev = r.ev;
   const time = h('span', { class: 't', title: new Date(r.t).toLocaleString() }, fmtTimeS(r.t));
@@ -1152,7 +1155,7 @@ function rowEl(r, needle) {
     el.classList.add('clickable'); el.title = 'Open capture';
     el.addEventListener('click', () => openDetail(ev.id));
   }
-  return el;
+  return placed(el, `ev:${ev.id}`, r.t);
 }
 
 function sessionEl(s, rows, needle, isNow) {
@@ -1179,6 +1182,7 @@ function sessionEl(s, rows, needle, isNow) {
       fmtDur(Math.max(s.end - s.start, 1000)) + (counts.length && wins.length ? ` · ${counts[0]}` : '') + (received && wins.length ? ` · ${received}` : '')),
     icon('chevron-down'));
 
+  placed(head, `card:${s.id}`, rows.length ? rows[rows.length - 1].t : s.end);
   const wrap = h('section', { class: 'session' + (collapsed ? ' collapsed' : '') + (isNow ? ' is-now' : ''), dataset: { id: s.id } }, head);
   if (collapsed) return wrap;
 
@@ -1196,12 +1200,14 @@ function sessionEl(s, rows, needle, isNow) {
   const shown = rows.slice().reverse();                 // newest first
   const LIMIT = needle ? 50 : 6;
   const all = S.expanded.has(s.id);
-  const list = all ? shown : shown.slice(0, LIMIT);
+  const went = S.upTo.has(s.id) ? shown.findIndex((r) => r.ev.id === S.upTo.get(s.id)) : -1;
+  const n = all ? shown.length : Math.max(LIMIT, went < 0 ? 0 : went + 7);
+  const list = shown.slice(0, n);
   list.forEach((r, i) => { r.cont = sameSender(list[i - 1], r); });
   for (const r of list) body.append(rowEl(r, needle));
-  if (!all && shown.length > LIMIT) {
-    body.append(h('button', { class: 'show-more', onclick: () => { S.expanded.add(s.id); render(); } },
-      `Show ${shown.length - LIMIT} earlier in this session`));
+  if (shown.length > n) {
+    body.append(placed(h('button', { class: 'show-more', onclick: () => { S.expanded.add(s.id); render(); } },
+      `Show ${shown.length - n} earlier in this session`), `more:${s.id}`, shown[n].t));
   }
   wrap.append(body);
   return wrap;
@@ -1262,15 +1268,16 @@ function render() {
     active += dur; captures += s.frames.length;
   }
 
+  rulerForget();
   let lastDay = null, prevWasGap = false;
   for (let i = sessions.length - 1; i >= 0; i--) {
     const s = sessions[i];
     if (s.gap) {
-      if (!needle && !S.app && nodes.length && !prevWasGap) nodes.push(h('div', { class: 'gap' }, `No activity for ${fmtDur(s.to - s.from)}`));
+      if (!needle && !S.app && nodes.length && !prevWasGap) nodes.push(placed(h('div', { class: 'gap' }, `No activity for ${fmtDur(s.to - s.from)}`), null, s.to));
       prevWasGap = true; continue;
     }
     if (S.app && appName(s.app) !== S.app) continue;
-    const rows = s.rows.filter((r) => rowVisible(r, needle));
+    const rows = shownRows(s, needle);
     const appMatches = needle && (appName(s.app).toLowerCase().includes(needle));
     if (!rows.length && !(appMatches && !needle.length) && !(S.kinds.has('saw') && s.frames.length && !needle)) continue;
     const day = fmtDay(s.end);
@@ -1278,10 +1285,12 @@ function render() {
     // brief blips (alt-tab flicks) become a one-liner instead of a card
     const meaningful = s.rows.some((r) => ['saw', 'said', 'heard', 'typed', 'clip', 'in', 'reply'].includes(r.type));
     if (!needle && !meaningful && s.end - s.start < 15_000 && s.events.length <= 4) {
-      nodes.push(h('div', { class: 'gap' }, `Briefly switched to ${appName(s.app)} · ${fmtTime(s.start)}`));
+      nodes.push(placed(h('div', { class: 'gap' }, `Briefly switched to ${appName(s.app)} · ${fmtTime(s.start)}`), `card:${s.id}`, rows.length ? rows[rows.length - 1].t : s.end));
     } else {
       const isNow = S.mode === 'live' && s === newestSession && S.status?.recording && Date.now() - s.end < 120_000;
-      nodes.push(sessionEl(s, rows, needle, isNow));
+      const card = () => sessionEl(s, rows, needle, isNow);
+      RULER.cards.set(s.id, { rows, card });
+      nodes.push(card());
     }
     prevWasGap = false;
     for (const f of s.frames) if (f.frame != null) S.captures.push(f);
@@ -1290,6 +1299,7 @@ function render() {
 
   $('#timeline').replaceChildren(...(nodes.length ? nodes : [emptyState()]));
   fitTimeline();
+  rulerLoad(sessions, needle); rulerRendered();
   $('#moreBtn').hidden = !S.canLoadMore || !S.events.size;
   $('#moreBtn').textContent = 'Load earlier activity';
   S.pending = 0; $('#newPill').hidden = true;
@@ -1317,6 +1327,440 @@ function render() {
   $('#focusNote').textContent = S.app ? `Showing only ${S.app}. Click it again (or “show all”) to see everything.` : '';
   $('#typingHint').hidden = S.sawTyping || !S.events.size;
   if (S.view === 'actions') renderActions();
+}
+
+// ------------------------------------------------------------------ time ruler
+// A strip above the Timeline: clock ticks, where activity happened (one track per kind, in the order of Event types)
+// and a playhead. The markers come from the passage of time alone, so there is nothing to add, store or share.
+// Everything it shows is worked out from what the Timeline has loaded; resetTimeline() empties both.
+//
+// Times are epoch ms. The strip is not a wide scrolling element: it draws the part from RULER.a to RULER.b, so what it
+// costs depends on its width, never on the zoom or the number of events.
+const DAY_S = 86400;
+const RULER_STEPS = [[5, 1], [15, 5], [30, 5], [60, 15], [300, 60], [600, 120], [900, 300], [1800, 300], [3600, 900], [7200, 1800], [10800, 3600], [21600, 3600],
+  [43200, 10800], [DAY_S, 21600], [2 * DAY_S, DAY_S], [7 * DAY_S, DAY_S], [28 * DAY_S, 7 * DAY_S]];     // [labelled, minor] in seconds
+const RULER_PAD = 10, RULER_TICKS = 24, RULER_LANES = 37, RULER_BUCKET = 4, RULER_MIN_VIEW = 20_000;    // px, px, px, px, ms
+const RULER_WORDS = { saw: ['screen', 'screens'], in: ['received', 'received'], voice: ['speech', 'speech'], typed: ['typed', 'typed'],
+  nav: ['window opened', 'windows opened'], act: ['click or scroll', 'clicks and scrolls'], seen: ['seen in passing', 'seen in passing'] };
+
+// ---- maths (pure)
+// the smallest step whose labels have room at msPerPx; need(seconds) is the room a label of that step takes, in px
+const rulerStep = (msPerPx, need) => RULER_STEPS.find(([s]) => (s * 1000) / msPerPx >= need(s)) ?? RULER_STEPS[RULER_STEPS.length - 1];
+// Every round local clock time from `from` to `to`: :00, :15… of the wall clock, whatever the zone or the season.
+function rulerTicks(from, to, step) {
+  if (!(to >= from)) return [];
+  const out = [], push = (t) => { if (t >= from && t <= to) out.push(t); };
+  if (step <= 3600) {                                  // real time: an hour the clocks repeat shows twice, one they skip not at all
+    const size = step * 1000, off = (t) => -new Date(t).getTimezoneOffset() * 60_000;
+    const up = (t, o) => Math.ceil((t + o) / size) * size - o;
+    for (let t = from - 1; ;) {
+      let n = up(t + 1, off(t + 1));
+      if (off(n) !== off(t + 1)) n = up(n, off(n));    // the clocks changed in between, by less than a step
+      if (n > to) return out;
+      push(n); t = n;
+    }
+  }
+  const d = new Date(from), days = step / DAY_S;
+  for (let day = new Date(d.getFullYear(), d.getMonth(), d.getDate()); +day <= to; day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) {
+    const [y, m, dd] = [day.getFullYear(), day.getMonth(), day.getDate()];
+    if (days >= 1) { if ((Date.UTC(y, m, dd) / 864e5 + 3) % days === 0) push(+day); continue; }        // several days: from a Monday
+    push(+day);
+    for (let hr = step / 3600; hr < 24; hr += step / 3600) { const t = new Date(y, m, dd, hr); if (t.getHours() === hr) push(+t); }
+  }
+  return out;
+}
+const rulerSpare = (step) => step * 2000 + 2 * 3600_000;                                                // surely holds a tick
+const rulerFloor = (t, step) => rulerTicks(t - rulerSpare(step), t, step).pop();
+const rulerNext = (t, step) => rulerTicks(Math.floor(t) + 1, t + rulerSpare(step), step)[0];
+const rulerPrev = (t, step) => rulerTicks(t - rulerSpare(step), Math.ceil(t) - 1, step).pop();
+// first index in ascending `ts` at or after t
+function atOrAfter(ts, t) { let a = 0, b = ts.length; while (a < b) { const m = (a + b) >> 1; if (ts[m] < t) a = m + 1; else b = m; } return a; }
+// Activity from `from` to `to` in buckets of `size` ms: per kind, [bucket, how many] for those with something in them.
+// Buckets are counted from the epoch, so they stay put while the strip pans.
+function rulerBuckets(ts, ks, from, to, size) {
+  const out = {};
+  for (let i = atOrAfter(ts, Math.floor(from / size) * size); i < ts.length && ts[i] <= to; i++) {
+    const n = Math.floor(ts[i] / size), of = (out[ks[i]] ??= []), last = of[of.length - 1];
+    if (last?.[0] === n) last[1]++; else of.push([n, 1]);
+  }
+  return out;
+}
+
+// ---- state
+const RULER = {
+  t: [], k: [],                    // when each thing the Timeline shows happened (ascending), and its kind
+  rows: [], rowT: [],              // the Timeline's rows in time order { id, card }, and their times
+  tracks: [],                      // the kinds loaded, in ALL_KINDS order (filtered out or not, so tracks don't jump)
+  lo: 0, hi: 0,                    // first and last event (up to now while recording live)
+  a: 0, b: 0, fit: true,           // what is in view
+  step: RULER_STEPS[0], w: 0,
+  at: null,                        // the playhead
+  hold: null,                      // the playhead was put there: { key, el, top, end }; it stays until the Timeline scrolls
+  drag: null, hover: null,
+  peak: null,                      // the fullest bucket of the whole span at one bucket size: marks keep their height while panning
+  els: new Map(), cards: new Map(), // what is rendered, by key; the cards, to bring out one folded row
+  info: new WeakMap(), anchors: [], top: 0,
+};
+const rulerOn = () => !$('#ruler').hidden;
+// a rendered piece of the Timeline: its time, and a key to find it again after a render
+function placed(el, key, t) { RULER.info.set(el, { key, t }); if (key) RULER.els.set(key, el); return el; }
+// where a piece starts, from the top of the window (its entrance animation left out)
+function placeOf(el) { let y = -window.scrollY; for (let n = el; n; n = n.offsetParent) y += n.offsetTop; return y; }
+function rulerForget() { RULER.els.clear(); RULER.cards.clear(); }
+
+function rulerReset() {
+  Object.assign(RULER, { t: [], k: [], rows: [], rowT: [], tracks: [], lo: 0, hi: 0, a: 0, b: 0, fit: true, at: null, hold: null, drag: null, hover: null, peak: null, anchors: [], top: 0 });
+  rulerForget();
+  $('#ruler').hidden = true; $('#rulerTip').hidden = $('#rulerHover').hidden = true;
+  for (const p of $('#rulerStrip').querySelectorAll('path')) p.removeAttribute('d');
+  $('#rulerLabels').replaceChildren();
+  $('#rulerNow').textContent = $('#rulerDay').textContent = $('#rulerWhat').textContent = $('#rulerDesc').textContent = '';
+  for (const x of ['valuemin', 'valuemax', 'valuenow', 'valuetext']) $('#rulerStrip').removeAttribute(`aria-${x}`);
+}
+
+// ---- what is loaded
+// Everything the filters leave, from the cards render() built (screenshots count one by one, as in a card's strip).
+function rulerLoad(sessions, needle) {
+  const acts = [], rows = [], kinds = new Set();
+  let lo = Infinity, hi = -Infinity;
+  for (const s of sessions) {
+    if (s.gap || !Number.isFinite(s.start) || !Number.isFinite(s.end)) continue;
+    lo = Math.min(lo, s.start); hi = Math.max(hi, s.end);
+    for (const r of s.rows) kinds.add(KIND_OF[r.type]);
+    if (S.app && appName(s.app) !== S.app) continue;
+    const strip = !needle && S.kinds.has('saw');
+    for (const r of shownRows(s, needle)) {
+      if (!Number.isFinite(r.t)) continue;                                  // no usable time: nowhere to put it
+      rows.push([r.t, { id: r.ev.id, card: s.id }]);
+      if (r.type === 'saw' && strip) continue;
+      for (const t of r.ts ?? [r.t]) acts.push([t, KIND_OF[r.type]]);
+    }
+    if (strip) for (const f of s.frames) { const t = ms(f.time); if (Number.isFinite(t)) acts.push([t, 'saw']); }
+  }
+  const byT = (a, b) => a[0] - b[0];
+  acts.sort(byT); rows.sort(byT);
+  RULER.t = acts.map((x) => x[0]); RULER.k = acts.map((x) => x[1]);
+  RULER.rowT = rows.map((x) => x[0]); RULER.rows = rows.map((x) => x[1]);
+  RULER.tracks = ALL_KINDS.filter((k) => kinds.has(k)); RULER.peak = null;
+  if (lo > hi) return rulerReset();
+  const total = rulerCount(-Infinity, Infinity);
+  $('#rulerDesc').textContent = `Activity shown: ${total || 'none'}. Left and Right move by one small tick, Page Up and Page Down by one labelled tick, Home and End to either end; plus and minus zoom, 0 fits.`;
+  rulerSpan(lo, hi);
+  rulerShow();
+}
+// new activity while the Timeline waits behind the “new events” pill: the ruler has it already
+function rulerReload() {
+  const needle = S.filter.trim().toLowerCase(), sessions = buildSessions(S.events.values());
+  for (const s of sessions) if (!s.gap) { s.frames = []; s.rows = buildRows(s); }
+  rulerLoad(sessions, needle);
+}
+const rulerLive = () => S.mode === 'live' && !!S.status?.recording;
+// The span changed (more loaded, or time went by): what is in view stays, unless that is all of it or the live end.
+function rulerSpan(lo = RULER.lo, last = RULER.last) {
+  RULER.last = last;
+  const hi = rulerLive() ? Math.max(last, Date.now()) : last, was = rulerWhole();
+  if (lo === RULER.lo && hi === RULER.hi) return rulerPaint();
+  const atEnd = RULER.hold ? RULER.hold.end : RULER.top <= 0, follow = !RULER.fit && RULER.b >= was[1] - 1 && atEnd;
+  Object.assign(RULER, { lo, hi });
+  if (RULER.hold?.end) RULER.at = hi;
+  if (RULER.at != null) RULER.at = Math.min(Math.max(RULER.at, lo), hi);
+  const now = rulerWhole();
+  if (RULER.fit) [RULER.a, RULER.b] = now; else rulerView(RULER.a + (follow ? now[1] - RULER.b : 0), RULER.b - RULER.a);
+  rulerPaint();
+}
+// all there is to see: the span, at least 10 seconds of it
+function rulerWhole() { const short = Math.max(0, 10_000 - (RULER.hi - RULER.lo)) / 2; return [RULER.lo - short, RULER.hi + short]; }
+// show `span` ms from a (kept inside the whole)
+function rulerView(a, span) {
+  const [lo, hi] = rulerWhole();
+  RULER.fit = span >= (hi - lo) * 0.999;
+  if (RULER.fit) { RULER.a = lo; RULER.b = hi; } else { RULER.a = Math.min(Math.max(a, lo), hi - span); RULER.b = RULER.a + span; }
+}
+const rulerX = (t) => RULER_PAD + ((t - RULER.a) / (RULER.b - RULER.a)) * (RULER.w - 2 * RULER_PAD);
+const rulerT = (x) => RULER.a + ((x - RULER_PAD) / (RULER.w - 2 * RULER_PAD)) * (RULER.b - RULER.a);
+// “2 typed, 1 received” in [from, to)
+function rulerCounts(from, to) {
+  const n = {};
+  for (let i = atOrAfter(RULER.t, from); i < RULER.t.length && RULER.t[i] < to; i++) n[RULER.k[i]] = (n[RULER.k[i]] ?? 0) + 1;
+  return ALL_KINDS.filter((k) => n[k]).map((k) => [k, n[k], RULER_WORDS[k][n[k] === 1 ? 0 : 1]]);
+}
+const rulerCount = (from, to) => rulerCounts(from, to).map(([, n, w]) => `${n.toLocaleString()} ${w}`).join(', ');
+// the small tick a time falls in
+function rulerCell(t) { const a = rulerFloor(t, RULER.step[1]); return [a, rulerNext(a, RULER.step[1])]; }
+
+// ---- drawing
+const shortDay = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+const rulerPen = document.createElement('canvas').getContext('2d');
+const rulerWidth = (text) => Math.ceil(rulerPen.measureText(text).width);
+const rulerLabel = (t, step) => (step >= DAY_S ? shortDay(t) : step < 60 ? fmtTimeS(t) : fmtTime(t));
+const rulerRange = (a, b) => (RULER.step[1] >= DAY_S ? shortDay(a) : `${rulerLabel(a, RULER.step[1])} – ${rulerLabel(b, RULER.step[1])}`);
+let rulerRaf = 0;
+function rulerPaint() { if (!rulerRaf) rulerRaf = requestAnimationFrame(() => { rulerRaf = 0; rulerDraw(); }); }
+function rulerDraw() {
+  if (!rulerOn()) return;
+  const strip = $('#rulerStrip'), w = RULER.w || (RULER.w = strip.clientWidth);
+  if (w < 60) return;
+  const mpp = (RULER.b - RULER.a) / (w - 2 * RULER_PAD), from = rulerT(0), to = rulerT(w);
+  const type = getComputedStyle($('#rulerLabels'));
+  rulerPen.font = `600 ${type.fontSize} ${type.fontFamily}`;                 // (the date's weight, the widest)
+  const wide = new Date(2026, 10, 25, 22, 58, 58);
+  const [major, minor] = RULER.step = rulerStep(mpp, (s) => rulerWidth(rulerLabel(wide, s)) + 18);
+  const line = (ts, y, len) => ts.map((t) => `M${Math.round(rulerX(t)) + 0.5} ${y}v${len}`).join('');
+  const days = major <= DAY_S ? rulerTicks(from, to, DAY_S) : [], majors = rulerTicks(from, to, major);
+  strip.querySelector('.ruler-minor').setAttribute('d', (minor * 1000) / mpp >= 4 ? line(rulerTicks(from, to, minor), RULER_TICKS - 6, 6) : '');
+  strip.querySelector('.ruler-major').setAttribute('d', line(majors, 6, RULER_TICKS - 6));
+  strip.querySelector('.ruler-midnight').setAttribute('d', line(days, 4, RULER_TICKS + RULER_LANES - 4));
+  // labels: the date at midnight first, then every time that has room beside what is there
+  const put = [];
+  for (const [t, day] of [...days.map((t) => [t, true]), ...majors.filter((t) => !days.includes(t)).map((t) => [t, major >= DAY_S])]) {
+    const text = day ? shortDay(t) : rulerLabel(t, major), l = rulerX(t) + 5, r = l + rulerWidth(text);
+    if (l < 0 || r > w || put.some((p) => l < p.r + 12 && r + 12 > p.l)) continue;
+    put.push({ t, l, r, text, day });
+  }
+  put.sort((a, b) => a.t - b.t);
+  $('#rulerLabels').replaceChildren(...put.map((p) => h('span', { class: `ruler-label${p.day ? ' is-day' : ''}`, 'data-t': p.t, style: `left:${p.l.toFixed(1)}px` }, p.text)));
+  // activity: a track per kind, a mark per bucket, taller where more happened
+  const size = RULER_BUCKET * mpp, n = Math.max(RULER.tracks.length, 1), marks = rulerBuckets(RULER.t, RULER.k, from, to, size);
+  if (RULER.peak?.size !== size) RULER.peak = { size, n: Object.values(rulerBuckets(RULER.t, RULER.k, -Infinity, Infinity, size)).reduce((m, l) => l.reduce((x, [, c]) => Math.max(x, c), m), 1) };
+  const pitch = Math.min(10, Math.floor((RULER_LANES - 2) / n)), tall = pitch - (pitch > 5 ? 2 : 1), y0 = RULER_TICKS + Math.round((RULER_LANES - pitch * n) / 2);
+  strip.querySelector('.ruler-track').setAttribute('d', RULER.tracks.map((_, i) => `M0 ${y0 + i * pitch + tall - 0.5}h${w}`).join(''));
+  for (const el of strip.querySelectorAll('.ruler-lane')) {
+    const base = y0 + RULER.tracks.indexOf(el.dataset.kind) * pitch + tall;
+    el.setAttribute('d', (marks[el.dataset.kind] ?? []).map(([i, c]) => {
+      const up = Math.max(2, Math.round(tall * Math.sqrt(c / RULER.peak.n)));
+      return `M${Math.round(rulerX(i * size))} ${base}v${-up}h${RULER_BUCKET - 1}v${up}z`;
+    }).join(''));
+  }
+  // zoom: which part is in view, and what is left to do
+  const [lo, hi] = rulerWhole(), part = (RULER.b - RULER.a) / (hi - lo), thumb = $('#rulerThumb');
+  $('#rulerRail').classList.toggle('on', !RULER.fit);
+  if (!RULER.fit) {
+    const tw = Math.max(28, part * w);
+    thumb.style.width = `${tw.toFixed(1)}px`; thumb.style.transform = `translateX(${(((RULER.a - lo) / (hi - lo - (RULER.b - RULER.a))) * (w - tw)).toFixed(1)}px)`;
+  }
+  for (const [b, off] of [['#rulerOut', RULER.fit], ['#rulerFit', RULER.fit], ['#rulerIn', RULER.b - RULER.a <= RULER_MIN_VIEW * 1.001]]) $(b).setAttribute('aria-disabled', String(off));
+  rulerDrawHead(); rulerDrawTip();
+}
+function rulerDrawHead() {
+  const el = $('#rulerHead'), t = RULER.at, strip = $('#rulerStrip');
+  el.hidden = t == null || t < RULER.a - 1 || t > RULER.b + 1;
+  if (t == null) return;
+  el.style.transform = `translateX(${rulerX(t).toFixed(1)}px)`;
+  const now = fmtTimeS(t), day = fmtDay(t), cell = rulerCell(t), what = rulerCount(...cell);
+  $('#rulerNow').textContent = now; $('#rulerDay').textContent = day; $('#rulerWhat').textContent = what || 'No activity'; $('#rulerWhat').title = rulerRange(...cell);
+  strip.setAttribute('aria-valuemin', '0'); strip.setAttribute('aria-valuemax', String(Math.round((RULER.hi - RULER.lo) / 1000)));
+  strip.setAttribute('aria-valuenow', String(Math.round((t - RULER.lo) / 1000)));
+  strip.setAttribute('aria-valuetext', `${now}, ${day}: ${what || 'no activity'}`);
+}
+// under the pointer: from when to when, and how much of what
+function rulerDrawTip() {
+  const tip = $('#rulerTip'), hov = $('#rulerHover'), x = RULER.hover;                // (x: px from the strip's left edge)
+  tip.hidden = hov.hidden = x == null || !!RULER.drag;
+  if (tip.hidden) return;
+  const t = rulerT(x), [a, b] = rulerCell(t), counts = rulerCounts(a, b), xa = Math.max(0, rulerX(a)), xb = Math.min(RULER.w, rulerX(b));
+  hov.style.left = `${xa.toFixed(1)}px`; hov.style.width = `${Math.max(1, xb - xa).toFixed(1)}px`;
+  tip.replaceChildren(h('div', { class: 'ruler-tip-t' }, rulerRange(a, b)),
+    ...(counts.length ? counts.map(([k, n, word]) => h('div', { class: `ruler-tip-k k-${k}` }, h('i', { 'aria-hidden': 'true' }), h('b', {}, n.toLocaleString()), ` ${word}`)) : [h('div', { class: 'ruler-tip-k none' }, 'No activity')]));
+  const off = $('#rulerStrip').offsetLeft;
+  tip.style.left = `${Math.max(0, Math.min(off + (xa + xb) / 2 - tip.offsetWidth / 2, off + RULER.w - tip.offsetWidth)).toFixed(1)}px`;
+}
+function rulerShow() {
+  const on = S.view === 'timeline' && !S.loading && RULER.hi > 0, was = rulerOn();
+  $('#ruler').hidden = !on;
+  if (on && !was) { RULER.hover = null; rulerDraw(); rulerSync(); }
+}
+
+// ---- the Timeline and the playhead
+// The first row below the ruler, by position (rows are in one column, so their edges only ever grow).
+function rulerTopIndex() {
+  const line = $('#ruler').getBoundingClientRect().bottom + 10, as = RULER.anchors;
+  let a = 0, b = as.length;
+  while (a < b) { const m = (a + b) >> 1; if (as[m].getBoundingClientRect().bottom <= line) a = m + 1; else b = m; }
+  return Math.min(a, as.length - 1);
+}
+// The playhead follows the row on top, except where it was put by hand: then it stays until that row has moved.
+function rulerSync() {
+  if (!rulerOn() || RULER.drag) return;
+  const hold = RULER.hold;
+  if (hold) { if (hold.el.isConnected && Math.abs(placeOf(hold.el) - hold.top) <= 2) return; RULER.hold = null; }
+  RULER.top = rulerTopIndex();
+  const t = RULER.info.get(RULER.anchors[RULER.top])?.t;
+  if (t == null) { RULER.at ??= RULER.hi; return rulerPaint(); }
+  RULER.at = Math.min(Math.max(t, RULER.lo), RULER.hi);
+  rulerReveal(); rulerPaint();
+}
+// zoomed in: pan just enough to keep the playhead in view
+function rulerReveal() {
+  if (RULER.fit) return;
+  const span = RULER.b - RULER.a, m = span * 0.06;
+  if (RULER.at < RULER.a + m) rulerView(RULER.at - m, span); else if (RULER.at > RULER.b - m) rulerView(RULER.at + m - span, span);
+}
+function rulerAnchors() { RULER.anchors = [...$('#timeline').querySelectorAll('.s-head, .ev, .gap, .show-more')]; }
+function rulerRendered() {
+  rulerAnchors();
+  const hold = RULER.hold;
+  if (hold) { const el = RULER.els.get(hold.key); if (el) hold.el = el; }
+  rulerSync();
+}
+// Re-render without moving the row being looked at (new rows came in above it); at the live end the new ones show.
+function keepPlace(draw) {
+  const hold = RULER.hold, at = RULER.at, i = rulerOn() ? rulerTopIndex() : 0;
+  if (i <= 0 || window.scrollY <= 0 || hold?.end) return draw();
+  const near = (hold?.el.isConnected ? [hold.el] : []).concat(RULER.anchors.slice(i, i + 40)).map((el) => [RULER.info.get(el).key, placeOf(el)]);
+  draw();
+  const [key, top] = near.find(([k]) => RULER.els.has(k)) ?? [];             // (a row can fold away when its card grows: the next one then)
+  if (!key) return;
+  const el = RULER.els.get(key);
+  window.scrollBy(0, placeOf(el) - top);
+  if (hold?.key === key) Object.assign(RULER, { at, hold: { ...hold, el, top: placeOf(el) } });
+  rulerSync(); rulerPaint();
+}
+// Put the playhead at t and bring the first row at or after it (the last one when there is none) to the top.
+// final: a row folded away in its card is brought out too (not while dragging: its card would keep growing).
+function rulerSeek(t, { final = false } = {}) {
+  t = Math.min(Math.max(t, RULER.lo), RULER.hi);
+  const end = t === RULER.hi;
+  let i = atOrAfter(RULER.rowT, t);
+  if (i === RULER.rowT.length) i--;
+  while (i >= 0 && RULER.rowT[i + 1] === RULER.rowT[i]) i++;             // of one moment: the one shown first
+  const row = RULER.rows[i];
+  let el = row && rulerRowEl(row, final);
+  if (row && !el && S.pending) { render(); el = rulerRowEl(row, final); }
+  RULER.at = t = end ? RULER.hi : t;
+  if (el) {
+    const first = RULER.anchors[0] === el, r = $('#ruler');
+    window.scrollTo(0, first ? 0 : window.scrollY + placeOf(el) - (parseFloat(getComputedStyle(r).top) || 0) - r.offsetHeight - 8);
+    RULER.hold = { key: RULER.info.get(el).key, el, top: placeOf(el), end };
+    RULER.top = RULER.anchors.indexOf(el);
+    if (final) rulerFlash(el);
+  }
+  if (!RULER.drag) rulerReveal();
+  rulerPaint();
+}
+function rulerRowEl({ id, card }, final) {
+  const c = RULER.cards.get(card), head = RULER.els.get(`card:${card}`);
+  if (c && S.pending && !c.rows.some((r) => r.ev.id === id)) return null;      // it has come in, but isn't shown yet
+  if (!head || !c || c.rows[c.rows.length - 1]?.ev.id === id) return head;   // a one-line card, or its newest row: with its heading
+  let el = RULER.els.get(`ev:${id}`);
+  if (el) return el;
+  const more = RULER.els.get(`more:${card}`);
+  if (!more || !final) return more ?? head;                                  // (a collapsed card stays collapsed)
+  S.upTo.set(card, id);
+  const old = head.closest('.session'), next = c.card();
+  next.style.animation = 'none';                                             // the same card, with more in it
+  old.replaceWith(next); fitTimeline(next); rulerAnchors();
+  return RULER.els.get(`ev:${id}`) ?? RULER.els.get(`card:${card}`);
+}
+let rulerFlashT;
+function rulerFlash(el) {
+  clearTimeout(rulerFlashT); document.querySelector('.ev.here')?.classList.remove('here');
+  if (!el.classList.contains('ev')) return;
+  el.classList.add('here'); rulerFlashT = setTimeout(() => el.classList.remove('here'), 1400);
+}
+
+// ---- zoom and pan
+function rulerZoom(f, t = RULER.at >= RULER.a && RULER.at <= RULER.b ? RULER.at : (RULER.a + RULER.b) / 2) {
+  const [lo, hi] = rulerWhole(), was = RULER.b - RULER.a, span = Math.min(hi - lo, Math.max(was / f, Math.min(RULER_MIN_VIEW, hi - lo)));
+  rulerView(t - ((t - RULER.a) / was) * span, span);
+  rulerPaint();
+}
+function rulerPan(d) { if (!RULER.fit) { rulerView(RULER.a + d, RULER.b - RULER.a); rulerPaint(); } }
+$('#rulerIn').addEventListener('click', () => rulerZoom(2));
+$('#rulerOut').addEventListener('click', () => rulerZoom(0.5));
+$('#rulerFit').addEventListener('click', () => rulerZoom(0));
+$('#rulerStrip').addEventListener('wheel', (e) => {
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  if (e.ctrlKey || e.metaKey) {                                             // (also a pinch on a touchpad)
+    e.preventDefault();
+    rulerZoom(Math.exp(-Math.max(-240, Math.min(240, e.deltaY * unit)) * 0.0025), rulerT(e.clientX - $('#rulerStrip').getBoundingClientRect().left));
+    return;
+  }
+  const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit;
+  if (RULER.fit || Math.abs(dx) <= (e.shiftKey ? 0 : Math.abs(e.deltaY))) return;             // the page's
+  e.preventDefault(); rulerPan((dx * (RULER.b - RULER.a)) / RULER.w);
+}, { passive: false });
+
+// ---- pointer: press and drag to move the playhead. On a touch screen it waits to see whether the finger goes along the
+// strip or scrolls the page (touch-action: pan-y; the browser then takes the pointer away).
+{
+  const strip = $('#rulerStrip'), xIn = (e) => e.clientX - strip.getBoundingClientRect().left;
+  let raf = 0;
+  const step = () => {
+    raf = 0;
+    const d = RULER.drag;
+    if (!d?.on) return;
+    const edge = d.x < 24 ? d.x - 24 : d.x > RULER.w - 24 ? d.x - RULER.w + 24 : 0;             // held at an end while zoomed in: pan on
+    if (edge && !RULER.fit) { rulerPan((Math.max(-48, Math.min(48, edge)) / 48) * (RULER.b - RULER.a) * 0.03); raf = requestAnimationFrame(step); }
+    rulerSeek(rulerT(d.x));
+  };
+  const go = () => { if (!raf) raf = requestAnimationFrame(step); };
+  strip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    strip.setPointerCapture(e.pointerId);
+    RULER.drag = { x: xIn(e), x0: xIn(e), on: e.pointerType !== 'touch' };
+    strip.classList.add('dragging');
+    if (RULER.drag.on) rulerSeek(rulerT(RULER.drag.x));
+  });
+  strip.addEventListener('pointermove', (e) => {
+    const d = RULER.drag;
+    if (!d) { if (e.pointerType !== 'touch') { RULER.hover = xIn(e); rulerDrawTip(); } return; }
+    d.x = xIn(e);
+    if (!d.on && Math.abs(d.x - d.x0) > 6) d.on = true;
+    if (d.on) go();
+  });
+  const end = (seek) => {
+    const d = RULER.drag;
+    strip.classList.remove('dragging');
+    if (!d) return;
+    RULER.drag = null;
+    if (seek) rulerSeek(rulerT(d.x), { final: true }); else rulerPaint();
+  };
+  strip.addEventListener('pointerup', () => end(true));
+  strip.addEventListener('pointercancel', () => end(false));
+  strip.addEventListener('lostpointercapture', () => end(false));
+  strip.addEventListener('pointerleave', () => { RULER.hover = null; rulerDrawTip(); });
+
+  // the rail under a zoomed strip: drag it, or press beside it
+  const rail = $('#rulerRail'), thumb = $('#rulerThumb');
+  let grab = null;
+  const slide = (e) => {
+    const [lo, hi] = rulerWhole(), span = RULER.b - RULER.a, free = rail.clientWidth - thumb.offsetWidth;
+    if (free > 0) { rulerView(lo + ((e.clientX - rail.getBoundingClientRect().left - grab) / free) * (hi - lo - span), span); rulerPaint(); }
+  };
+  rail.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || RULER.fit) return;
+    const r = thumb.getBoundingClientRect(), inside = e.clientX >= r.left && e.clientX <= r.right;
+    grab = inside ? e.clientX - r.left : r.width / 2;
+    rail.setPointerCapture(e.pointerId); if (!inside) slide(e);
+  });
+  rail.addEventListener('pointermove', (e) => { if (grab != null) slide(e); });
+  for (const x of ['pointerup', 'pointercancel']) rail.addEventListener(x, () => { grab = null; });
+
+  strip.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || RULER.at == null) return;
+    const [major, minor] = RULER.step, to = (t) => rulerSeek(t, { final: true });
+    const keys = {
+      ArrowRight: () => to(rulerNext(RULER.at, minor)), ArrowLeft: () => to(rulerPrev(RULER.at, minor)),
+      PageUp: () => to(rulerNext(RULER.at, major)), PageDown: () => to(rulerPrev(RULER.at, major)),
+      Home: () => to(RULER.lo), End: () => to(RULER.hi),
+      '+': () => rulerZoom(2), '=': () => rulerZoom(2), '-': () => rulerZoom(0.5), _: () => rulerZoom(0.5), 0: () => rulerZoom(0),
+    };
+    if (!Object.hasOwn(keys, e.key)) return;
+    e.preventDefault(); e.stopPropagation(); keys[e.key]();
+  });
+
+  const rulerStuck = () => { const r = $('#ruler'); r.classList.toggle('stuck', window.scrollY > 0 && r.getBoundingClientRect().top <= (parseFloat(getComputedStyle(r).top) || 0) + 0.5); };
+  let sync = 0;
+  window.addEventListener('scroll', () => { if (!sync) sync = requestAnimationFrame(() => { sync = 0; rulerStuck(); rulerSync(); }); }, { passive: true });
+  new ResizeObserver(() => { const w = strip.clientWidth; if (w && w !== RULER.w) { RULER.w = w; rulerPaint(); } }).observe(strip);
+  // it sticks below the app bar, whose height depends on the window (and on a phone scrolls away)
+  const bar = document.querySelector('.appbar');
+  const root = document.documentElement, stick = () => root.style.setProperty('--ruler-top', `${getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0}px`);
+  const size = () => { stick(); root.style.setProperty('--ruler-h', `${$('#ruler').offsetHeight}px`); };
+  const ro = new ResizeObserver(size); ro.observe(bar); ro.observe($('#ruler'));
+  addEventListener('resize', stick);
+  document.fonts?.ready.then(rulerPaint);                                   // labels are measured in the real face
+  setInterval(() => { if (rulerOn() && !RULER.drag && !document.hidden && (rulerLive() || RULER.hi !== RULER.last)) rulerSpan(); }, 2000);
 }
 
 // ------------------------------------------------------------------ actions view (sanitised JSON)
@@ -1437,6 +1881,7 @@ function setView(v, { load = true } = {}) {
   $('#main').classList.toggle('view-training', v === 'training');
   if ($('#trainingView')) $('#trainingView').hidden = v !== 'training';
   if (v === 'timeline') fitTimeline();                    // clamps measured while the Timeline was hidden
+  rulerShow();
   const filters = document.querySelector('.side-filters');
   if (filters) filters.hidden = v !== 'timeline' && v !== 'actions';
   if (v === 'actions') { renderActions(); if (load) loadActions(); }

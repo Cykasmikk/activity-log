@@ -57,6 +57,8 @@
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11M4 5.5h2.5v2H4zM4 11h2.5v2H4zM4 16.5h2.5v2H4z"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20v-1.5A4.5 4.5 0 0 1 7 14h4a4.5 4.5 0 0 1 4.5 4.5V20M16 4.3a3.5 3.5 0 0 1 0 6.4M18.5 14.2a4.5 4.5 0 0 1 3 4.3V20"/></symbol>
     <symbol id="i-sidebar" viewBox="0 0 24 24"><path d="M3 4h18v13.5L17.5 21H3zM9.5 4v17M5.5 8h1.5M5.5 11.5h1.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h11"/></symbol>
     <symbol id="i-incoming" viewBox="0 0 24 24"><path d="M18 6L7 17M7 8.5V17h8.5"/></symbol>
     <symbol id="i-outgoing" viewBox="0 0 24 24"><path d="M6 18L17 7M8.5 7H17v8.5"/></symbol>
@@ -195,7 +197,6 @@
     <div class="proc-banner saved-banner" id="savedBanner" hidden><span class="proc-text" id="savedText"></span><a class="btn btn-sm" id="procJson" download hidden><svg class="ic"><use href="#i-download"/></svg>Download JSON</a><button class="icon-btn" id="savedClose" type="button" aria-label="Dismiss" title="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="proc-banner" id="procBanner" role="status" aria-live="polite" hidden><span class="proc-dot" aria-hidden="true"></span><span class="proc-text" id="procText"></span></div>
     <div class="banner" id="banner" role="status" hidden></div>
-    <button class="new-pill" id="newPill" hidden><svg class="ic"><use href="#i-arrow-up"/></svg><span id="newCount">0</span> new events</button>
     <section id="sessionsView" class="sessions-view" hidden aria-label="Saved sessions">
       <div class="actions-bar">
         <span class="label" id="sessionCount"></span>
@@ -241,6 +242,28 @@
       <ol class="action-list" id="actionList"></ol>
       <pre class="json" id="actionJson" hidden></pre>
     </section>
+    <section id="ruler" class="ruler" aria-label="Time ruler" hidden>
+      <div class="ruler-plate">
+        <div class="ruler-top">
+          <div class="ruler-read"><span class="ruler-now" id="rulerNow"></span><span class="ruler-sub"><span id="rulerDay"></span><span class="ruler-what" id="rulerWhat"></span></span></div>
+          <div class="ruler-tools" role="group" aria-label="Zoom the time ruler">
+            <button class="icon-btn" id="rulerOut" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg class="ic"><use href="#i-minus"/></svg></button>
+            <button class="icon-btn" id="rulerIn" type="button" aria-label="Zoom in" title="Zoom in (+)"><svg class="ic"><use href="#i-plus"/></svg></button>
+            <button class="ruler-fit" id="rulerFit" type="button" aria-label="Fit the whole time span" title="Fit the whole time span (0)">Fit</button>
+          </div>
+        </div>
+        <div class="ruler-strip" id="rulerStrip" role="slider" tabindex="0" aria-label="Time shown" aria-orientation="horizontal" aria-describedby="rulerDesc">
+          <svg class="ruler-svg" aria-hidden="true"><path class="ruler-track"/><path class="ruler-minor"/><path class="ruler-major"/><path class="ruler-midnight"/><path class="ruler-lane k-saw" data-kind="saw"/><path class="ruler-lane k-in" data-kind="in"/><path class="ruler-lane k-voice" data-kind="voice"/><path class="ruler-lane k-typed" data-kind="typed"/><path class="ruler-lane k-nav" data-kind="nav"/><path class="ruler-lane k-act" data-kind="act"/><path class="ruler-lane k-seen" data-kind="seen"/></svg>
+          <div class="ruler-labels" id="rulerLabels"></div>
+          <div class="ruler-hover" id="rulerHover" hidden></div>
+          <div class="ruler-head" id="rulerHead"></div>
+        </div>
+        <div class="ruler-rail" id="rulerRail" aria-hidden="true"><div class="ruler-thumb" id="rulerThumb"></div></div>
+        <div class="ruler-tip" id="rulerTip" aria-hidden="true" hidden></div>
+        <p class="sr-only" id="rulerDesc"></p>
+      </div>
+    </section>
+    <button class="new-pill" id="newPill" hidden><svg class="ic"><use href="#i-arrow-up"/></svg><span id="newCount">0</span> new events</button>
     <div id="timeline" class="timeline" aria-live="off"></div>
     <div class="more"><button class="btn" id="moreBtn" hidden>Load earlier activity</button></div>
   </main>

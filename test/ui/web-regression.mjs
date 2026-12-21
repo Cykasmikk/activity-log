@@ -33,6 +33,7 @@ const TWO_SIDED = path.join(ROOT, 'test', 'fixtures', 'two-sided-session.json');
 const SCREENS = ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', 'side-dock', 'engagement', 'summary',
   'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu',
   'timeline-two-sided', 'timeline-seen-open', 'timeline-two-sided-light', 'timeline-two-sided-mobile', 'engagement-two-way', 'engagement-two-way-light', 'engagement-agents',
+  'timeline-ruler', 'timeline-ruler-zoomed', 'timeline-ruler-light', 'timeline-ruler-mobile',
   'training-view', 'training-preview', 'training-export', 'training-purge', 'training-view-mobile'];
 
 fs.rmSync(OUT, { recursive: true, force: true });
@@ -118,8 +119,12 @@ page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'warning' && /features\.mjs/.test(m.text())) errors.push(m.text()); });
 const post = (u, body) => page.evaluate(([u, b]) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body: JSON.stringify(b) }).then((r) => r.status), [u, body]);
 
-async function snap(name, root, { exclude = [] } = {}) {
+// ruler: whether the time ruler belongs to the snapshot. It sticks to the top of the window, so in a picture of something
+// else (a dialog over the Timeline, the rows below it) it would only lie across it: it is left out there, as the app bar is.
+async function snap(name, root, { exclude = [], ruler = false } = {}) {
   await page.mouse.move(1, 1);
+  await page.evaluate((on) => document.documentElement.classList.toggle('no-ruler', !on), ruler);
+  if (ruler) await page.evaluate(() => { scrollTo(0, 0); rulerSync(); });
   await page.evaluate(() => document.fonts?.ready);
   await page.waitForTimeout(500);
   const snapshot = await page.evaluate(([root, exclude]) => {
@@ -158,7 +163,7 @@ try {
   await page.waitForFunction(() => typeof S !== 'undefined' && S.status, null, { timeout: 20000 });
   await post('/api/recording', { action: 'stop' });                    // a known state: not recording
   await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important }'
-    + ' .appbar, #toast { visibility: hidden !important }' });
+    + ' .appbar, #toast { visibility: hidden !important } .no-ruler #timeline * { scroll-margin: 0 !important } .no-ruler #ruler { display: none !important }' });
   await page.waitForTimeout(800);
 
   await page.click('#viewSeg [data-view="sessions"]');
@@ -172,7 +177,7 @@ try {
   await page.click('#viewSeg [data-view="timeline"]');
   await page.waitForSelector('.session', { timeout: 15000 });
   await page.waitForFunction(() => !S.loading && S.sessionMeta && !/Loading/.test(document.querySelector('#rangeTitle')?.textContent ?? ''));
-  await snap('timeline', '#main');
+  await snap('timeline', '#main', { ruler: true });
   await page.evaluate(() => document.body.classList.add('parity-full-side'));
   await page.addStyleTag({ content: '.parity-full-side .side { height: auto !important; overflow: visible !important } .parity-full-side .side-filters { overflow: visible !important; flex: none !important } .parity-full-side .side::after { display: none !important }' });
   await snap('sidebar', '.side-filters-in');
@@ -226,6 +231,18 @@ try {
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
   await page.setViewportSize({ width: 390, height: 844 });
   await snap('timeline-two-sided-mobile', '#timeline');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  // the time ruler above the Timeline: dark, zoomed in (its rail shows), light, 390 px
+  const ruler = async (name) => { await snap(name, '#ruler', { ruler: true }); };
+  await ruler('timeline-ruler');
+  for (let i = 0; i < 2; i++) await page.click('#rulerIn');
+  await ruler('timeline-ruler-zoomed');
+  await page.click('#rulerFit');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await ruler('timeline-ruler-light');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ruler('timeline-ruler-mobile');
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.click('#viewSeg [data-view="engagement"]');
   await page.waitForSelector('#engBody .person .eng-dir', { timeout: 15000 });

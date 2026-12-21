@@ -1,0 +1,288 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "id": "ruler",
+   "cls": "ruler",
+   "attrs": "aria-label=Time ruler",
+   "box": "0,0,1056,119",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|6px 0px 4px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "ruler-plate",
+   "box": "0,6,1056,109",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px 12px|10px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "ruler-top",
+   "box": "12,6,1032,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ruler-read",
+   "box": "12,14,930,20",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "id": "rulerNow",
+   "cls": "ruler-now",
+   "text": "10:08:20 am",
+   "box": "12,14,96,20",
+   "style": "15px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-sub",
+   "box": "120,14,174,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "rulerDay",
+   "text": "Friday 20 November",
+   "box": "120,14,107,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "span",
+   "id": "rulerWhat",
+   "cls": "ruler-what",
+   "text": "1 received",
+   "attrs": "title=10:08:20 am – 10:08:25 am",
+   "box": "239,14,55,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "ruler-tools",
+   "attrs": "aria-label=Zoom the time ruler",
+   "box": "954,10,94,28",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "rulerOut",
+   "cls": "icon-btn",
+   "attrs": "title=Zoom out (−) aria-label=Zoom out",
+   "box": "954,10,28,28",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "960,16,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-minus",
+   "box": "964,24,9,0",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "rulerIn",
+   "cls": "icon-btn",
+   "attrs": "title=Zoom in (+) aria-label=Zoom in",
+   "box": "984,10,28,28",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "990,16,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-plus",
+   "box": "994,20,9,9",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "rulerFit",
+   "cls": "ruler-fit",
+   "text": "Fit",
+   "attrs": "title=Fit the whole time span (0) aria-label=Fit the whole time span",
+   "box": "1014,10,34,28",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "id": "rulerStrip",
+   "cls": "ruler-strip",
+   "attrs": "aria-label=Time shown",
+   "box": "12,42,1032,62",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|oklab(0.606523 -0.0385551 -0.0111557 / 0.45)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ruler-svg",
+   "box": "12,43,1032,61",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "path",
+   "cls": "ruler-track",
+   "box": "12,76,1032,24",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "path",
+   "cls": "ruler-minor",
+   "box": "54,61,981,6",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "path",
+   "cls": "ruler-major",
+   "box": "135,49,859,18",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "path",
+   "cls": "k-in ruler-lane",
+   "box": "461,70,575,6",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "path",
+   "cls": "k-typed ruler-lane",
+   "box": "869,78,3,6",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "path",
+   "cls": "k-nav ruler-lane",
+   "box": "385,86,251,6",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "rulerLabels",
+   "cls": "ruler-labels",
+   "box": "12,43,1032,61",
+   "style": "11px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:06:30 am",
+   "box": "139,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:06:45 am",
+   "box": "262,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:07:00 am",
+   "box": "385,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:07:15 am",
+   "box": "507,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:07:30 am",
+   "box": "630,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:07:45 am",
+   "box": "753,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "ruler-label",
+   "text": "10:08:00 am",
+   "box": "875,46,70,14",
+   "style": "11px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "rulerHead",
+   "cls": "ruler-head",
+   "box": "1034,43,1,61",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(251, 246, 237)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "id": "rulerRail",
+   "cls": "on ruler-rail",
+   "box": "12,104,1032,11",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "rulerThumb",
+   "cls": "ruler-thumb",
+   "box": "786,104,258,11",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "p",
+   "id": "rulerDesc",
+   "cls": "sr-only",
+   "text": "Activity shown: 8 received, 4 typed, 5 windows opened, 2 seen in passing. Left and Right move by one small tick, Page Up and Page Down by one labelled tick, Home and End to either end; plus and minus zoom, 0 fits.",
+   "box": "11,114,1,1",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  }
+ ],
+ "needs": []
+}

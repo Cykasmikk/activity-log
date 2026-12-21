@@ -1610,3 +1610,76 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .eng-type { flex: 1 1 100% }
   .eng-type .seg-btn { flex: 1; justify-content: center; padding: 0 6px; white-space: nowrap }
 }
+
+/* ---- Time ruler above the Timeline: clock ticks, one thin track per kind of activity (in the order of Event types, so
+   its place says the kind as much as its colour does) and the playhead. It stays under the app bar while the page
+   scrolls; then its outer box takes the page's ground, so rows pass behind it cleanly. */
+.ruler { position: sticky; top: var(--ruler-top, 0px); z-index: 6; margin: -6px 0 10px; padding: 6px 0 4px }
+/* what Tab reaches in the Timeline isn't left behind it (not scroll-padding: that would scroll the page for the ruler's own buttons) */
+.ruler:not([hidden]) ~ .timeline :is(a, button, [tabindex]) { scroll-margin-top: calc(var(--ruler-top, 0px) + var(--ruler-h, 0px) + 8px) }
+.ruler.stuck { background: var(--ground) }
+.ruler.stuck::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; pointer-events: none; background: linear-gradient(var(--ground), transparent) }
+.ruler-plate { position: relative; padding: 0 12px; border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--shadow-emboss) }
+.ruler-top { display: flex; align-items: center; gap: 12px; height: 36px }
+.ruler-read { flex: 1; display: flex; align-items: baseline; gap: 12px; min-width: 0; white-space: nowrap }
+.ruler-now { color: var(--ink); font: 500 15px/20px var(--mono); font-variant-numeric: tabular-nums }
+.ruler-sub { display: flex; gap: 12px; min-width: 0; color: var(--ink-muted); font-size: 12.5px; line-height: 20px }
+.ruler-what { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.ruler-tools { flex: none; display: flex; align-items: center; gap: 2px; margin-right: -4px }
+.ruler-tools button { height: 28px; color: var(--ink-muted); transition: color var(--t-fast), background-color var(--t-fast) }
+.ruler-fit { padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; font: 600 12.5px var(--sans); cursor: pointer }
+.ruler-tools button:hover { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink) }
+.ruler-tools button:active { background: color-mix(in oklab, var(--ink) 14%, transparent) }
+.ruler-tools button:focus-visible { outline-offset: -2px }
+.ruler-tools button[aria-disabled="true"] { opacity: .5; background: none; color: var(--ink-muted); cursor: default }
+
+.ruler-strip { position: relative; height: 62px; border-top: 1px solid color-mix(in oklab, var(--line) 45%, transparent); cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none }
+.ruler-strip.dragging { cursor: ew-resize }
+.ruler-strip:focus-visible { outline-offset: 1px; border-radius: 1px }
+.ruler-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; shape-rendering: crispEdges }
+.ruler-minor, .ruler-major, .ruler-midnight { fill: none; stroke: color-mix(in oklab, var(--line) 60%, transparent); stroke-width: 1 }
+.ruler-major { stroke: var(--line) }
+.ruler-midnight { stroke: var(--line-strong) }
+.ruler-track { fill: none; stroke: color-mix(in oklab, var(--line) 28%, transparent) }
+.ruler-lane { fill: var(--kc) }
+.ruler-lane.k-in, .ruler-tip-k.k-in { --kc: var(--k-heard) } .ruler-lane.k-seen, .ruler-tip-k.k-seen { --kc: var(--ink-muted) }
+.ruler-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; font: 11px/14px var(--mono); font-variant-numeric: tabular-nums }
+.ruler-label { position: absolute; top: 3px; white-space: nowrap; color: var(--ink-muted) }
+.ruler-label.is-day { color: var(--ink); font-weight: 600 }
+.ruler-hover { position: absolute; top: 24px; bottom: 0; background: color-mix(in oklab, var(--ink) 9%, transparent); pointer-events: none }
+.ruler-head { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--ink); pointer-events: none }
+.ruler-head::after { content: ""; position: absolute; inset: 24px -2px 0; border: solid var(--surface-1); border-width: 0 2px }   /* parts it from the marks */
+.ruler-head::before { content: ""; position: absolute; top: -1px; left: -4px; width: 9px; height: 8px; background: var(--ink); clip-path: polygon(0 0, 100% 0, 100% 45%, 50% 100%, 0 45%) }
+
+.ruler-rail { position: relative; height: 11px; visibility: hidden; touch-action: none }
+.ruler-rail.on { visibility: visible }
+.ruler-rail::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 1px; background: color-mix(in oklab, var(--line) 45%, transparent) }
+.ruler-thumb { position: absolute; top: 0; left: 0; height: 100%; cursor: grab }
+.ruler-thumb::before { content: ""; position: absolute; inset: 4px 0 5px; border-radius: 1px; background: var(--line) }
+.ruler-thumb:hover::before, .ruler-thumb:active::before { background: var(--line-strong) }
+
+.ruler-tip { position: absolute; top: calc(100% + 2px); z-index: 1; padding: 7px 11px 8px; border-radius: var(--radius-sm); background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-float); color: var(--ink); font-size: 12.5px; line-height: 18px; word-spacing: .1em; white-space: nowrap; pointer-events: none }
+.ruler-tip-t { font: 11px/18px var(--mono); color: var(--ink-muted) }
+.ruler-tip-k { display: flex; align-items: center; gap: 6px }
+.ruler-tip-k i { width: 8px; height: 3px; background: var(--kc) }
+.ruler-tip-k b { font-weight: 600 }
+
+.new-pill { margin-bottom: -28px }                    /* floats: showing it doesn't push the Timeline down */
+.ruler:not([hidden]) + .new-pill { top: calc(var(--ruler-top, 0px) + var(--ruler-h, 0px) + 8px) }
+/* the row the ruler just went to */
+.ev.here { --_here: color-mix(in oklab, var(--seaglass-wash) 60%, var(--surface-1)); border-radius: 1px; background: var(--_here); box-shadow: 0 0 0 4px var(--_here) }
+@media (prefers-reduced-motion: no-preference) { .ev.here { animation: al-here 1.4s var(--ease) both } @keyframes al-here { 60% { background: var(--_here); box-shadow: 0 0 0 4px var(--_here) } to { background: transparent; box-shadow: 0 0 0 4px transparent } } }
+
+@media (max-width: 600px) {
+  .ruler-top { height: 40px }
+  .ruler-read { flex-direction: column; align-items: stretch; gap: 0 }
+  .ruler-now { font-size: 14px; line-height: 18px }
+  .ruler-sub { gap: 8px; font-size: 11.5px; line-height: 15px }
+}
+@media (pointer: coarse) { .ruler-tools .icon-btn, .ruler-tools .ruler-fit { width: 36px; height: 36px; padding: 0 } .ruler-rail { height: 12px } }
+@media (forced-colors: active) {
+  .ruler-plate { border: 1px solid CanvasText }
+  .ruler-minor, .ruler-major, .ruler-midnight { stroke: CanvasText }
+  .ruler-lane { fill: CanvasText }
+  .ruler-head, .ruler-head::before, .ruler-thumb::before { background: Highlight; forced-color-adjust: none }
+}
