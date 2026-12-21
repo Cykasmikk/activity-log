@@ -1446,7 +1446,7 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .tr-table td { padding: 7px 10px; border-bottom: 1px solid color-mix(in oklab, var(--line) 45%, transparent); color: var(--ink); vertical-align: middle }
 .tr-table tbody tr:last-child td { border-bottom: 0 }
 .tr-when, .tr-num { white-space: nowrap; font-variant-numeric: tabular-nums }
-.tr-op { color: var(--ink); font: 12px var(--mono) }
+.tr-op { color: var(--ink); font: 12px var(--mono); white-space: nowrap }
 .tr-instr { max-width: 320px; overflow-wrap: anywhere }
 .tr-none { color: var(--ink-muted); font-style: italic }
 .tr-acts { white-space: nowrap; text-align: right }
@@ -1456,6 +1456,9 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .tr-o-done::before { background: var(--seaglass-ink) }
 .tr-o-partial::before { background: var(--warning-ink) }
 .tr-o-abandoned::before { background: var(--danger-ink) }
+.tr-check { display: inline-flex; align-items: baseline; gap: 5px; color: var(--ink-muted); white-space: nowrap }
+.tr-check.is-checked { color: var(--seaglass-ink); font-weight: 600 }
+.tr-check .ic { width: 14px; height: 14px; color: currentColor; align-self: center }
 .tr-empty { padding: 28px 10px; color: var(--ink-muted); text-align: center }
 .tr-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px }
 .tr-range { margin-right: auto; color: var(--ink-muted); font-size: 12.5px; font-variant-numeric: tabular-nums }
@@ -1466,6 +1469,31 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .tr-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 16px; margin: 0 0 16px }
 .tr-facts dt { color: var(--ink-muted); font-size: 11.5px }
 .tr-facts dd { margin: 2px 0 0; color: var(--ink); font-size: 13px; overflow-wrap: anywhere }
+/* task labels: the texts the AI model suggested, to confirm or correct */
+.tr-labels { margin: 0 0 20px; padding: 14px 0 16px; border-block: 1px solid var(--line) }
+.tr-lab-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; font-size: 12.5px }
+.tr-lab-head h3 { font: 600 14px/20px var(--sans); color: var(--ink) }
+.tr-lab-when { color: var(--ink-muted); font-variant-numeric: tabular-nums }
+.tr-lab-list { display: grid; gap: 6px; margin: 0 }
+.tr-lab-list > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: baseline }
+.tr-lab-list dt { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums }
+.tr-lab-list dd { margin: 0; max-width: 75ch; color: var(--ink); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere }
+.tr-lab-note { margin: 0; max-width: 75ch; color: var(--ink-muted); font-size: 13px; line-height: 1.5 }
+.tr-lab-list + .tr-lab-note { margin-top: 8px }
+.tr-lab-was { margin-top: 12px; font-size: 12.5px }
+.tr-lab-was summary { width: fit-content; color: var(--ink-muted); cursor: pointer }
+.tr-lab-was summary:hover { color: var(--ink) }
+.tr-lab-was summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+.tr-lab-was .tr-lab-list { margin-top: 8px }
+.tr-lab-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px }
+.tr-lab-form { display: grid; max-width: 720px }
+.tr-lab-form .field { margin-bottom: 12px }
+.tr-lab-form .field-hint { margin: 0 }
+.tr-dialog .field textarea[aria-invalid="true"] { --_edge: var(--danger-ink); --_rule: 2px }
+.tr-lab-err:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px }
+/* (where corner-shape is supported the plate's fill is the background colour, which the shared hover rule clears) */
+@supports (corner-shape: bevel) { .tr-dialog .btn-primary:hover:not(:disabled), #trainingView .btn-primary:hover:not(:disabled) { background-color: var(--_fill) } }
+.tr-dialog .btn[aria-disabled="true"] { opacity: var(--state-disabled); cursor: default }
 .tr-steps { display: grid; gap: 14px; margin: 0 0 12px; padding: 0; list-style: none }
 .tr-step { padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2) }
 .tr-step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; color: var(--ink); font-size: 13px }
@@ -1511,6 +1539,10 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .tr-acts .btn + .btn { margin-left: 0 }
   .tr-table td.tr-empty { display: block; padding: 24px 10px }
   .tr-pager { flex-wrap: wrap }
+  .tr-lab-list > div { grid-template-columns: minmax(0, 1fr); gap: 1px }
+  .tr-lab-list { gap: 10px }
+  .tr-preview .tr-foot { flex-wrap: wrap }
+  .tr-preview .tr-foot .pick-count:not(:empty) { flex: 1 0 100% }
 }
 
 /* ---- Two-sided capture on the Timeline: what came in for the user, and what was only seen in passing ------------

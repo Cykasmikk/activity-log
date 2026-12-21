@@ -111,12 +111,18 @@ Lines) that administrators can use to build fine-tuning datasets.
 - **Retention**: deleting a session does not delete its trajectory; `RETENTION_TRAINING_DAYS` and
   `RETENTION_TRAINING_FRAMES_DAYS` do. `TRAINING_ENABLED=0` turns the whole pipeline off.
 
+**Task labels.** The task and its parts, as the model inferred them at Stop, are the labels a fine-tuning example is
+given. Nobody types labels while recording: a training admin opens a recording, reads the suggestion and presses
+*Looks good*, or corrects the text (never the step ranges). The list shows and filters what was checked, *Next
+unchecked* goes on to the next one, and the AI's original text is kept with a corrected one. Exports can take checked
+recordings only (`checked=yes`).
+
 **Admin screen and export API.** Members of `TRAINING_ADMIN_GROUPS` (the global admins: the overlays list the same Ping
 group as `OIDC_ADMIN_GROUPS`; `OIDC_ADMIN_GROUPS` alone grants nothing here unless its group is listed) get a **Training data** view: summary tiles, filters, a paged table, a preview with before/after screenshots
-and the action point, export, purge and an audited privacy purge (reason and typed confirmation). Everyone else never
+and the action point, a quick check of the AI-suggested task labels, export, purge and an audited privacy purge (reason and typed confirmation). Everyone else never
 sees it, and its routes answer them `404`. The same data is available to API clients with a bearer token from the
-same issuer whose `groups` claim includes a training admin group (read and export only; purges are for signed-in
-people):
+same issuer whose `groups` claim includes a training admin group (read and export only; label checks and purges are
+for signed-in people):
 
 ```
 # raw al-trajectory/1 records, or format=chat for one OpenAI-compatible chat fine-tuning example per step
@@ -127,10 +133,10 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 zcat training.jsonl.gz | tail -1
 ```
 
-Routes (`/api/admin/training`): `summary`, `trajectories` (filters `since`, `until`, `operator`, `outcome`; `cursor`,
-`limit` ≤ 200), `trajectories/<ts-id>`, `trajectories/<ts-id>/frames/<n>.jpg`, `export` (`format=raw|chat`,
+Routes (`/api/admin/training`): `summary`, `trajectories` (filters `since`, `until`, `operator`, `outcome`, `checked=yes|no`;
+`cursor`, `limit` ≤ 200), `trajectories/<ts-id>`, `trajectories/<ts-id>/frames/<n>.jpg`, `export` (`format=raw|chat`,
 `frames=none|refs|inline`, `dry_run=1`; at most `TRAINING_EXPORT_MAX_BYTES` per export and 2 at a time per person),
-`DELETE trajectories/<ts-id>` and `POST purge`. Identity in exports needs `TRAINING_IDENTITY_GROUPS` too and is audited.
+`PUT trajectories/<ts-id>/labels`, `DELETE trajectories/<ts-id>` and `POST purge`. Identity in exports needs `TRAINING_IDENTITY_GROUPS` too and is audited.
 Every call writes an audit line without content. Full reference: [web/README.md](web/README.md#training-data).
 
 ## Configuration

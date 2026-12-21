@@ -267,14 +267,26 @@ same `404` as an unknown route (and the *Training data* view is never built for 
 
 | Route | Answer |
 |---|---|
-| `GET /summary?since&until&operator&outcome` | totals (trajectories, steps, frames, images, bytes), last 7 days, by day, operator and outcome |
-| `GET /trajectories?since&until&operator&outcome&cursor&limit` | trajectory headers, newest first, `limit` ≤ 200, stable `next_cursor` |
-| `GET /trajectories/<ts-id>?offset&limit` | one trajectory: header, frame records, steps (pages of ≤ 500) |
+| `GET /summary?since&until&operator&outcome&checked` | totals (trajectories, steps, frames, images, bytes, `labels_checked`), last 7 days, by day, operator and outcome |
+| `GET /trajectories?since&until&operator&outcome&checked&cursor&limit` | trajectory headers with `labels_checked`, newest first; `checked=yes` or `no` filters on it; `limit` ≤ 200, stable `next_cursor` |
+| `GET /trajectories/<ts-id>?offset&limit` | one trajectory: header, its `version`, frame records, steps (pages of ≤ 500) |
 | `GET /trajectories/<ts-id>/frames/<n>.jpg` | frame n's training image (`private, no-store`, `nosniff`) |
-| `GET /export?format&frames&identity&since&until&operator&outcome&cursor&limit[&dry_run=1]` | streamed gzip JSON Lines (below); `dry_run=1` answers an estimate |
+| `GET /export?format&frames&identity&since&until&operator&outcome&checked&cursor&limit[&dry_run=1]` | streamed gzip JSON Lines (below); `dry_run=1` answers an estimate |
+| `PUT /trajectories/<ts-id>/labels {version, instruction, episodes}` | the AI-suggested labels were checked (below): `{ trajectory_id, version, changed, trajectory }` |
 | `DELETE /trajectories/<ts-id>` | purge one: SQLite rows, training images and objects |
 | `POST /purge {operator_sub \| operator \| session_id, reason, continue_after?}` | privacy purge of every match, object-only copies included; `reason` (1–500 characters) is required and audited. A long object-storage scan answers `object_scan.complete: false` with `next`: send it back as `continue_after`. |
 
+- **Task labels.** `instruction` and `episodes[].instruction` in the header are what the model suggested at Stop, and
+  what `format=chat` gives as the task. `PUT .../labels` records that a training admin checked them: send back the
+  `version` the preview answered, the `instruction` and every episode (`start_step`, `end_step`, `instruction`), as they
+  are or corrected. Texts are 1–300 characters, put on one line and redacted; step ranges and the outcome can't change
+  (`400`). `409` with `conflict: "version"` (stored again since the preview: another admin, or picture retention) or
+  `"recording"` (not finished yet) means nothing was written. The header then has `labels_checked: true`,
+  `labels_checked_at`, `labels_edited` and, when the text differs from the AI's, `labels_original { instruction,
+  episodes }`; a header without them was never checked. Who checked is only in the audit log. The trajectory keeps its
+  place in the export order, so cursors stay valid, but **a consumer who had already exported it must export it again**
+  to get a corrected label (`checked=yes` narrows that down). The object storage copy is replaced in the background and
+  retried by the retention sweep.
 - **Export formats.** `format=raw`: the stored `al-trajectory/1` records, trajectory after trajectory.
   `format=chat`: one OpenAI-compatible chat fine-tuning example per step (system prompt, the task, the last actions
   and the screen's text and picture, then the action as one tool call, with the 11 tool schemas). `frames=none` (text
@@ -287,12 +299,13 @@ same `404` as an unknown route (and the *Training data* view is never built for 
 - **Who may call.** Signed-in browsers must call from the app itself (`Sec-Fetch-Site: same-origin`, or `none` for an
   address typed in): a link or image on another site gets `403`. State-changing calls need `X-SP-Viewer: 1`. API
   clients may use `Authorization: Bearer <JWT>` with a training admin group in its `groups` claim, to read and export
-  only (purges are for signed-in people).
+  only (label checks and purges are for signed-in people).
 - **Identity.** `identity=true` needs `TRAINING_IDENTITY_GROUPS` as well (else `403`) and adds the sign-in id, name and
   session id; it is audited at warn level when it starts and when it ends.
-- **Audit.** Every summary, list, preview, frame read, export, purge and refusal writes
+- **Audit.** Every summary, list, preview, frame read, label check, export, purge and refusal writes
   `{ event: "audit", action: "training.*", actor, route, filters, counts, bytes, identity, requestId }`; never content.
-  Purges send `training.changed` to training admins' open tabs only.
+  A label check is `training.labels_checked`: the trajectory, whether and how many texts changed, never a text.
+  Purges and label checks send `training.changed` to training admins' open tabs only.
 
 ## Operating it
 

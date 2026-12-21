@@ -41,10 +41,12 @@ const TRAINING_SEQ_KV = 'sys:training-done-seq';         // last done_seq handed
 // training data admin queries: written (done) trajectories with an id; filters are named parameters, NULL = no filter
 const TR_DONE = "t.status = 'done' AND t.gz IS NOT NULL AND t.trajectory_id IS NOT NULL AND t.done_seq IS NOT NULL";
 const TR_FILTER = `${TR_DONE} AND ($since IS NULL OR t.started_at >= $since) AND ($until IS NULL OR t.started_at < $until)
-  AND ($operator IS NULL OR t.operator = $operator) AND ($outcome IS NULL OR COALESCE(t.outcome, 'unknown') = $outcome)`;
+  AND ($operator IS NULL OR t.operator = $operator) AND ($outcome IS NULL OR COALESCE(t.outcome, 'unknown') = $outcome)
+  AND ($checked IS NULL OR t.labels_checked = $checked)`;
 const TR_COLS = `t.session AS session, t.trajectory_id AS trajectory_id, t.done_seq AS done_seq, t.operator AS operator, t.operator_groups AS operator_groups,
   t.started_at AS started_at, t.ended_at AS ended_at, t.steps AS steps, t.frames_n AS frames_n, t.images_n AS images_n, COALESCE(t.outcome, 'unknown') AS outcome,
-  t.instruction AS instruction, t.truncated AS truncated, t.frames_pruned AS frames_pruned, t.gz_bytes AS gz_bytes, t.raw_bytes AS raw_bytes`;
+  t.instruction AS instruction, t.truncated AS truncated, t.frames_pruned AS frames_pruned, t.gz_bytes AS gz_bytes, t.raw_bytes AS raw_bytes,
+  t.labels_checked AS labels_checked`;
 const MIGRATION_MARKER = 'legacy-migration';
 const LOCAL_ACTOR = Object.freeze({ sub: LOCAL_OWNER, name: '', holdingGroups: Object.freeze([]), admin: false });
 const ANNOTATIONS = ['owner', 'owner_name', 'visibility', 'shared_groups', 'access'];
@@ -154,6 +156,7 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     add('training_trajectories', 'gz_bytes', 'INTEGER');
     add('training_trajectories', 'raw_bytes', 'INTEGER');
     add('training_trajectories', 'done_seq', 'INTEGER');
+    add('training_trajectories', 'labels_checked', 'INTEGER NOT NULL DEFAULT 0');   // a training admin checked the AI-suggested labels
     db.exec(`
       CREATE INDEX IF NOT EXISTS training_trajectories_tid ON training_trajectories(trajectory_id);
       CREATE INDEX IF NOT EXISTS training_trajectories_status ON training_trajectories(status, uploaded);
@@ -256,20 +259,23 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
     trBegin: q("INSERT OR IGNORE INTO training_trajectories (session, trajectory_id, owner_sub, owner_name, operator, operator_groups, started_at, last_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'recording', ?)"),
     trMeta: q(`SELECT session, trajectory_id, owner_sub, operator, operator_groups, started_at, ended_at, last_at, status, steps, frames_pruned, uploaded,
       truncated, looks, obs, version, done_seq FROM training_trajectories WHERE session = ?`),
-    trGz: q('SELECT gz FROM training_trajectories WHERE session = ?'),
+    trGz: q('SELECT gz, version FROM training_trajectories WHERE session = ?'),
     trStore: q(`UPDATE training_trajectories SET gz = ?, ended_at = ?, steps = ?, status = 'done', frames_pruned = MAX(frames_pruned, ?),
       truncated = MAX(truncated, ?), trajectory_id = COALESCE(trajectory_id, ?), uploaded = 0, version = version + 1,
-      outcome = ?, instruction = ?, frames_n = ?, images_n = ?, gz_bytes = ?, raw_bytes = ? WHERE session = ?`),
+      outcome = ?, instruction = ?, frames_n = ?, images_n = ?, gz_bytes = ?, raw_bytes = ?, labels_checked = ? WHERE session = ?`),
     trSeqOf: q('SELECT done_seq FROM training_trajectories WHERE session = ?'),
     trMaxSeq: q('SELECT COALESCE(MAX(done_seq), 0) AS m FROM training_trajectories'),
     trSetSeq: q('UPDATE training_trajectories SET done_seq = ? WHERE session = ? AND done_seq IS NULL'),
     trHeaderless: q("SELECT session, gz FROM training_trajectories WHERE status = 'done' AND gz IS NOT NULL AND (outcome IS NULL OR raw_bytes IS NULL) ORDER BY session LIMIT ?"),
-    trSetHeader: q('UPDATE training_trajectories SET outcome = ?, instruction = ?, frames_n = ?, images_n = ?, gz_bytes = ?, raw_bytes = ? WHERE session = ?'),
+    // (only a row still without them: one stored again meanwhile has its own, newer facts)
+    trSetHeader: q(`UPDATE training_trajectories SET outcome = ?, instruction = ?, frames_n = ?, images_n = ?, gz_bytes = ?, raw_bytes = ?, labels_checked = ?
+      WHERE session = ? AND (outcome IS NULL OR raw_bytes IS NULL)`),
     trAny: q('SELECT 1 AS x FROM training_trajectories LIMIT 1'),
     tfAny: q('SELECT 1 AS x FROM training_frames LIMIT 1'),
     // training data admin: done trajectories only, filtered (named parameters; NULL = no filter)
     adTotals: q(`SELECT COUNT(*) AS trajectories, COALESCE(SUM(t.steps), 0) AS steps, COALESCE(SUM(t.frames_n), 0) AS frames,
-      COALESCE(SUM(t.images_n), 0) AS images, COALESCE(SUM(t.gz_bytes), 0) AS gz_bytes, COALESCE(SUM(t.raw_bytes), 0) AS raw_bytes
+      COALESCE(SUM(t.images_n), 0) AS images, COALESCE(SUM(t.gz_bytes), 0) AS gz_bytes, COALESCE(SUM(t.raw_bytes), 0) AS raw_bytes,
+      COALESCE(SUM(t.labels_checked), 0) AS labels_checked
       FROM training_trajectories t WHERE ${TR_FILTER}`),
     adImages: q(`SELECT COUNT(*) AS n, COALESCE(SUM(length(f.blob)), 0) AS bytes FROM training_frames f JOIN training_trajectories t ON t.session = f.session WHERE ${TR_FILTER}`),
     adByDay: q(`SELECT substr(t.started_at, 1, 10) AS day, COUNT(*) AS trajectories, COALESCE(SUM(t.steps), 0) AS steps FROM training_trajectories t
@@ -347,13 +353,15 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
   };
   const int0 = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
   const headerCols = (m = {}, gz = null) => [typeof m.outcome === 'string' ? m.outcome.slice(0, 20) : null, typeof m.instruction === 'string' ? m.instruction.slice(0, 400) : null,
-    int0(m.frames), int0(m.images), gz ? gz.length : null, int0(m.rawBytes)];
-  const filterParams = (f = {}) => ({ since: f.since ?? null, until: f.until ?? null, operator: f.operator ?? null, outcome: f.outcome ?? null });
+    int0(m.frames), int0(m.images), gz ? gz.length : null, int0(m.rawBytes), m.checked === true ? 1 : 0];
+  const filterParams = (f = {}) => ({ since: f.since ?? null, until: f.until ?? null, operator: f.operator ?? null, outcome: f.outcome ?? null,
+    checked: f.checked === 'yes' ? 1 : f.checked === 'no' ? 0 : null });
   const adminRow = (r) => {
     let groups = []; try { groups = JSON.parse(r.operator_groups); } catch { /* none */ }
     return { session: r.session, trajectory_id: r.trajectory_id, seq: r.done_seq, operator: r.operator, operator_groups: Array.isArray(groups) ? groups : [],
       started_at: r.started_at, ended_at: r.ended_at, steps: r.steps, frames: r.frames_n ?? null, images: r.images_n ?? null, outcome: r.outcome,
-      instruction: r.instruction ?? null, truncated: r.truncated === 1, frames_pruned: r.frames_pruned === 1, gz_bytes: r.gz_bytes ?? 0, raw_bytes: r.raw_bytes ?? 0 };
+      instruction: r.instruction ?? null, truncated: r.truncated === 1, frames_pruned: r.frames_pruned === 1, gz_bytes: r.gz_bytes ?? 0, raw_bytes: r.raw_bytes ?? 0,
+      labels_checked: r.labels_checked === 1 };
   };
 
   // ---------------------------------------------------------------- object storage sync (background, per session in order)
@@ -786,12 +794,18 @@ export function openDb(file, { s3 = null, log = SILENT, vbGroupPriority = [] } =
         let groups = []; try { groups = JSON.parse(r.operator_groups); } catch { /* none */ }
         return { ...r, operator_groups: Array.isArray(groups) ? groups : [] };
       },
-      trajectory(session) { const r = typeof session === 'string' ? S.trGz.get(session) : undefined; return r?.gz ? { gz: Buffer.from(r.gz) } : null; },
+      trajectory(session) { const r = typeof session === 'string' ? S.trGz.get(session) : undefined; return r?.gz ? { gz: Buffer.from(r.gz), version: r.version } : null; },
       // the trajectory written: done, not yet uploaded; its looks and pictures go. Answers its version (uploads mark it),
       // or null when the row is gone (purged meanwhile: nothing is written back). meta: header facts for the admin API
-      // ({ outcome, instruction, frames, images, rawBytes }). The first write numbers it (done_seq, never reused).
-      store(session, { gz, endedAt, steps, framesPruned = false, truncated = false, trajectoryId = null, meta = {} }) {
+      // ({ outcome, instruction, frames, images, rawBytes, checked }). The first write numbers it (done_seq, never reused).
+      // ifVersion: a rewrite of the version it was made from; answers false, and writes nothing, when another came first.
+      store(session, { gz, endedAt, steps, framesPruned = false, truncated = false, trajectoryId = null, meta = {}, ifVersion = null }) {
         return tx(() => {
+          if (ifVersion !== null) {
+            const now = S.trVersion.get(session);
+            if (!now) return null;
+            if (now.version !== ifVersion) return false;
+          }
           const changed = S.trStore.run(new Uint8Array(gz), endedAt ?? null, Number(steps) || 0, framesPruned ? 1 : 0, truncated ? 1 : 0, trajectoryId,
             ...headerCols(meta, gz), session).changes;
           S.tlDel.run(session); S.toDel.run(session);

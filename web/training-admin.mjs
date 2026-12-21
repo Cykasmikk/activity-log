@@ -4,18 +4,27 @@
 // the single-user modes only with TRAINING_ADMIN_LOCAL=1 outside production (web/config.mjs). Everyone else gets the
 // same 404 any unknown /api route gets, so the area's existence is not revealed.
 //
-//   GET    /api/admin/training/summary?since&until&operator&outcome         counts (totals, last 7 days, by day / operator / outcome)
-//   GET    /api/admin/training/trajectories?since&until&operator&outcome&cursor&limit(<=200)   headers, newest written first
+//   GET    /api/admin/training/summary?since&until&operator&outcome&checked         counts (totals, checked labels, last 7 days, by day / operator / outcome)
+//   GET    /api/admin/training/trajectories?since&until&operator&outcome&checked&cursor&limit(<=200)   headers, newest written first
 //   GET    /api/admin/training/trajectories/<ts-id>?offset&limit(<=500)    one trajectory: header, frame records, steps (paged)
 //   GET    /api/admin/training/trajectories/<ts-id>/frames/<n>.jpg          frame n's training image (private, no-store, nosniff)
-//   GET    /api/admin/training/export?format=raw|chat&frames=none|refs|inline&identity=false|true&since&until&operator&outcome&cursor&limit[&dry_run=1]
+//   GET    /api/admin/training/export?format=raw|chat&frames=none|refs|inline&identity=false|true&since&until&operator&outcome&checked&cursor&limit[&dry_run=1]
+//   PUT    /api/admin/training/trajectories/<ts-id>/labels {version, instruction, episodes}   the AI-suggested labels were checked
 //   DELETE /api/admin/training/trajectories/<ts-id>                         purge one (SQLite rows, training images, objects)
 //   POST   /api/admin/training/purge {operator_sub | operator | session_id, reason}   privacy purge of every match
 //
 // Every answer is pseudonymous (op- operators, ts- trajectory ids): no sub, display name or raw session id, except an
 // export with identity=true, which needs TRAINING_IDENTITY_GROUPS as well and is audited prominently. Every export,
-// preview, frame read, purge and denied attempt writes an audit line { event: 'audit', action: 'training.*', actor,
+// preview, frame read, label check, purge and denied attempt writes an audit line { event: 'audit', action: 'training.*', actor,
 // filters (no content), counts, bytes, identity, requestId }. Nothing of the training content is ever logged.
+//
+// Labels: the task texts the AI model suggested at Stop (header instruction, episodes[].instruction) are what the chat
+// export gives as the task. PUT .../labels records that a training admin checked them, as they are ("looks good": the
+// same texts sent back) or corrected: only the texts can change, the step ranges and the outcome can't. `version` is the
+// one the preview answered; 409 { conflict: "version" } when it was stored again since (another admin, retention), 409
+// { conflict: "recording" } while it is still recording; nothing is written then. checked=yes|no filters on it.
+// The trajectory keeps its place in the export order (done_seq), so cursors stay valid: a consumer who had already
+// exported it does NOT get it again by resuming, and must export it again to pick up a corrected label.
 //
 // Export: streamed gzip JSONL (chunked, waits for the client: never the whole export in memory; one trajectory at a time),
 // oldest written first. format=raw: the stored al-trajectory/1 records (header, frames, steps) as they are, per trajectory;
@@ -27,7 +36,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { pipeline } from 'node:stream';
-import { OUTCOMES, readTrajectory, SCHEMA, ORPHAN_SCAN_LIMIT } from './trajectory.mjs';
+import { OUTCOMES, readTrajectory, SCHEMA, ORPHAN_SCAN_LIMIT, MAX_EPISODES, MAX_LABEL } from './trajectory.mjs';
 import { ACTION_TYPES } from './vision.mjs';
 import { redactCap } from '../redact.mjs';
 
@@ -41,6 +50,8 @@ export const LOADS_AT_ONCE = 2;
 // bookmarked (none) may use a cookie-signed training route; a link, image or form on another site may not
 const FETCH_SITES_OK = new Set(['same-origin', 'none']);
 const MAX_OCR_LINES = 60, MAX_OCR_CHARS = 4000, MAX_IN_CHARS = 1500, MAX_BODY = 4096, MAX_EXPORT_LIMIT = 100_000, FLUSH_EVERY = 256 * 1024;
+// PUT .../labels: MAX_EPISODES + 1 texts of MAX_LABEL characters, each escaped as \uXXXX (6 bytes), plus the JSON around them
+const MAX_LABELS_BODY = (MAX_EPISODES + 1) * (MAX_LABEL * 6 + 100) + 1024;
 const TID = /^ts-[0-9a-f]{24}$/, OPERATOR = /^op-[0-9a-f]{16}$/, SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, CURSOR = /^\d{1,15}$/;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -93,7 +104,7 @@ function isoParam(v, name, { end = false } = {}) {
   return new Date(t).toISOString();
 }
 function filtersOf(sp) {
-  const f = { since: isoParam(sp.get('since'), 'since'), until: isoParam(sp.get('until'), 'until', { end: true }), operator: null, outcome: null };
+  const f = { since: isoParam(sp.get('since'), 'since'), until: isoParam(sp.get('until'), 'until', { end: true }), operator: null, outcome: null, checked: oneOf(sp, 'checked', ['yes', 'no'], null) };
   if (f.since && f.until && f.since >= f.until) throw bad('since must be before until');
   const op = sp.get('operator');
   if (op != null && op !== '') { if (!OPERATOR.test(op)) throw bad('operator must be an operator pseudonym (op- and 16 hex)'); f.operator = op; }
@@ -124,8 +135,27 @@ function onlyParams(sp, allowed) {
   for (const k of new Set(sp.keys())) if (!allowed.includes(k)) throw bad(`unknown parameter "${String(k).slice(0, 40)}" (allowed: ${allowed.join(', ')})`);
   for (const k of allowed) if (sp.getAll(k).length > 1) throw bad(`${k} given more than once`);
 }
-const FILTER_PARAMS = ['since', 'until', 'operator', 'outcome'];
-const auditFilters = (f, extra = {}) => ({ since: f.since ?? undefined, until: f.until ?? undefined, operator: f.operator ?? undefined, outcome: f.outcome ?? undefined, ...extra });
+const FILTER_PARAMS = ['since', 'until', 'operator', 'outcome', 'checked'];
+const auditFilters = (f, extra = {}) => ({ since: f.since ?? undefined, until: f.until ?? undefined, operator: f.operator ?? undefined, outcome: f.outcome ?? undefined, checked: f.checked ?? undefined, ...extra });
+// The body of PUT .../labels, strictly: known fields only, whole numbers, texts of 1-MAX_LABEL characters. The rest is checked
+// against the trajectory (applyLabels): the episodes are its own, a new text has no control characters (the model's may:
+// it can still be confirmed as it is). Never echoes a text.
+function labelsOf(body) {
+  const only = (o, keys, what) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw bad(`${what} must be a JSON object`);
+    for (const k of Object.keys(o)) if (!keys.includes(k)) throw bad(`unknown field in ${what} (allowed: ${keys.join(', ')})`);
+  };
+  const int = (v, what) => { if (!Number.isSafeInteger(v) || v < 0) throw bad(`${what} must be a whole number`); return v; };
+  const str = (v, what) => { if (typeof v !== 'string' || v.length > MAX_LABEL || !v.trim()) throw bad(`${what} must be 1-${MAX_LABEL} characters`); return v; };
+  only(body, ['version', 'instruction', 'episodes'], 'the body');
+  const version = int(body.version, 'version'), instruction = str(body.instruction, 'instruction');
+  if (!Array.isArray(body.episodes) || body.episodes.length > MAX_EPISODES) throw bad(`episodes must be a list of at most ${MAX_EPISODES}`);
+  const episodes = body.episodes.map((e) => {
+    only(e, ['start_step', 'end_step', 'instruction'], 'an episode');
+    return { start_step: int(e.start_step, 'start_step'), end_step: int(e.end_step, 'end_step'), instruction: str(e.instruction, 'an episode\'s instruction') };
+  });
+  return { version, instruction, episodes };
+}
 
 // ---------------------------------------------------------------- export lines (pure)
 // A placeholder for a frame's image URL, replaced after JSON.stringify. Its nonce is random per export, so text in a
@@ -226,7 +256,7 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
         try {
           const t = await readTrajectory(r.gz);
           T.setHeader(r.session, { outcome: t.header?.outcome ?? 'unknown', instruction: t.header?.instruction ?? null, frames: t.frames.length,
-            images: t.frames.filter((f) => f.image !== null).length, rawBytes: [t.header, ...t.frames, ...t.steps].reduce((n, x) => n + Buffer.byteLength(JSON.stringify(x)) + 1, 0) }, r.gz);
+            images: t.frames.filter((f) => f.image !== null).length, checked: t.header?.labels_checked === true, rawBytes: [t.header, ...t.frames, ...t.steps].reduce((n, x) => n + Buffer.byteLength(JSON.stringify(x)) + 1, 0) }, r.gz);
         } catch (e) { log.warn('training admin: a stored trajectory could not be read (left out of lists)', { err: e?.name ?? 'error' }); T.setHeader(r.session, { outcome: 'unknown', rawBytes: 0 }, r.gz); }
       }
     })().finally(() => { filling = null; });
@@ -242,23 +272,26 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
     duration_ms: r.ended_at && r.started_at ? Math.max(0, Date.parse(r.ended_at) - Date.parse(r.started_at)) : null,
     operator: r.operator, operator_groups: r.operator_groups, steps: r.steps, frames: r.frames, images: r.images, outcome: r.outcome,
     instruction: r.instruction, truncated: r.truncated, frames_pruned: r.frames_pruned, bytes: r.gz_bytes,
+    labels_checked: r.labels_checked,
   });
-  // one whole trajectory, gunzipped and parsed: at most loadsAtOnce at a time (a slot passes straight to the next waiter)
+  // whole trajectories gunzipped and parsed: at most loadsAtOnce at a time (a slot passes straight to the next waiter)
   let loading = 0;
   const loadQueue = [];
-  async function load(row) {
+  async function inSlot(fn) {
     if (loading >= loadsAtOnce) await new Promise((r) => loadQueue.push(r)); else loading++;
     stats.loadsPeak = Math.max(stats.loadsPeak, loading);
-    try {
-      const got = T.trajectory(row.session);
-      if (!got?.gz) return null;
-      stats.trajectoriesRead++;
-      return await readTrajectory(got.gz);
-    } finally {
+    try { return await fn(); } finally {
       const next = loadQueue.shift();
       if (next) next(); else loading--;
     }
   }
+  // one trajectory, with the version of what was read (it may have been stored again since `row` was)
+  const load = (row) => inSlot(async () => {
+    const got = T.trajectory(row.session);
+    if (!got?.gz) return null;
+    stats.trajectoriesRead++;
+    return { ...await readTrajectory(got.gz), version: got.version };
+  });
   // frame index → training image id of one trajectory (cached per stored version). The promise is what is cached, so
   // the many <img> requests of one preview share a single read; a failed read is not kept.
   function frameMap(row) {
@@ -283,7 +316,8 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
     const body = {
       filters: f,
       totals: { trajectories: s.totals.trajectories, steps: s.totals.steps, frames: s.totals.frames, images: s.images.n,
-        bytes: { stored: s.totals.gz_bytes + s.images.bytes, trajectories: s.totals.gz_bytes, uncompressed: s.totals.raw_bytes, images: s.images.bytes } },
+        bytes: { stored: s.totals.gz_bytes + s.images.bytes, trajectories: s.totals.gz_bytes, uncompressed: s.totals.raw_bytes, images: s.images.bytes },
+        labels_checked: s.totals.labels_checked },
       last_7_days: { trajectories: week.totals.trajectories, steps: week.totals.steps },
       by_day: s.byDay, by_operator: s.byOperator, operators: s.operators,
       by_outcome: Object.fromEntries(OUTCOMES.map((o) => [o, s.byOutcome.find((x) => x.outcome === o)?.trajectories ?? 0])),
@@ -313,7 +347,7 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
     if (!t) return send(ctx.res, 404, NOT_FOUND);
     const steps = t.steps.slice(offset, offset + limit);
     const body = {
-      trajectory: t.header, seq: row.seq, bytes: row.gz_bytes,
+      trajectory: t.header, version: t.version, seq: row.seq, bytes: row.gz_bytes,
       frames: t.frames.map(({ ocr, image, ...f }) => {
         const held = Number.isSafeInteger(image) && T.hasFrame(image);
         return { ...f, image: held, image_url: held ? frameRef(tid, f.frame) : null, ocr_lines: Array.isArray(ocr) ? ocr.length : 0 };
@@ -322,6 +356,20 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
     };
     ctx.audit('training.preview', { trajectory: tid, counts: { steps: steps.length } });
     return send(ctx.res, 200, body);
+  }
+  // ---- PUT labels (see "Labels" above: a consumer who already exported this trajectory must export it again)
+  async function labels(tid, body, ctx) {
+    const given = labelsOf(body);
+    const refuse = (code, reason, answer) => { ctx.audit('training.labels_checked', { trajectory: tid, refused: reason }); return send(ctx.res, code, answer); };
+    const row = A.select({ trajectoryId: tid })[0];
+    const r = row ? await inSlot(() => training.checkLabels(row.session, given, { at: new Date(now()).toISOString() })) : { state: 'gone' };
+    if (r.state === 'gone') return refuse(404, 'not_found', NOT_FOUND);
+    if (r.state === 'recording') return refuse(409, 'recording', { error: 'this trajectory is still being recorded', conflict: 'recording' });
+    if (r.state === 'stale') return refuse(409, 'version', { error: 'this trajectory was changed since you opened it: nothing was saved', conflict: 'version' });
+    ctx.audit('training.labels_checked', { trajectory: tid, changed: r.changed > 0, edited: r.edited, counts: { labels: r.labels, changed: r.changed } });
+    // (not `trajectories`: an open page from before this would take that for a purge)
+    try { notify?.({ action: 'labels_checked', checked: { id: tid, version: r.version }, count: 1 }); } catch (e) { log.warn('training admin: live notice failed', { err: e?.message }); }
+    return send(ctx.res, 200, { trajectory_id: tid, version: r.version, changed: r.changed, trajectory: r.header });
   }
   // ---- GET frame image
   async function frame(tid, n, ctx) {
@@ -547,9 +595,9 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
   }
 
   // ---- the router: rights first (everyone else: the same 404 as any unknown route), then the CSRF header
-  async function readJson(req) {
+  async function readJson(req, max = MAX_BODY) {
     const chunks = []; let n = 0;
-    for await (const c of req) { n += c.length; if (n > MAX_BODY) throw Object.assign(new Error('too large'), { status: 413 }); chunks.push(c); }
+    for await (const c of req) { n += c.length; if (n > max) throw Object.assign(new Error('too large'), { status: 413 }); chunks.push(c); }
     try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'); } catch { throw bad('the body must be JSON'); }
   }
   function routeOf(method, p) {
@@ -561,6 +609,7 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
     if (rest === '/purge') return { kind: 'privacy_purge', method: 'POST' };
     if ((m = rest.match(/^\/trajectories\/([^/]+)$/))) return { kind: method === 'DELETE' ? 'purge' : 'preview', method: method === 'DELETE' ? 'DELETE' : 'GET', tid: m[1] };
     if ((m = rest.match(/^\/trajectories\/([^/]+)\/frames\/(\d{1,6})\.jpg$/))) return { kind: 'frame', method: 'GET', tid: m[1], n: Number(m[2]) };
+    if ((m = rest.match(/^\/trajectories\/([^/]+)\/labels$/))) return { kind: 'labels', method: 'PUT', tid: m[1] };
     return { kind: 'unknown', method: null };
   }
   // ctx: { actorSub, rights: { admin, identity }, rlog, requestId }
@@ -594,13 +643,15 @@ export function createTrainingAdmin({ db, training, log = SILENT, maxExportBytes
         case 'export':
           if (draining) return send(res, 503, '{"error":"shutting down"}', { 'Retry-After': '30' });
           return await exportStream(url.searchParams, ctx);
+        case 'labels': onlyParams(url.searchParams, []); return await labels(r.tid, await readJson(req, MAX_LABELS_BODY), ctx);
         case 'purge': onlyParams(url.searchParams, []); return await purgeOne(r.tid, ctx);
         case 'privacy_purge': onlyParams(url.searchParams, []); return await privacyPurge(await readJson(req), ctx);
         default: return send(res, 404, NOT_FOUND);
       }
     } catch (e) {
       if (e?.identityDenied) { audit('training.denied', { reason: 'identity_not_allowed' }, 'warn'); return send(res, 403, { error: e.message }); }
-      if ([400, 413].includes(e?.status) && !res.headersSent) return send(res, e.status, { error: e.message });
+      // (a body cut short leaves its connection unusable: say so, or the client's next request on it fails)
+      if ([400, 413].includes(e?.status) && !res.headersSent) return send(res, e.status, { error: e.message }, e.status === 413 ? { Connection: 'close' } : {});
       throw e;
     }
   }

@@ -4,7 +4,10 @@
 // (screenshots with the action point marked), exports chat lines (the download is parsed), purges one trajectory
 // with a confirmation (it disappears in a second admin tab through the live stream), and a privacy purge that needs
 // a reason and a typed confirmation; a keyboard-only path; WCAG AA contrast in all 10 Patina themes; [U1] on a 390 px
-// phone nothing runs past the screen, the tiles wrap, rows become cards with Preview/Purge in reach.
+// phone nothing runs past the screen, the tiles wrap, rows become cards with Preview/Purge in reach. [labels] the check of
+// the AI-suggested task labels: list state and filter, "Looks good", Edit / Save / Cancel, next unchecked, no suggestion,
+// conflict, purge while open, a failed save, double clicks, a held Enter, keyboard, contrast, 390 px. SHOTS=<dir> also
+// writes screenshots of those states there.
 //   node test/ui/training-admin.mjs
 // Every key here is a throwaway value generated at run time.
 import { chromium } from 'playwright-core';
@@ -83,7 +86,8 @@ for (let i = 0; i < 30; i++) {
     look: validateLook({ app: 'Excel', window: 'Q3.xlsx', actions: [{ type: 'click', target: 'Totals', role: 'button', point: [250, 750], thought: 'open the totals', confidence: 0.9 }], confidence: 0.8 }) });
   await app.training.look(session, { time: iso(start + 6500), before: ob(1), after: ob(2), context: ctx,
     look: validateLook({ app: 'Excel', window: 'Q3.xlsx', actions: [{ type: 'hotkey', keys: ['Ctrl', 'S'], target: 'Save' }], confidence: 0.7 }) });
-  await app.training.finalize(session, { endedAt: iso(start + 8000), ai: { json: async () => ({ instruction: `Update the Q3 totals (${i})`, episodes: [], outcome: OUTCOMES[i % 3] }) } });
+  await app.training.finalize(session, { endedAt: iso(start + 8000), ai: { json: async () => (i === 26 ? { outcome: OUTCOMES[i % 3] } : { instruction: `Update the Q3 totals (${i})`, outcome: OUTCOMES[i % 3],
+    episodes: [{ start_step: 0, end_step: 0, instruction: `Open the totals sheet (${i})` }, { start_step: 1, end_step: 1, instruction: 'Save the workbook' }] }) } });
 }
 await app.training.settled();
 const OP = SUBS.map((s) => pseudonym(KEY, s));
@@ -262,6 +266,229 @@ try {
   await A.evaluate(() => { delete document.documentElement.dataset.palette; document.documentElement.dataset.theme = 'dark'; });
   await A.keyboard.press('Escape');
 
+  // ---- [labels] a training admin checks the AI-suggested task labels
+  {
+    const SHOTS = process.env.SHOTS || OUT;
+    fs.mkdirSync(SHOTS, { recursive: true });
+    const shot = (name) => A.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+    const theme = (m) => A.evaluate((v) => { document.documentElement.dataset.theme = v; }, m);
+    const focused = () => A.evaluate(() => document.activeElement?.id || document.activeElement?.className || document.activeElement?.tagName);
+    const text = (q) => A.locator(q).innerText();
+    const openTid = () => A.evaluate(() => TR.open);
+    const puts = [];
+    A.on('request', (r) => { if (r.method() === 'PUT') puts.push(JSON.parse(r.postData())); });
+    const tids = await A.evaluate(() => [...document.querySelectorAll('#trRows tr[data-tid]')].map((r) => r.dataset.tid));     // i = 29, 28, 27, 26 (no suggestion), 25, ...
+    const row = (t) => A.locator(`#trRows tr[data-tid="${t}"]`);
+    const label = (t) => row(t).locator('td[data-label="Labels"]');
+    const stored = async (t) => (await A.evaluate((x) => fetch(`/api/admin/training/trajectories/${x}`).then((r) => r.json()), t));
+    const show = async (t) => { await row(t).getByRole('button', { name: /^Preview/ }).click(); await A.waitForFunction((x) => TR.open === x, t); };
+    const checkedRow = (t) => A.waitForFunction((x) => document.querySelector(`#trRows tr[data-tid="${x}"] td[data-label="Labels"]`)?.innerText.trim() === 'Checked', t);
+
+    ok(await A.locator('#trRows td[data-label="Labels"]').count() === 25 && (await label(tids[0]).innerText()).trim() === 'Not checked' && await text('#trKChecked') === '0', '[labels] list: each row says in words whether its labels were checked; a tile counts them');
+
+    // the suggestion, marked as such, with step ranges; the focus is on the heading, so a held Enter confirms nothing
+    await row(tids[0]).getByRole('button', { name: /^Preview/ }).focus();
+    await A.keyboard.down('Enter'); for (let i = 0; i < 6; i++) { await A.waitForTimeout(80); await A.keyboard.down('Enter'); } await A.keyboard.up('Enter');
+    await A.waitForSelector('#trLabels');
+    const sec = await text('#trLabels');
+    ok(/AI-suggested, not checked/.test(sec) && /Whole task\s+Update the Q3 totals \(29\)/.test(sec) && /Step 1\s+Open the totals sheet \(29\)/.test(sec) && /Step 2\s+Save the workbook/.test(sec), `[labels] preview: the suggested task and its parts with their steps, marked AI-suggested (${sec.replace(/\s+/g, ' ').slice(0, 160)})`);
+    ok(await focused() === 'trLabTitle' && puts.length === 0, `[labels] keyboard: focus starts on the heading; Enter held down on Preview confirms nothing (${puts.length} saves)`);
+    const ringOf = () => A.evaluate(() => { const e = document.activeElement, c = getComputedStyle(e), a = getComputedStyle(e, '::after');
+      return e.matches(':focus-visible') && ((c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) > 0) || (a.content !== 'none' && parseFloat(a.height) >= 2) || /linear-gradient/.test(c.backgroundImage)); });
+    await A.keyboard.press('Tab');
+    ok(await focused() === 'trLabGood' && await ringOf(), `[labels] keyboard: Tab goes to "Looks good", with a focus ring (${await focused()})`);
+    await A.hover('#trLabGood');
+    ok(await A.evaluate(async () => { const e = document.querySelector('#trLabGood'); await Promise.all(e.getAnimations().map((a) => a.finished));
+      return !CSS.supports('corner-shape', 'bevel') || !/, 0\)$|transparent/.test(getComputedStyle(e).backgroundColor); }), '[labels] the main button keeps its fill under the pointer (its text stays readable)');
+    await shot('hover-dark'); await A.mouse.move(5, 300);
+    await shot('suggested-dark'); await theme('light'); await shot('suggested-light'); await theme('dark');
+
+    // "Looks good" from the keyboard: checked, focus on "Next unchecked", one key goes on
+    await A.keyboard.press('Enter');
+    await A.waitForSelector('#trLabels .is-checked');
+    ok(puts.length === 1 && puts[0].instruction === 'Update the Q3 totals (29)' && puts[0].episodes.length === 2 && /Checked, unchanged/.test(await text('#trLabels')) && await focused() === 'trNextUnchecked' && await A.locator('#trLabGood').count() === 0,
+      '[labels] "Looks good" sends the same texts back; it then says "Checked, unchanged" and the focus is on "Next unchecked"');
+    await checkedRow(tids[0]);
+    ok(await text('#trKChecked') === '1', '[labels] list and tile follow');
+    await shot('checked-dark');
+    await A.keyboard.press('Enter');
+    await A.waitForFunction((t) => TR.open === t, tids[1]);
+    ok(await focused() === 'trLabTitle' && /\(28\)/.test(await text('#trLabels')), '[labels] one key opens the next unchecked recording down the list');
+
+    // edit: Cancel, Escape with and without changes, empty text, save
+    await A.click('#trLabEdit');
+    ok(await focused() === 'trLabTask' && await A.locator('#trLabels textarea').count() === 3 && await A.locator('#trNextUnchecked').isHidden() && await A.locator('#trLabels label').allInnerTexts().then((x) => x.join('|')) === 'Whole task|Step 1|Step 2', '[labels] Edit: labelled fields for the task and its parts, focus in the first');
+    await A.keyboard.press('Escape');
+    ok(await A.locator('#trLabels textarea').count() === 0 && await openTid() === tids[1] && await focused() === 'trLabEdit', '[labels] Escape without changes leaves the edit, not the preview; focus back on Edit');
+    await A.click('#trLabEdit');
+    await A.fill('#trLabTask', 'Correct the Q3 totals');
+    for (const close of [() => A.keyboard.press('Escape'), () => A.click('#trScrim .picker-head .icon-btn'), () => A.mouse.click(5, 5)]) await close();
+    ok(await openTid() === tids[1] && await A.inputValue('#trLabTask') === 'Correct the Q3 totals' && /aren’t saved/.test(await text('#trLabErr')), '[labels] Escape, Close or a click outside keep changed text on screen and say it isn\'t saved');
+    await shot('editing-dark'); await theme('light'); await shot('editing-light'); await theme('dark');
+    const ce = await contrast('#trLabels h3, #trLabels span, #trLabels label, #trLabels textarea, #trLabels p, #trLabels .btn');
+    const worstE = Math.min(...Object.values(ce.out).filter((v) => typeof v === 'number'));
+    ok(worstE >= 4.5, `[labels] WCAG AA ≥ 4.5:1 while editing, in all 10 themes (worst ${worstE}: ${JSON.stringify(ce.out)})`);
+    await A.evaluate(() => { delete document.documentElement.dataset.palette; document.documentElement.dataset.theme = 'dark'; });
+    await A.click('#trLabCancel');
+    ok(/Update the Q3 totals \(28\)/.test(await text('#trLabels')) && puts.length === 1, '[labels] Cancel discards the text and sends nothing');
+    await A.click('#trLabEdit');
+    await A.fill('#trLabPart1', '   ');
+    await A.click('#trLabSave');
+    ok(puts.length === 1 && await focused() === 'trLabPart1' && await A.getAttribute('#trLabPart1', 'aria-invalid') === 'true' && /needs a text/.test(await text('#trLabErr')), '[labels] an empty label is refused here, with the field focused and marked');
+    await A.fill('#trLabPart1', 'Save the corrected workbook');
+    await A.fill('#trLabTask', 'Correct the Q3 totals');
+
+    // a failed save keeps what was typed; then a slow one, clicked twice, saves once
+    const isLabels = (u) => u.pathname.endsWith('/labels');
+    await A.route(isLabels, (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"internal server error"}' }));
+    await A.click('#trLabSave');
+    await A.waitForSelector('#trLabErr .tr-error');
+    ok(/Couldn’t save the labels/.test(await text('#trLabErr')) && await A.inputValue('#trLabTask') === 'Correct the Q3 totals' && await A.inputValue('#trLabPart1') === 'Save the corrected workbook', '[labels] a failed save says so and keeps the typed text');
+    await A.unroute(isLabels);
+    await A.route(isLabels, (r) => r.abort());
+    await A.click('#trLabSave');
+    await A.waitForFunction(() => /Couldn’t save/.test(document.querySelector('#trLabErr')?.textContent ?? ''));
+    await A.unroute(isLabels);
+    ok(await A.inputValue('#trLabTask') === 'Correct the Q3 totals', '[labels] ... also when the network fails');
+    let release; const gate = new Promise((r) => { release = r; });
+    await A.route(isLabels, async (r) => { await gate; await r.continue(); });
+    const n0 = puts.length;
+    await A.locator('#trLabSave').dblclick();
+    await A.locator('#trLabSave').press('Enter');
+    const busy = await A.evaluate(() => document.querySelector('#trLabSave').getAttribute('aria-disabled') === 'true' && document.querySelector('#trLabels').getAttribute('aria-busy') === 'true');
+    release();
+    await A.waitForSelector('#trLabels .is-checked');
+    await A.unroute(isLabels);
+    const s1 = await stored(tids[1]);
+    ok(busy && puts.length === n0 + 1 && s1.trajectory.instruction === 'Correct the Q3 totals' && s1.trajectory.episodes[1].instruction === 'Save the corrected workbook' && s1.trajectory.labels_original.instruction === 'Update the Q3 totals (28)', '[labels] a double click and Enter while saving send one request');
+    await A.locator('.tr-lab-was summary').click();
+    const was = await text('.tr-lab-was');
+    ok(/Checked, edited/.test(await text('#trLabels')) && /Update the Q3 totals \(28\)/.test(was) && /Step 2\s+Save the workbook/.test(was) && !/Open the totals/.test(was), '[labels] it says "Checked, edited"; the AI\'s original text of what changed is one click away');
+    await shot('checked-edited-dark'); await theme('light'); await shot('checked-edited-light'); await theme('dark');
+    const cc = await contrast('#trLabels h3, #trLabels span, #trLabels time, #trLabels dt, #trLabels dd, #trLabels summary, #trLabels .btn, #trScrim .picker-foot .btn');
+    const worstC = Math.min(...Object.values(cc.out).filter((v) => typeof v === 'number'));
+    ok(worstC >= 4.5, `[labels] WCAG AA ≥ 4.5:1 once checked, in all 10 themes (worst ${worstC}: ${JSON.stringify(cc.out)})`);
+    await A.evaluate(() => { delete document.documentElement.dataset.palette; document.documentElement.dataset.theme = 'dark'; });
+
+    // a conflict: another admin saves while this one is typing
+    await A.click('#trNextUnchecked');
+    await A.waitForFunction((t) => TR.open === t, tids[2]);
+    await A.click('#trLabEdit');
+    await A.fill('#trLabTask', 'My version');
+    const saveAs = (p, t, instruction) => p.evaluate(async ([x, ins]) => { const v = await fetch(`/api/admin/training/trajectories/${x}`).then((r) => r.json());
+      return fetch(`/api/admin/training/trajectories/${x}/labels`, { method: 'PUT', headers: { 'X-SP-Viewer': '1' }, body: JSON.stringify({ version: v.version, instruction: ins, episodes: v.trajectory.episodes }) }).then((r) => r.status); }, [t, instruction]);
+    ok(await saveAs(B, tids[2], 'Their version') === 200, '[labels] conflict: the other admin saves first');
+    await A.waitForSelector('#trLabReload', { timeout: 5000 });
+    ok(await A.inputValue('#trLabTask') === 'My version' && /Someone else just checked these labels/.test(await text('#trLabErr')), '[labels] conflict: this tab is told at once (live), the typed text stays');
+    await A.click('#trLabSave');
+    await A.waitForFunction(() => document.activeElement?.id === 'trLabReload');
+    ok(await A.inputValue('#trLabTask') === 'My version' && /nothing was saved/.test(await text('#trLabErr')) && (await stored(tids[2])).trajectory.instruction === 'Their version', '[labels] conflict: saving anyway is refused (409), nothing overwritten; the focus is on Reload');
+    await shot('conflict-dark');
+    await A.keyboard.press('Enter');
+    await A.waitForFunction(() => /Their version/.test(document.querySelector('#trLabels')?.innerText ?? ''));
+    ok(await openTid() === tids[2] && /Checked, edited/.test(await text('#trLabels')) && await focused() === 'trLabTitle', '[labels] conflict: Reload shows the current labels');
+
+    // no suggestion
+    await A.click('#trNextUnchecked');
+    await A.waitForFunction((t) => TR.open === t, tids[3]);
+    ok(/suggested no task/.test(await text('#trLabels')) && await A.locator('#trLabGood').count() === 0, '[labels] no suggestion: it says why; there is nothing to confirm');
+    await shot('no-suggestion-dark');
+    await A.click('#trLabEdit');
+    ok(await A.locator('#trLabels textarea').count() === 1 && await focused() === 'trLabTask', '[labels] no suggestion: the task can be written');
+    await A.click('#trLabCancel');
+    // "next" skips it too, without checking it
+    await A.click('#trNextUnchecked');
+    await A.waitForFunction((t) => TR.open === t, tids[4]);
+    ok(!(await stored(tids[3])).trajectory.labels_checked, '[labels] "Next unchecked" also skips one without checking it');
+
+    // closing: focus goes to the row of the one that was showing
+    await A.keyboard.press('Escape');
+    ok(await A.evaluate((t) => document.activeElement?.closest('tr')?.dataset.tid === t, tids[4]), '[labels] Escape closes it; the focus is on the row of the recording that was showing');
+
+    // purged while it is open: with text typed; and noticed only by the save (no live notice)
+    await show(tids[4]);
+    await A.click('#trLabEdit'); await A.fill('#trLabTask', 'About to go');
+    const purgeAs = (p, t) => p.evaluate((x) => fetch(`/api/admin/training/trajectories/${x}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } }).then((r) => r.status), t);
+    await purgeAs(B, tids[4]);
+    await A.waitForFunction(() => document.querySelector('#trScrim').hidden, null, { timeout: 5000 });
+    ok(/was purged/.test(await A.locator('#toast').textContent()), '[labels] purged while open: the preview closes and says so');
+    await A.waitForFunction((t) => !document.querySelector(`#trRows tr[data-tid="${t}"]`), tids[4]);
+    await show(tids[5]);
+    await A.evaluate(() => { window.__tc = trainingChanged; trainingChanged = () => {}; });
+    await purgeAs(B, tids[5]);
+    await A.click('#trLabGood');
+    await A.waitForFunction(() => document.querySelector('#trScrim').hidden);
+    ok(/purged: its labels weren’t saved/.test(await A.locator('#toast').textContent()), '[labels] purged, noticed at the save (404): it closes and says the labels weren\'t saved');
+    await A.evaluate(() => { trainingChanged = window.__tc; });
+
+    // closed while the save is on its way: it is saved, the next preview is left alone
+    await show(tids[6]);
+    let rel2; const gate2 = new Promise((r) => { rel2 = r; });
+    await A.route(isLabels, async (r) => { await gate2; await r.continue(); });
+    await A.click('#trLabGood');
+    await A.keyboard.press('Escape');
+    await show(tids[7]);
+    rel2(); await checkedRow(tids[6]);
+    await A.unroute(isLabels);
+    ok(await openTid() === tids[7] && /not checked/.test(await text('#trLabels')) && await A.evaluate(() => TR.lab.version) === (await stored(tids[7])).version, '[labels] a slow answer for a closed preview doesn\'t touch the one open now');
+    await A.keyboard.press('Escape');
+
+    // the filter; nothing left to check
+    await A.selectOption('#trChecked', 'yes');
+    await A.click('#trFilters button[type=submit]');
+    await A.waitForFunction(() => document.querySelectorAll('#trRows tr[data-tid]').length === 4);
+    ok((await A.locator('#trRows td[data-label="Labels"]').allInnerTexts()).every((x) => x.trim() === 'Checked') && await text('#trKTraj') === '4', '[labels] filter: Checked');
+    await shot('list-checked-dark');
+    await A.click('#trExport');
+    ok(/labels checked/.test(await text('#trDlgSub')), '[labels] export names the filter');
+    await A.keyboard.press('Escape');
+    await A.selectOption('#trChecked', 'no'); await A.selectOption('#trOutcome', 'abandoned'); await A.selectOption('#trOperator', OP[2]);
+    const day = (await stored(tids[3])).trajectory.started_at.slice(0, 10);
+    await A.fill('#trSince', day); await A.fill('#trUntil', day);
+    await A.click('#trFilters button[type=submit]');
+    await A.waitForFunction((t) => document.querySelectorAll('#trRows tr[data-tid]').length === 1 && document.querySelector('#trRows tr').dataset.tid === t, tids[3]);
+    await show(tids[3]);
+    await A.click('#trLabEdit'); await A.fill('#trLabTask', 'Update the Q3 totals by hand'); await A.click('#trLabSave');
+    await A.waitForSelector('#trLabels .is-checked');
+    await A.waitForFunction(() => !document.querySelector('#trRows tr[data-tid]'));
+    await A.click('#trNextUnchecked');
+    await A.waitForFunction(() => /No other unchecked/.test(document.querySelector('#trNextMsg').textContent));
+    ok(await openTid() === tids[3] && await A.locator('#trNextMsg').getAttribute('role') === 'status', '[labels] nothing left with these filters: it says so and stays');
+    await A.keyboard.press('Escape');
+    ok(await focused() === 'trTitle', '[labels] closing when the row left the list: focus on the view\'s heading');
+    await A.click('#trReset');
+    await A.waitForFunction(() => document.querySelector('#trKTraj').textContent === '28');
+
+    // 390 px: the list, the labels and the edit fit; touch targets reachable
+    await A.setViewportSize({ width: 390, height: 844 });
+    await shot('list-390');
+    await show(tids[7]);
+    const fits = () => A.evaluate(() => { const d = document.querySelector('#trScrim .picker').getBoundingClientRect();
+      return [...document.querySelectorAll('#trLabels *, #trScrim .picker-foot *')].filter((e) => e.getClientRects().length).map((e) => [e, e.getBoundingClientRect()]).filter(([, b]) => b.width && (b.right > d.right + 0.5 || b.left < d.left - 0.5)).map(([e]) => e.id || e.className || e.tagName); });
+    const o1 = await fits(); await shot('suggested-390');
+    await A.click('#trLabEdit'); const o2 = await fits(); await shot('editing-390');
+    await A.fill('#trLabPart0', 'Open the right sheet'); await A.click('#trLabSave');
+    await A.waitForSelector('#trLabels .is-checked'); await A.locator('.tr-lab-was summary').click();
+    const o3 = await fits(); await shot('checked-390');
+    ok(!o1.length && !o2.length && !o3.length, `[labels] 390 px: suggestion, edit and result stay inside the dialog (${[...o1, ...o2, ...o3].join(', ')})`);
+    await A.keyboard.press('Escape');
+    await A.setViewportSize({ width: 1360, height: 900 });
+    // two more recordings, so that what follows still counts 30
+    for (const k of [0, 1]) {
+      const session = `2026-12-02_09-0${k}-00`, start = now - (4 - k) * 3600_000;
+      await app.training.begin({ session, startedAt: iso(start), sub: SUBS[k], holdingGroups: [] });
+      const ids = [];
+      for (let j = 0; j < 3; j++) { const id = ++obs; ids.push(id); await app.training.frame({ session, id, time: iso(start + (j + 1) * 2000), buf: IMGS[j], ocr: [] }); }
+      for (const [j, a] of [{ type: 'click', target: 'Totals', point: [250, 750] }, { type: 'hotkey', keys: ['Ctrl', 'S'] }].entries()) {
+        await app.training.look(session, { time: iso(start + 4500 + j * 2000), before: { obs: ids[j] }, after: { obs: ids[j + 1] }, look: validateLook({ app: 'Excel', window: 'Q3.xlsx', actions: [a] }), context: { app: 'Excel', window: 'Q3.xlsx', url: null } });
+      }
+      await app.training.finalize(session, { endedAt: iso(start + 8000), ai: null });
+    }
+    await app.training.settled();
+    await A.click('#trReset');
+    await A.waitForFunction(() => document.querySelector('#trKTraj').textContent === '30');
+  }
+
   // ---- export chat: the download is a gzip JSONL of chat lines
   await A.click('#trExport');
   await A.waitForSelector('#trScrim:not([hidden]) #trExportGo');
@@ -365,7 +592,7 @@ try {
       card: row.getBoundingClientRect().width, stacked: new Set(cells.slice(0, 6).map((td) => Math.round(td.getBoundingClientRect().left))).size === 1 };
   });
   ok(nar.scroll <= nar.vw && nar.nOver === 0, `[U1] 390 px: no part of the Training data view runs past the screen (page ${nar.scroll}/${nar.vw} px wide; ${nar.nOver} over: ${nar.over.join(', ')})`);
-  ok(nar.rows >= 2 && nar.perRow >= 2 && nar.perRow <= 3, `[U1] 390 px: the five tiles wrap into a ${nar.perRow}-column grid (${nar.rows} rows)`);
+  ok(nar.rows >= 2 && nar.perRow >= 2 && nar.perRow <= 3, `[U1] 390 px: the six tiles wrap into a ${nar.perRow}-column grid (${nar.rows} rows)`);
   ok(nar.stacked && nar.thead === 'absolute' && nar.labels.slice(0, 6).join('|') === 'Started|Duration|Operator|Steps|Outcome|Instruction' && nar.card <= nar.vw,
     `[U1] 390 px: each trajectory is a card of label: value lines (${nar.labels.join(', ')}); the column headers stay for screen readers only`);
   const mRow = A.locator('#trRows tr[data-tid]').first();

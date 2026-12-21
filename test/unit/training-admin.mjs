@@ -1,7 +1,8 @@
 // Training data admin (web/training-admin.mjs, /api/admin/training/*): config, access matrix, summary / list / cursor,
 // preview + frame, raw and chat exports (streamed, bounded memory, byte cap, resumable), identity export, purges
 // (SQLite + training images + object storage), audit lines, rate limit, CSRF, live push to training admins only,
-// and the retention hook while training is off.
+// the retention hook while training is off, and the check of the AI-suggested labels (PUT .../labels: access, validation,
+// versions, races with purge and retention, re-upload, filters, exports, audit).
 //   node test/unit/training-admin.mjs
 // Prints PASS/FAIL lines (counted by test/run.mjs); exit code 1 if anything failed.
 // Every key, token and credential here is a throwaway value generated at run time.
@@ -15,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { validateLook, ACTION_TYPES } from '../../web/vision.mjs';
-import { pseudonym, trajectoryId, readTrajectory, buildTrajectory, gzipTrajectory, createTrainingPipeline } from '../../web/trajectory.mjs';
+import { pseudonym, trajectoryId, readTrajectory, buildTrajectory, gzipTrajectory, createTrainingPipeline, applyLabels, headerMeta } from '../../web/trajectory.mjs';
 import { loadConfig, ConfigError, isTrainingAdmin, isTrainingIdentity, holdingGroupsOf } from '../../web/config.mjs';
 import { createS3Store } from '../../web/s3-store.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
@@ -108,7 +109,7 @@ const STEP_ACTIONS = [
   { type: 'key', keys: ['Enter'] },
 ];
 let obsSeq = 0;
-async function seedTrajectory(P, { session, sub, name = null, groups = [], startMs, nFrames = 3, img, outcome = 'done', instruction = 'Send the weekly report' }) {
+async function seedTrajectory(P, { session, sub, name = null, groups = [], startMs, nFrames = 3, img, outcome = 'done', instruction = 'Send the weekly report', episodes = [] }) {
   await P.begin({ session, startedAt: iso(startMs), sub, name, holdingGroups: groups });
   const ids = [];
   for (let i = 0; i < nFrames; i++) {
@@ -123,7 +124,7 @@ async function seedTrajectory(P, { session, sub, name = null, groups = [], start
     await P.look(session, { time: iso(startMs + (i + 1) * 2000 + 500), before: ob(i - 1), after: ob(i),
       look: validateLook({ app: 'Outlook', window: 'Inbox', actions: [STEP_ACTIONS[(i - 1) % STEP_ACTIONS.length]], confidence: 0.8 }), context: ctx });
   }
-  return P.finalize(session, { endedAt: iso(startMs + (nFrames + 1) * 2000), ai: { json: async () => ({ instruction, episodes: [], outcome }) } });
+  return P.finalize(session, { endedAt: iso(startMs + (nFrames + 1) * 2000), ai: { json: async () => ({ instruction, episodes, outcome }) } });
 }
 
 try {
@@ -889,6 +890,285 @@ try {
       'two-sided: raw export: incoming present and redacted, the token never');
     ok(chat.status === 200 && !chat.text.includes(TOK) && /Received since the last action:\n- Bob Smith → operator: the deploy key is \[redacted:/.test(chatText)
       && /Background \(seen, not aimed at the operator\): A wiki page listing \[redacted/.test(chatText), `two-sided: chat export: received and background lines in the user turn, redacted (${chatText.slice(0, 260).replace(/\n/g, ' | ')})`);
+    await app.shutdown('test');
+  }
+  // ====================================================================== (l) the check of the AI-suggested labels: the API
+  {
+    const logs = capture();
+    const dir = fs.mkdtempSync(path.join(TMP, 'labels-'));
+    const env = async () => loadConfig({ AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'debug', AI_VISION: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins',
+      TRAINING_ADMIN_GROUPS: 'al-training-admins', TRAINING_IDENTITY_GROUPS: 'al-training-identity', TRAINING_PSEUDONYM_KEY: PSEUDO_KEY.toString('base64'), ...S3_ENV });
+    const cfg = await env();
+    const app = await startServer(cfg, { log: logs, drainDelayMs: 0 });
+    cleanups.push(() => app.shutdown('test').catch(() => {}));
+    const port = app.port, s3 = createS3Store(cfg, { log: silent, sleep: async () => {} });
+    const as = (sub, groups) => ({ host: `localhost:${port}`, 'x-forwarded-user': sub, 'x-forwarded-groups': groups });
+    const TRAINER = as('tara@corp.example', 'al-users,al-training-admins'), TRAINER2 = as('tom@corp.example', 'al-users,al-training-admins');
+    const IDENTITY = as('ivan@corp.example', 'al-users,al-training-admins,al-training-identity');
+    const now = Date.now(), img = (i) => jpeg(64, 48, i + 11);
+    const EPS = [{ start_step: 0, end_step: 0, instruction: 'Open a mail' }, { start_step: 1, end_step: 2, instruction: 'Write and send it' }];
+    const names = ['S-lab-0', 'S-lab-1', 'S-lab-2', 'S-lab-3'];
+    for (const [i, session] of names.entries()) await seedTrajectory(app.training, { session, sub: i % 2 ? 'bob@corp.example' : 'alice@corp.example', name: 'Alice Example', startMs: now - (9 - i) * DAY, nFrames: 4, img, episodes: i === 3 ? [] : EPS, instruction: i === 3 ? null : 'Send the weekly report' });
+    await app.training.settled();
+    const tid = (session) => trajectoryId(PSEUDO_KEY, session), T0 = tid(names[0]);
+    const url = (t) => `${PREFIX}/trajectories/${t}/labels`;
+    const put = (t, body, h = TRAINER, { method = 'PUT', headers = {} } = {}) => call(port, url(t), { method, headers: { ...h, 'x-sp-viewer': '1', 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+    const view = async (t) => (await call(port, `${PREFIX}/trajectories/${t}`, { headers: TRAINER })).j;
+    const bodyOf = (v, over = {}) => ({ version: v.version, instruction: v.trajectory.instruction, episodes: v.trajectory.episodes, ...over });
+    const uploadedOf = async (t) => { const b = await s3.getTraining('trajectory', t); return b ? readTrajectory(b) : null; };
+    const v0 = await view(T0);
+    ok(Number.isSafeInteger(v0.version) && v0.version > 0 && v0.trajectory.episodes.length === 2 && !('labels_checked' in v0.trajectory), `labels: the preview answers the stored version (${v0.version}) and the suggested labels`);
+
+    // ---- access
+    const unknown = await call(port, '/api/no-such-route', { method: 'PUT', headers: { ...as('o', 'al-users'), 'x-sp-viewer': '1' }, body: '{}' });
+    for (const [who, h] of [['a user', as('olivia@corp.example', 'al-users,al-holding-alpha')], ['an OIDC admin only', as('sam@corp.example', 'al-users,al-admins')], ['an identity-group member only', as('iris@corp.example', 'al-users,al-training-identity')]]) {
+      const r = await put(T0, bodyOf(v0), h);
+      ok(r.status === 404 && r.text === unknown.text && unknown.status === 404, `labels access: ${who} gets the plain 404`);
+    }
+    const noHdr = await put(T0, bodyOf(v0), TRAINER, { headers: { 'x-sp-viewer': undefined } });
+    const cross = await Promise.all(['cross-site', 'same-site', null].map((x) => put(T0, bodyOf(v0), TRAINER, { headers: { 'sec-fetch-site': x } })));
+    ok(noHdr.status === 403 && cross.every((r) => r.status === 403) && (await view(T0)).version === v0.version, 'labels access: no viewer header, another site or no Sec-Fetch-Site → 403, nothing written');
+    const post = await put(T0, bodyOf(v0), TRAINER, { method: 'POST' });
+    ok(post.status === 405 && post.headers.get('allow') === 'PUT', 'labels: another method → 405 Allow: PUT');
+
+    // ---- validation: strict, and nothing is written
+    const E = v0.trajectory.episodes, L300 = 'x'.repeat(300);
+    const bads = [null, [], 'text', {}, { instruction: 'x', episodes: E }, bodyOf(v0, { version: '1' }), bodyOf(v0, { version: -1 }), bodyOf(v0, { version: 1.5 }), bodyOf(v0, { extra: 1 }), bodyOf(v0, { outcome: 'done' }),
+      bodyOf(v0, { instruction: '' }), bodyOf(v0, { instruction: '   ' }), bodyOf(v0, { instruction: null }), bodyOf(v0, { instruction: 7 }), bodyOf(v0, { instruction: `${L300}x` }), bodyOf(v0, { instruction: 'a\u0000b' }), bodyOf(v0, { instruction: 'a\u001b[31mb' }),
+      bodyOf(v0, { episodes: null }), bodyOf(v0, { episodes: undefined }), bodyOf(v0, { episodes: [] }), bodyOf(v0, { episodes: [E[0]] }), bodyOf(v0, { episodes: [...E, E[0]] }), bodyOf(v0, { episodes: [E[0], { ...E[1], end_step: 1 }] }),
+      bodyOf(v0, { episodes: [E[0], { ...E[1], outcome: 'x' }] }), bodyOf(v0, { episodes: [E[0], { ...E[1], instruction: '' }] }), bodyOf(v0, { episodes: [E[0], { ...E[1], instruction: `${L300}x` }] }), bodyOf(v0, { episodes: [E[0], null] }),
+      bodyOf(v0, { episodes: [E[0], { ...E[1], start_step: '1' }] }), bodyOf(v0, { episodes: Array.from({ length: 51 }, () => E[0]) }), '{"version":', `{"version":${v0.version},"instruction":"x","episodes":[],"__proto__":{"a":1}}`];
+    const badR = [];
+    for (const b of bads) badR.push(await put(T0, b));
+    ok(badR.every((r) => r.status === 400 && typeof r.j?.error === 'string'), `labels: ${bads.length} malformed bodies → 400 (${badR.map((r, i) => (r.status === 400 ? '' : `#${i}:${r.status}`)).filter(Boolean).join(' ')})`);
+    ok(!badR.some((r) => r.text.includes('Open a mail') || r.text.includes(L300)), 'labels: an error never echoes a label');
+    const t1 = Date.now();
+    const huge = await put(T0, bodyOf(v0, { instruction: 'a '.repeat(512 * 1024) })).catch((e) => ({ status: `error ${e.cause?.code ?? e.message}` }));
+    ok(huge.status === 413 && Date.now() - t1 < 2000, `labels: a 1 MB body → 413 (${huge.status}, ${Date.now() - t1} ms)`);
+    ok((await put(`ts-${'0'.repeat(24)}`, bodyOf(v0))).status === 404 && (await put('not-an-id', bodyOf(v0))).status === 404 && (await call(port, `${url(T0)}?x=1`, { method: 'PUT', headers: { ...TRAINER, 'x-sp-viewer': '1' }, body: '{}' })).status === 400, 'labels: an unknown or malformed id → 404; a query parameter → 400');
+    const vS = await view(T0);
+    ok(vS.version === v0.version && JSON.stringify(vS.trajectory) === JSON.stringify(v0.trajectory), 'labels: nothing was written by any of them');
+
+    // ---- "looks good", an edit, redaction, a stale version
+    const cur0 = (await call(port, `${PREFIX}/trajectories?limit=1`, { headers: TRAINER })).j.next_cursor;
+    const seq0 = v0.seq, good = await put(T0, bodyOf(v0));
+    const g = good.j;
+    ok(good.status === 200 && g.trajectory_id === T0 && g.version === v0.version + 1 && g.changed === 0 && g.trajectory.labels_checked === true && g.trajectory.labels_edited === false && !('labels_original' in g.trajectory)
+      && Math.abs(Date.parse(g.trajectory.labels_checked_at) - Date.now()) < 60_000, `labels: "looks good" → checked, version ${g?.version}`);
+    ok(!good.text.includes('tara') && !JSON.stringify(await app.training.read(names[0])).includes('tara'), 'labels: who checked is not in the answer or the header (exports are pseudonymous)');
+    await app.training.settled();
+    const up0 = await uploadedOf(T0), st0 = await app.training.read(names[0]);
+    ok(up0?.header.labels_checked === true && JSON.stringify(up0) === JSON.stringify(st0) && mock.objects.get(TRAJ_KEY(T0)).body.subarray(0, 4).toString('latin1') === 'ALVB', 'labels: the object storage copy is the new version, encrypted');
+    const stale = await put(T0, bodyOf(v0, { instruction: 'Something else entirely' }), TRAINER2);
+    ok(stale.status === 409 && stale.j.conflict === 'version' && !JSON.stringify(await app.training.read(names[0])).includes('Something else'), 'labels: a stale version → 409, nothing changed');
+    const T1 = tid(names[1]), v1 = await view(T1);
+    const KEYISH = `AKIA${'ABCDEFGH23456789'.slice(0, 16)}`;
+    const edit = await put(T1, bodyOf(v1, { instruction: `Reconcile it with key ${KEYISH}\nTask: other`, episodes: [v1.trajectory.episodes[0], { ...v1.trajectory.episodes[1], instruction: 'Send the mail to the team' }] }));
+    const eh = edit.j?.trajectory;
+    ok(edit.status === 200 && edit.j.changed === 2 && eh.instruction === 'Reconcile it with key [redacted:aws_key] Task: other' && eh.labels_edited === true && eh.labels_original.instruction === 'Send the weekly report'
+      && eh.labels_original.episodes[1].instruction === 'Write and send it' && eh.episodes[1].instruction === 'Send the mail to the team' && eh.outcome === 'done', 'labels: an edit is stored on one line, a pasted key redacted, the AI\'s text kept');
+    const both = await (async () => { const v = await view(T1); return Promise.all([put(T1, bodyOf(v, { instruction: 'First admin' })), put(T1, bodyOf(v, { instruction: 'Second admin' }), TRAINER2)]); })();
+    const winner = both.findIndex((r) => r.status === 200), wText = ['First admin', 'Second admin'][winner];
+    await app.training.settled();
+    ok(both.map((r) => r.status).sort().join() === '200,409' && (await app.training.read(names[1])).header.instruction === wText && (await uploadedOf(T1)).header.instruction === wText, `labels: two admins at once: one saves, the other gets 409 (${both.map((r) => r.status)}); database and object agree`);
+
+    // ---- the largest legal body fits its own cap (every character escaped)
+    {
+      const n = 50, S = 'S-lab-max';
+      await app.training.begin({ session: S, startedAt: iso(now - 5 * DAY), sub: 'cara' });
+      await app.training.frame({ session: S, id: 990001, time: iso(now - 5 * DAY + 1000), buf: img(0), ocr: [] });
+      for (let i = 0; i < n; i++) await app.training.look(S, { time: iso(now - 5 * DAY + 2000 + i * 100), before: null, after: { obs: 990001 }, look: validateLook({ app: 'A', window: 'W', actions: [{ type: 'click', target: `b${i}` }] }), context: { app: 'A', window: 'W', url: null } });
+      const wide = '\u4e2d'.repeat(300);
+      await app.training.finalize(S, { endedAt: iso(now - 5 * DAY + 9000), ai: { json: async () => ({ instruction: 'one', episodes: Array.from({ length: n }, (_, i) => ({ start_step: i, end_step: i, instruction: `part ${i}` })), outcome: 'done' }) } });
+      const v = await view(tid(S));
+      const body = JSON.stringify(bodyOf(v, { instruction: wide, episodes: v.trajectory.episodes.map((e) => ({ ...e, instruction: wide })) })).replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+      const r = await put(tid(S), body);
+      ok(v.trajectory.episodes.length === 50 && body.length > 90_000 && r.status === 200 && r.j.changed === 51 && r.j.trajectory.episodes[49].instruction === wide, `labels: the largest legal body (${body.length} bytes: 50 parts, every character escaped) is accepted (${r.status})`);
+      await call(port, `${PREFIX}/trajectories/${tid(S)}`, { method: 'DELETE', headers: { ...TRAINER, 'x-sp-viewer': '1' } });
+    }
+
+    // ---- filters, list, summary
+    const list = async (q = '') => (await call(port, `${PREFIX}/trajectories?${q}`, { headers: TRAINER })).j;
+    const lAll = await list(), lYes = await list('checked=yes'), lNo = await list('checked=no');
+    ok(lAll.trajectories.map((x) => x.labels_checked).join() === 'false,false,true,true' && lYes.trajectories.map((x) => x.trajectory_id).join() === [T1, T0].join() && lYes.total === 2 && lNo.trajectories.length === 2 && lNo.trajectories.every((x) => x.labels_checked === false),
+      'labels: list rows say whether they were checked; checked=yes|no filters');
+    ok(lAll.trajectories.find((x) => x.trajectory_id === T1).instruction === wText, 'labels: the list shows the corrected instruction');
+    const sAll = (await call(port, `${PREFIX}/summary`, { headers: TRAINER })).j, sNo = (await call(port, `${PREFIX}/summary?checked=no`, { headers: TRAINER })).j;
+    ok(sAll.totals.labels_checked === 2 && sAll.totals.trajectories === 4 && sNo.totals.trajectories === 2 && sNo.totals.labels_checked === 0 && sNo.filters.checked === 'no', 'labels: the summary counts checked ones and takes the filter');
+    for (const q of ['summary?checked=maybe', 'trajectories?checked=1', 'export?checked=yes&checked=no']) ok((await call(port, `${PREFIX}/${q}`, { headers: TRAINER })).status === 400, `labels: ${q} → 400`);
+
+    // ---- done_seq: cursors from before the checks still work
+    const vAfter = await view(T0);
+    ok(vAfter.seq === seq0 && (await list(`cursor=${cur0}`)).trajectories.map((x) => x.trajectory_id).join() === [names[2], names[1], names[0]].map(tid).join(), 'labels: done_seq stays, so a list or export cursor from before still points at the same place');
+    const ex1 = await exportOf(port, `format=raw&cursor=${seq0}`, TRAINER);
+    ok(ex1.records.filter((r) => r.record === 'header').map((r) => r.trajectory_id).join() === names.slice(1).map(tid).join(), 'labels: an export resumed from an old cursor gives the later ones, once each');
+
+    // ---- exports
+    const raw = await exportOf(port, 'format=raw&checked=yes', TRAINER), chat = await exportOf(port, 'format=chat&checked=yes', TRAINER), chatNo = await exportOf(port, 'format=chat&checked=no', TRAINER);
+    const heads = raw.records.filter((r) => r.record === 'header');
+    ok(heads.length === 2 && heads.every((x) => x.labels_checked === true && typeof x.labels_checked_at === 'string') && heads.find((x) => x.trajectory_id === T1).labels_original.instruction === 'Send the weekly report', 'labels: raw export carries the new header fields; the filter applies');
+    const taskOf = (l) => /^Task: (.*)$/m.exec(l.messages[1].content[0].text)[1];
+    ok(chat.records.filter((l) => l.metadata.trajectory_id === T1).map(taskOf).join('|') === 'Open a mail|Send the mail to the team|Send the mail to the team' && !chat.text.includes('labels_original') && chatNo.records.every((l) => [tid(names[2]), tid(names[3])].includes(l.metadata.trajectory_id)),
+      'labels: chat export uses the corrected part text as the task');
+    const dry = await call(port, `${PREFIX}/export?format=raw&checked=yes&dry_run=1`, { headers: TRAINER });
+    ok(dry.j?.trajectories === 2, 'labels: the export estimate takes the filter');
+    ok(![raw.text, chat.text].some((x) => /tara|tom@|ivan/.test(x)), 'labels: no export names who checked');
+
+    // ---- no suggestion: an admin may write the task; the header says the AI had none
+    const T3 = tid(names[3]), v3 = await view(T3);
+    const refuse = await put(T3, bodyOf(v3)), wrote = await put(T3, bodyOf(v3, { instruction: 'Send the weekly report' }), IDENTITY);
+    ok(v3.trajectory.instruction === null && refuse.status === 400 && wrote.status === 200 && wrote.j.trajectory.labels_original.instruction === null && wrote.j.trajectory.labels_edited === true && wrote.j.trajectory.instruction_source === null, 'labels: no suggestion can\'t be confirmed as is (400); a written task is stored with the original null');
+
+    // ---- a recording still open
+    await app.training.begin({ session: 'S-lab-open', startedAt: iso(now), sub: 'alice@corp.example' });
+    const open = await put(tid('S-lab-open'), { version: 0, instruction: 'x', episodes: [] });
+    ok(open.status === 409 && open.j.conflict === 'recording' && app.training.framesOf('S-lab-open').length === 0 && !(await app.training.read('S-lab-open')), 'labels: a trajectory still recording is refused (409)');
+    await app.training.purge(['S-lab-open']);
+
+    // ---- re-upload: a failed one is retried at the next sweep, also after a restart with training off
+    const T2 = tid(names[2]), v2 = await view(T2);
+    mock.hooks.before = (e) => (e.method === 'PUT' && e.path.includes('/training/trajectories/') ? 503 : undefined);
+    const off = await put(T2, bodyOf(v2, { instruction: 'Corrected while storage was down' }));
+    ok(off.status === 200, 'labels: saving doesn\'t wait for object storage (it is down: still 200)');
+    await app.training.settled();
+    ok((await uploadedOf(T2)).header.instruction === 'Send the weekly report' && (await app.training.read(names[2])).header.instruction === 'Corrected while storage was down', 'labels: with object storage down the old copy is still there; the change is safe in SQLite');
+    mock.hooks.before = null;
+    await app.retention.sweep();
+    ok((await uploadedOf(T2)).header.instruction === 'Corrected while storage was down', 'labels: the next sweep uploads it');
+
+    // ---- purge while saving, over the API
+    const vp = await view(T2);
+    const [sp, dp] = await Promise.all([put(T2, bodyOf(vp, { instruction: 'Too late' })), call(port, `${PREFIX}/trajectories/${T2}`, { method: 'DELETE', headers: { ...TRAINER2, 'x-sp-viewer': '1' } })]);
+    await app.training.settled();
+    ok([200, 404].includes(sp.status) && dp.status === 200 && !(await app.training.read(names[2])) && !mock.objects.has(TRAJ_KEY(T2)), `labels: purged while saving: the row and the object stay gone (save ${sp.status})`);
+    ok((await put(T2, bodyOf(vp))).status === 404, 'labels: a purged trajectory → 404');
+
+    // ---- live, audit, logs
+    const sT = await stream(port, TRAINER2), sU = await stream(port, as('olivia@corp.example', 'al-users'));
+    await put(T0, bodyOf(await view(T0)));
+    ok(await until(() => sT.text.includes('labels_checked')), 'live: a check reaches the other training admins');
+    const ev = JSON.parse(sT.text.split('\n').find((l) => l.startsWith('data: ') && l.includes('labels_checked')).slice(6));
+    ok(ev.action === 'labels_checked' && ev.checked?.id === T0 && Number.isSafeInteger(ev.checked.version) && !('trajectories' in ev) && !sU.text.includes('training.changed'), `live: the id and version only, not as a purge (${JSON.stringify(ev)}); never to others`);
+    sT.close(); sU.close();
+    const au = logs.audits('training.labels_checked');
+    ok(au.some((a) => a.actor === 'tara@corp.example' && a.trajectory === T0 && a.changed === false && a.counts.changed === 0 && a.counts.labels === 3 && a.requestId && a.identity === false)
+      && au.some((a) => a.trajectory === T1 && a.changed === true && a.counts.changed === 2 && a.edited === true) && au.some((a) => a.refused === 'version' && a.actor === 'tom@corp.example') && au.some((a) => a.refused === 'recording'),
+      `audit: training.labels_checked with the actor, the id and counts (${au.length} lines)`);
+    const LABELS = /weekly report|Open a mail|Write and send|Send the mail|Reconcile it|First admin|Second admin|storage was down|Something else|Too late|AKIA/;
+    ok(!logs.lines.some((l) => LABELS.test(JSON.stringify(l))), 'audit and logs: no label text in any line');
+    await app.shutdown('test');
+  }
+
+  // ====================================================================== (m) labels: races inside the pipeline (each made to happen)
+  {
+    const real = createS3Store(loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'lrace-s3-')), ...S3_ENV }), { log: silent, sleep: async () => {} });
+    const ctl = { gate: null, held: 0 };
+    const s3 = { ...real, async putTraining(kind, id, body) { if (kind === 'trajectory' && ctl.gate) { const g = ctl.gate; ctl.gate = null; ctl.held++; await g.promise; } return real.putTraining(kind, id, body); } };
+    const db = openDb(path.join(fs.mkdtempSync(path.join(TMP, 'lrace-')), 'activity-log.db'), {});
+    // runs once, right after the next read of a stored trajectory: what another request does while this one works on it
+    let onRead = null;
+    const hooked = { ...db, training: { ...db.training, trajectory(session) { const r = db.training.trajectory(session); if (onRead) { const f = onRead; onRead = null; f(); } return r; } } };
+    const P = createTrainingPipeline({ db: hooked, s3, training: { enabled: true, captureFrames: true }, pseudonymKey: PSEUDO_KEY, region: 'local', appVersion: '0.1.0', log: silent });
+    const seed = async (session, days) => { await seedTrajectory(P, { session, sub: 'rita', startMs: Date.now() - days * DAY, img: () => jpeg(16, 16, 3), episodes: [{ start_step: 0, end_step: 1, instruction: 'Part one' }] }); await P.settled(); };
+    const TID = (s) => trajectoryId(PSEUDO_KEY, s), object = async (s) => { const b = await real.getTraining('trajectory', TID(s)); return b ? readTrajectory(b) : null; };
+    const L = (instruction) => ({ instruction, episodes: [{ start_step: 0, end_step: 1, instruction: 'Part one' }] });
+    const old = { cutoffIso: iso(Date.now() - 700 * DAY), framesCutoffIso: iso(Date.now() - 100 * DAY) };
+
+    await seed('L-purge', 3);
+    onRead = () => { void P.purge(['L-purge']); };
+    const r1 = await P.checkLabels('L-purge', { version: db.training.meta('L-purge').version, ...L('late') });
+    await P.settled(); await sleep(50);
+    ok(r1.state === 'gone' && !db.training.meta('L-purge') && !mock.objects.has(TRAJ_KEY(TID('L-purge'))), 'race: purged between the read and the write: nothing is written back');
+
+    // purged while the re-upload is in flight: the object goes again
+    await seed('L-purge2', 3);
+    ctl.gate = Promise.withResolvers(); const g2 = ctl.gate;
+    const r2 = await P.checkLabels('L-purge2', { version: db.training.meta('L-purge2').version, ...L('uploading') });
+    await until(() => ctl.held === 1);
+    const pg = P.purge(['L-purge2']);
+    g2.resolve(); await pg; await P.settled();
+    ok(r2.state === 'saved' && !mock.objects.has(TRAJ_KEY(TID('L-purge2'))), 'race: purged while the re-upload is in flight: no object is left');
+
+    // retention first: the frames' pruning bumps the version between the admin's read and write → stale, nothing lost
+    await seed('L-ret', 200);
+    let sweep = null;
+    onRead = () => { sweep = P.sweep(old); };
+    const r3 = await P.checkLabels('L-ret', { version: db.training.meta('L-ret').version, ...L('Checked during pruning') });
+    await sweep; await P.settled();
+    const s3a = await P.read('L-ret');
+    ok(['stale', 'saved'].includes(r3.state) && s3a.frames.every((f) => f.image === null) && (s3a.header.labels_checked === true) === (r3.state === 'saved') && JSON.stringify(await object('L-ret')) === JSON.stringify(s3a),
+      `race: retention prunes while an admin saves (${r3.state}): images are gone, the labels are kept exactly when the save said so, object and database agree`);
+
+    // the other way round: the admin's save lands between retention's read and its write: retention must not undo it
+    await seed('L-ret2', 200);
+    const m = db.training.meta('L-ret2'), a = applyLabels(await readTrajectory(db.training.trajectory('L-ret2').gz), L('Saved meanwhile'), iso(Date.now())), gz = await gzipTrajectory(a.trajectory);
+    onRead = () => { db.training.store('L-ret2', { gz, endedAt: a.trajectory.header.ended_at, steps: a.trajectory.header.steps, trajectoryId: TID('L-ret2'), meta: headerMeta(a.trajectory), ifVersion: m.version }); };
+    await P.sweep(old); await P.settled();
+    const s4 = await P.read('L-ret2');
+    ok(s4.header.instruction === 'Saved meanwhile' && s4.header.labels_checked === true && s4.frames.every((f) => f.image === null) && db.training.meta('L-ret2').frames_pruned === 1 && (await object('L-ret2')).header.instruction === 'Saved meanwhile',
+      'race: an admin\'s save between retention\'s read and write is kept, and the images are pruned');
+
+    // an older upload that is slow can't end up over a newer version
+    await seed('L-order', 3);
+    ctl.held = 0; ctl.gate = Promise.withResolvers(); const g5 = ctl.gate;
+    const a5 = await P.checkLabels('L-order', { version: db.training.meta('L-order').version, ...L('Older') });
+    await until(() => ctl.held === 1);
+    const b5 = await P.checkLabels('L-order', { version: a5.version, ...L('Newer') });
+    await sleep(50); g5.resolve(); await P.settled();
+    ok(b5.state === 'saved' && (await object('L-order')).header.instruction === 'Newer' && db.training.meta('L-order').uploaded === 1, 'race: two saves in a row: the slow older upload never replaces the newer one');
+
+    // expired (whole trajectory) while saving
+    await seed('L-exp', 800);
+    onRead = () => { sweep = P.sweep(old); };
+    const r6 = await P.checkLabels('L-exp', { version: db.training.meta('L-exp').version, ...L('expired') });
+    await sweep; await P.settled();
+    ok(['gone', 'saved', 'stale'].includes(r6.state) && !db.training.meta('L-exp') && !mock.objects.has(TRAJ_KEY(TID('L-exp'))), `race: retention removes the trajectory while an admin saves (${r6.state}): it stays gone`);
+    // backfill of old rows (setHeader) never overwrites a newer store's facts
+    await seed('L-fill', 3);
+    db.training.setHeader('L-fill', { outcome: 'unknown', instruction: 'older', rawBytes: 1 }, Buffer.alloc(1));
+    ok(db.training.admin.byTid(TID('L-fill')).instruction === 'Send the weekly report', 'race: filling in header facts leaves a row that already has them alone');
+    db.close();
+
+    // training turned off: a failed re-upload is still retried by the sweep
+    const db2 = openDb(path.join(fs.mkdtempSync(path.join(TMP, 'loff-')), 'activity-log.db'), {});
+    const on = createTrainingPipeline({ db: db2, s3: real, training: { enabled: true, captureFrames: true }, pseudonymKey: PSEUDO_KEY, region: 'local', appVersion: '0.1.0', log: silent });
+    await seedTrajectory(on, { session: 'L-off', sub: 'rita', startMs: Date.now() - DAY, img: () => jpeg(16, 16, 3), episodes: [] });
+    await on.settled();
+    let down = true;
+    const offP = createTrainingPipeline({ db: db2, s3: { ...real, putTraining: (...x) => (down ? Promise.reject(new Error('down')) : real.putTraining(...x)) }, training: { enabled: false }, pseudonymKey: PSEUDO_KEY, region: 'local', appVersion: '0.1.0', log: silent });
+    await offP.checkLabels('L-off', { version: db2.training.meta('L-off').version, instruction: 'Checked with training off', episodes: [] });
+    await offP.settled(); down = false;
+    await offP.sweep(old);
+    ok((await object('L-off')).header.instruction === 'Checked with training off', 'labels: with TRAINING_ENABLED=0 a failed re-upload is retried by the sweep too');
+    db2.close();
+  }
+
+  // ====================================================================== (n) labels: rows and columns from before
+  {
+    const dir = fs.mkdtempSync(path.join(TMP, 'lab-old-')), file = path.join(dir, 'activity-log.db');
+    const db = openDb(file, {});
+    const P = createTrainingPipeline({ db, s3: null, training: { enabled: true, captureFrames: true }, pseudonymKey: db.training.localKey(), region: 'local', appVersion: '0.1.0', log: silent });
+    await seedTrajectory(P, { session: 'S-old-lab', sub: 'local', startMs: Date.now() - DAY, img: () => jpeg(16, 16, 1) });
+    await P.settled(); db.close();
+    const { DatabaseSync } = await import('node:sqlite');
+    const raw = new DatabaseSync(file);
+    raw.exec('ALTER TABLE training_trajectories DROP COLUMN labels_checked');
+    raw.close();
+    const app = await startServer(loadConfig({ AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', AI_VISION: '0', TRAINING_ADMIN_LOCAL: '1' }), { log: silent, drainDelayMs: 0 });
+    cleanups.push(() => app.shutdown('test').catch(() => {}));
+    const H = { host: `localhost:${app.port}` };
+    const l = (await call(app.port, `${PREFIX}/trajectories?checked=no`, { headers: H })).j;
+    const t = l.trajectories[0]?.trajectory_id, v = (await call(app.port, `${PREFIX}/trajectories/${t}`, { headers: H })).j;
+    const r = await call(app.port, `${PREFIX}/trajectories/${t}/labels`, { method: 'PUT', headers: { ...H, 'x-sp-viewer': '1' }, body: JSON.stringify({ version: v.version, instruction: v.trajectory.instruction, episodes: v.trajectory.episodes }) });
+    ok(l.trajectories.length === 1 && l.trajectories[0].labels_checked === false && r.status === 200 && (await call(app.port, `${PREFIX}/summary`, { headers: H })).j.totals.labels_checked === 1, 'labels: a trajectory from before the column existed counts as not checked and can be checked');
+    // what the model wrote may hold a control character: "looks good" still works
+    await seedTrajectory(app.training, { session: 'S-odd-lab', sub: 'local', startMs: Date.now() - DAY / 2, img: () => jpeg(16, 16, 2), instruction: 'Send\u0001 the report' });
+    const o = (await call(app.port, `${PREFIX}/trajectories?checked=no`, { headers: H })).j.trajectories[0];
+    const ov = (await call(app.port, `${PREFIX}/trajectories/${o.trajectory_id}`, { headers: H })).j;
+    const save = (instruction) => call(app.port, `${PREFIX}/trajectories/${o.trajectory_id}/labels`, { method: 'PUT', headers: { ...H, 'x-sp-viewer': '1' }, body: JSON.stringify({ version: ov.version, instruction, episodes: [] }) });
+    const refused = await save('Send\u0001 it'), good = await save(ov.trajectory.instruction);
+    ok(ov.trajectory.instruction === 'Send\u0001 the report' && refused.status === 400 && good.status === 200 && good.j.changed === 0, `labels: a suggestion with a control character can be confirmed; a new text with one → 400 (${refused.status}, ${good.status})`);
     await app.shutdown('test');
   }
 } catch (e) {

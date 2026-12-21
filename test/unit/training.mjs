@@ -8,6 +8,7 @@
 // (d) web/config.mjs: TRAINING_ENABLED / TRAINING_CAPTURE_FRAMES / TRAINING_PSEUDONYM_KEY;
 // (e) the trajectory builder: before/after pairs, dt/dwell, idle wait steps, schema fields, JSONL + gzip, pseudonyms,
 //     the stop-time inference (validated);
+// (e2) the training admin's check of the AI-suggested labels: additive header fields, the AI's original text, ranges fixed;
 // (f) the training pipeline over SQLite + a mock S3 (encrypted into the `training` virtual bucket): survives the
 //     session's delete, inference with a stub AI / no AI / a failing AI, retention of trajectories and frames, recovery;
 // (g) web/sqlite-db.mjs: frame reads are owner-correct (another owner's session listing the same id neither fills nor
@@ -31,6 +32,7 @@ import { validateLook, ACTION_TYPES, createScreenReader } from '../../web/vision
 import {
   SCHEMA, IDLE_GAP_MS, OUTCOMES, pseudonym, trajectoryId, operatorGroups, jpegSize, ocrLines, buildTrajectory, toJsonl, gzipTrajectory, readTrajectory,
   inferenceText, validateInference, INFERENCE_PROMPT, createTrainingPipeline, trainingLook,
+  headerMeta, applyLabels, labelText,
 } from '../../web/trajectory.mjs';
 import { loadConfig, safeConfig, ConfigError } from '../../web/config.mjs';
 import { groupVbId, createKeyring } from '../../web/vb-crypto.mjs';
@@ -430,6 +432,44 @@ try {
     const text = inferenceText(t.steps);
     ok(/^You read the steps/.test(INFERENCE_PROMPT) && text.split('\n').length === 5 && /^0 .*click 'Compose'/.test(text) && !/frame|bbox|\[100/.test(text), `inference input: one compact line per step, no frames or boxes (${text.split('\n')[0]})`);
     ok(IDLE_GAP_MS === 10_000, 'idle gap is 10 s');
+  }
+
+  // ====================================================================== (e2) a training admin's check of the suggested labels (pure)
+  {
+    const at0 = '2026-12-21T09:00:00.000Z';
+    const t = buildTrajectory({ session: SESSION, looks: LOOKS, frames: OBS, meta: { trajectoryId: 'ts-0123456789abcdef01234567', operator: 'op-0123456789abcdef' },
+      inference: validateInference({ instruction: 'Send Bob the report', episodes: [{ start_step: 0, end_step: 2, instruction: 'Write the mail' }, { start_step: 3, end_step: 4, instruction: 'Send it' }], outcome: 'done' }, 5) });
+    const eps = (a, b) => [{ start_step: 0, end_step: 2, instruction: a }, { start_step: 3, end_step: 4, instruction: b }];
+    const before = JSON.stringify(t);
+    ok(!Object.keys(t.header).some((k) => k.startsWith('labels_')) && headerMeta(t).checked === false, 'labels: a new trajectory has no labels_* field and counts as not checked');
+    const same = applyLabels(t, { instruction: 'Send Bob the report', episodes: eps('Write the mail', 'Send it') }, at0);
+    ok(same.changed === 0 && same.edited === false && same.trajectory.header.labels_checked === true && same.trajectory.header.labels_checked_at === at0 && same.trajectory.header.labels_edited === false
+      && !('labels_original' in same.trajectory.header) && headerMeta(same.trajectory).checked === true, 'labels: "looks good" records that and when they were checked, not edited, no original kept');
+    const { labels_checked, labels_checked_at, labels_edited, ...rest } = same.trajectory.header;
+    ok(JSON.stringify({ header: rest, frames: same.trajectory.frames, steps: same.trajectory.steps }) === before && JSON.stringify(t) === before, 'labels: nothing else of the trajectory changes (additive header fields), the input is not modified');
+    const ed = applyLabels(t, { instruction: 'Mail Bob the Q3 report', episodes: eps('Write the mail', 'Send the mail') }, at0);
+    ok(ed.changed === 2 && ed.edited === true && ed.trajectory.header.instruction === 'Mail Bob the Q3 report' && ed.trajectory.header.episodes[1].instruction === 'Send the mail' && ed.trajectory.header.labels_edited === true
+      && JSON.stringify(ed.trajectory.header.labels_original) === JSON.stringify({ instruction: 'Send Bob the report', episodes: eps('Write the mail', 'Send it') })
+      && ed.trajectory.header.outcome === 'done' && ed.trajectory.header.instruction_source === 'inferred', 'labels: an edit keeps the AI\'s original text; ranges, outcome and source stay');
+    const ed2 = applyLabels(ed.trajectory, { instruction: 'Mail Bob the final Q3 report', episodes: eps('Write the mail', 'Send the mail') }, at0);
+    ok(ed2.changed === 1 && ed2.trajectory.header.labels_original.instruction === 'Send Bob the report', 'labels: a second edit still keeps the AI\'s original, not the first edit');
+    const back = applyLabels(ed2.trajectory, { instruction: 'Send Bob the report', episodes: eps('Write the mail', 'Send it') }, at0);
+    ok(back.changed === 2 && back.edited === false && back.trajectory.header.labels_edited === false && !('labels_original' in back.trajectory.header), 'labels: put back to the AI\'s text → no longer edited');
+    const none = buildTrajectory({ session: SESSION, looks: LOOKS, frames: OBS, meta: {}, inference: null });
+    const wrote = applyLabels(none, { instruction: 'Send Bob the report', episodes: [] }, at0);
+    ok(wrote.edited === true && wrote.trajectory.header.labels_original.instruction === null && wrote.trajectory.header.instruction_source === null, 'labels: no suggestion → what the admin wrote, original null, instruction_source still null');
+    const bad = (l) => { try { applyLabels(t, l, at0); return null; } catch (e) { return e.status; } };
+    ok([{ instruction: 'x', episodes: [] }, { instruction: 'x', episodes: eps('a', 'b').slice(1) }, { instruction: 'x', episodes: [...eps('a', 'b'), { start_step: 0, end_step: 2, instruction: 'c' }] },
+      { instruction: 'x', episodes: [{ start_step: 0, end_step: 3, instruction: 'a' }, { start_step: 3, end_step: 4, instruction: 'b' }] }, { instruction: 'x', episodes: [eps('a', 'b')[0], eps('a', 'b')[0]] }].every((l) => bad(l) === 400),
+      'labels: episodes must be exactly the stored step ranges (missing, extra, moved, repeated → 400)');
+    ok(bad({ instruction: '  ', episodes: eps('a', 'b') }) === 400 && bad({ instruction: 'x', episodes: eps('a', ' \n ') }) === 400 && bad({ instruction: null, episodes: eps('a', 'b') }) === 400, 'labels: empty texts → 400');
+    ok(labelText('  one\n\ttwo   three ') === 'one two three' && labelText(`use ${TOKX} now`) === 'use [redacted:api_token] now' && labelText('x'.repeat(301)) === null && labelText(7) === null && labelText(' ') === null,
+      'labelText: one line, redacted, at most 300 characters');
+    // the model's own text may hold control characters: as stored it can be confirmed, but nobody can put new ones in
+    const odd = { ...t, header: { ...t.header, instruction: 'Send\u0001 Bob\r\nthe report' } };
+    const kept = applyLabels(odd, { instruction: 'Send\u0001 Bob\r\nthe report', episodes: eps('Write the mail', 'Send it') }, at0);
+    ok(kept.changed === 0 && kept.edited === false && labelText('a\u0001b') === null && labelText('a\u007fb') === null && bad({ instruction: 'a\u0001b', episodes: eps('Write the mail', 'Send it') }) === 400,
+      'applyLabels: a suggestion with a control character can be confirmed as it is; a new text with one is refused');
   }
 
   // ====================================================================== (f) the pipeline: SQLite + training vb in S3

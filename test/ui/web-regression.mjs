@@ -34,7 +34,7 @@ const SCREENS = ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', '
   'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu',
   'timeline-two-sided', 'timeline-seen-open', 'timeline-two-sided-light', 'timeline-two-sided-mobile', 'engagement-two-way', 'engagement-two-way-light', 'engagement-agents',
   'timeline-ruler', 'timeline-ruler-zoomed', 'timeline-ruler-light', 'timeline-ruler-mobile',
-  'training-view', 'training-preview', 'training-export', 'training-purge', 'training-view-mobile'];
+  'training-view', 'training-preview', 'training-labels-edit', 'training-export', 'training-purge', 'training-view-mobile'];
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
@@ -86,7 +86,8 @@ const training = await (async () => {
       look: validateLook({ ...ctxOf, actions: [{ type: 'click', target: 'Approve', role: 'button', point: [700, 300], bbox: [650, 280, 750, 320], thought: 'approve the matched invoice', confidence: 0.9 }], confidence: 0.8 }) });
     await P.look(session, { time: at(12500), before: ob(1), after: ob(2), context: ctxOf,
       look: validateLook({ ...ctxOf, actions: [{ type: 'type', target: 'Comment', text: 'matched to PO', thought: 'note why' }], confidence: 0.7 }) });
-    await P.finalize(session, { endedAt: at(60_000 * (i + 2)), ai: { json: async () => ({ instruction, episodes: [], outcome }) } });
+    await P.finalize(session, { endedAt: at(60_000 * (i + 2)), ai: { json: async () => ({ instruction, outcome,
+      episodes: instruction ? [{ start_step: 0, end_step: 0, instruction: 'Approve the matched invoice' }, { start_step: 1, end_step: 1, instruction: 'Note why it was approved' }] : [] }) } });
   }
   await P.settled();
   db.close();
@@ -274,6 +275,9 @@ try {
   await page.waitForSelector('#trScrim:not([hidden]) .tr-step');
   await page.waitForFunction(() => [...document.querySelectorAll('.tr-img img')].every((i) => i.complete && i.naturalWidth > 0));
   await snap('training-preview', '#trScrim .picker');
+  await page.click('#trLabEdit');                          // correcting the AI-suggested labels
+  await snap('training-labels-edit', '#trScrim .picker');
+  await page.click('#trLabCancel');
   await page.keyboard.press('Escape');
   await page.click('#trExport');
   await page.waitForFunction(() => /trajectories, about/.test(document.querySelector('#trEstimate')?.textContent ?? ''));

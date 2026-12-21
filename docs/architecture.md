@@ -490,6 +490,13 @@ Every recording also becomes one pseudonymous training trajectory (`web/trajecto
 admins (the overlays put the admin Ping group in `TRAINING_ADMIN_GROUPS` as well as `OIDC_ADMIN_GROUPS`) read, export
 and purge it through `web/training-admin.mjs`.
 
+The task and its parts that the model infers at Stop are the training labels. A training admin does a quick check in the
+Training data view: *Looks good*, or corrected text (never the step ranges or the outcome). The result travels in the
+trajectory header (`labels_checked`, `labels_checked_at`, `labels_edited`, `labels_original`), without who did it: that
+is in the audit log only. The rewrite is a compare-and-swap on the row's `version`, like the one retention does when
+pictures expire: a stale save gets `409`, a purged row is never written back, and uploads of one trajectory go to object
+storage one at a time, in order.
+
 Each look of the screen reader returns three things: the user's **actions**, what came **in** for them (from a
 person, an AI assistant or the system) and a **seen** note (background not aimed at them). Actions and seen notes
 are redacted at capture. What came in is kept **verbatim** in the user's own events (owner decision, 2026-12-18) and
@@ -527,16 +534,20 @@ flowchart TB
     GATE -- no --> NF["404 like any unknown route<br/>(audited training.denied)"]
     GATE -- yes --> RT2["summary · trajectories (cursor) · preview · frame.jpg"]
     GATE -- yes --> EXP["export: format raw | chat, frames none | refs | inline<br/>streamed gzip JSONL, backpressure, ≤ 2 per person (429)<br/>≤ TRAINING_EXPORT_MAX_BYTES, export_end trailer + next_cursor"]
+    GATE -- yes --> LAB["PUT labels: the AI-suggested texts checked<br/>as they are or corrected (redacted, ≤ 300)<br/>stale version 409, nothing written"]
     GATE -- yes --> PUR["DELETE one · POST purge (reason, continue_after)<br/>SQLite + images + objects, object-only copies too"]
     IDG{"identity=true?<br/>TRAINING_IDENTITY_GROUPS"} -.-> EXP
   end
   GZ --> RT2
   GZ --> EXP
   PUR --> GZ
+  LAB -- "if version unchanged" --> GZ
   PUR --> TVB
+  LAB -- "training.changed" --> LIVEH
   PUR -- "training.changed" --> LIVEH["live.mjs: training admins' streams only"]
   EXP --> AUD["audit training.* (filters, counts, bytes, identity; never content)"]
   PUR --> AUD
+  LAB --> AUD
   UIV["viewer: Training data view<br/>only when status.account.trainingAdmin"] --> GATE
   API2["API client: Bearer JWT with a training admin group<br/>(read + export only)"] --> GATE
 ```

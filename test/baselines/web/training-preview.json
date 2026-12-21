@@ -188,14 +188,14 @@
   {
    "d": 4,
    "tag": "dt",
-   "text": "Instruction",
+   "text": "Source",
    "box": "261,156,221,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "dd",
-   "text": "Export the monthly access review",
+   "text": "vision-inferred",
    "box": "261,175,221,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
@@ -208,57 +208,197 @@
   {
    "d": 4,
    "tag": "dt",
-   "text": "Source",
+   "text": "Region",
    "box": "498,156,221,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "dd",
-   "text": "vision-inferred",
+   "text": "local",
    "box": "498,175,221,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
+   "d": 2,
+   "tag": "section",
+   "id": "trLabels",
+   "cls": "tr-labels",
+   "box": "24,210,932,176",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|14px 0px 16px|0px"
+  },
+  {
    "d": 3,
    "tag": "div",
-   "box": "735,156,221,39",
+   "cls": "tr-lab-head",
+   "box": "24,225,932,20",
+   "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "h3",
+   "id": "trLabTitle",
+   "cls": "tr-title",
+   "text": "Task labels",
+   "box": "24,225,69,20",
+   "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "cls": "tr-check",
+   "text": "AI-suggested, not checked",
+   "box": "105,226,157,19",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "105,229,14,14",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "108,230,10,11",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "dl",
+   "cls": "tr-lab-list",
+   "box": "24,255,932,72",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 4,
+   "tag": "div",
+   "box": "24,255,932,20",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
    "tag": "dt",
-   "text": "Region",
-   "box": "735,156,221,17",
-   "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+   "text": "Whole task",
+   "box": "24,257,96,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "dd",
+   "text": "Export the monthly access review",
+   "box": "132,255,574,20",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 4,
+   "tag": "div",
+   "box": "24,281,932,20",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "dt",
+   "text": "Step 1",
+   "box": "24,283,96,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
    "tag": "dd",
-   "text": "local",
-   "box": "735,175,221,20",
-   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+   "text": "Approve the matched invoice",
+   "box": "132,281,574,20",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "box": "24,307,932,20",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "dt",
+   "text": "Step 2",
+   "box": "24,309,96,18",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "dd",
+   "text": "Note why it was approved",
+   "box": "132,307,574,20",
+   "style": "13.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "tr-lab-acts",
+   "box": "24,341,932,28",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "trLabGood",
+   "cls": "btn btn-primary btn-sm",
+   "text": "Looks good",
+   "box": "24,341,104,28",
+   "style": "12px|600|rgb(1, 37, 37)|rgb(241, 235, 222)|rgb(1, 37, 37)|0px 10px|4px 4px 6px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "34,348,15,15",
+   "style": "12px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-check",
+   "box": "37,352,10,7",
+   "style": "12px|600|rgb(1, 37, 37)|rgba(0, 0, 0, 0)|rgb(1, 37, 37)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "id": "trLabEdit",
+   "cls": "btn btn-sm",
+   "text": "Edit",
+   "box": "136,341,41,28",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "trLabErr",
+   "cls": "tr-lab-err",
+   "box": "24,369,932,0",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 2,
    "tag": "ol",
    "cls": "tr-steps",
    "attrs": "aria-label=Steps",
-   "box": "24,210,932,1059",
+   "box": "24,406,932,1059",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 3,
    "tag": "li",
    "cls": "tr-step",
-   "box": "24,210,932,352",
+   "box": "24,406,932,352",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|12px|4px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "tr-step-head",
-   "box": "36,222,908,20",
+   "box": "36,418,908,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -266,7 +406,7 @@
    "tag": "span",
    "cls": "tr-step-n",
    "text": "Step 1",
-   "box": "36,222,36,20",
+   "box": "36,418,36,20",
    "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -274,7 +414,7 @@
    "tag": "span",
    "cls": "tr-act",
    "text": "click",
-   "box": "82,225,35,14",
+   "box": "82,421,35,14",
    "style": "12px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
   },
   {
@@ -282,7 +422,7 @@
    "tag": "span",
    "cls": "tr-what",
    "text": "“Approve” (button)",
-   "box": "127,222,102,20",
+   "box": "127,418,102,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -290,7 +430,7 @@
    "tag": "span",
    "cls": "tr-app",
    "text": "Excel · Invoices.xlsx",
-   "box": "847,223,97,18",
+   "box": "847,419,97,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -298,35 +438,35 @@
    "tag": "p",
    "cls": "tr-thought",
    "text": "Reason: approve the matched invoice",
-   "box": "36,248,908,19",
+   "box": "36,444,908,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "tr-shots",
-   "box": "36,277,908,274",
+   "box": "36,473,908,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 5,
    "tag": "figure",
    "cls": "tr-shot",
-   "box": "36,277,449,274",
+   "box": "36,473,449,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "tr-img",
-   "box": "36,277,449,253",
+   "box": "36,473,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=/api/admin/training/trajectories/ts-0c29b003e757e752bd00df13/frames/0.jpg",
-   "box": "36,277,449,253",
+   "box": "36,473,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|0px|2px"
   },
   {
@@ -334,56 +474,56 @@
    "tag": "span",
    "cls": "tr-marker",
    "attrs": "aria-label=Action point at 700, 300 of 1000",
-   "box": "341,343,18,18",
+   "box": "341,539,18,18",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(255, 177, 161)|0px|50%"
   },
   {
    "d": 6,
    "tag": "figcaption",
    "text": "Before",
-   "box": "36,533,449,17",
+   "box": "36,729,449,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 5,
    "tag": "figure",
    "cls": "tr-shot",
-   "box": "495,277,449,274",
+   "box": "495,473,449,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "tr-img",
-   "box": "495,277,449,253",
+   "box": "495,473,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=/api/admin/training/trajectories/ts-0c29b003e757e752bd00df13/frames/1.jpg",
-   "box": "495,277,449,253",
+   "box": "495,473,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 6,
    "tag": "figcaption",
    "text": "After",
-   "box": "495,533,449,17",
+   "box": "495,729,449,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "li",
    "cls": "tr-step",
-   "box": "24,576,932,352",
+   "box": "24,772,932,352",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|12px|4px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "tr-step-head",
-   "box": "36,588,908,20",
+   "box": "36,784,908,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -391,7 +531,7 @@
    "tag": "span",
    "cls": "tr-step-n",
    "text": "Step 2",
-   "box": "36,588,36,20",
+   "box": "36,784,36,20",
    "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -399,7 +539,7 @@
    "tag": "span",
    "cls": "tr-act",
    "text": "type",
-   "box": "82,591,28,14",
+   "box": "82,787,28,14",
    "style": "12px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
   },
   {
@@ -407,7 +547,7 @@
    "tag": "span",
    "cls": "tr-what",
    "text": "“Comment” typed “matched to PO”",
-   "box": "120,588,189,20",
+   "box": "120,784,189,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -415,7 +555,7 @@
    "tag": "span",
    "cls": "tr-app",
    "text": "Excel · Invoices.xlsx",
-   "box": "847,589,97,18",
+   "box": "847,785,97,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -423,84 +563,84 @@
    "tag": "p",
    "cls": "tr-thought",
    "text": "Reason: note why",
-   "box": "36,614,908,19",
+   "box": "36,810,908,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "tr-shots",
-   "box": "36,643,908,274",
+   "box": "36,839,908,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 5,
    "tag": "figure",
    "cls": "tr-shot",
-   "box": "36,643,449,274",
+   "box": "36,839,449,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "tr-img",
-   "box": "36,643,449,253",
+   "box": "36,839,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=/api/admin/training/trajectories/ts-0c29b003e757e752bd00df13/frames/1.jpg",
-   "box": "36,643,449,253",
+   "box": "36,839,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 6,
    "tag": "figcaption",
    "text": "Before",
-   "box": "36,899,449,17",
+   "box": "36,1095,449,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 5,
    "tag": "figure",
    "cls": "tr-shot",
-   "box": "495,643,449,274",
+   "box": "495,839,449,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "tr-img",
-   "box": "495,643,449,253",
+   "box": "495,839,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=/api/admin/training/trajectories/ts-0c29b003e757e752bd00df13/frames/2.jpg",
-   "box": "495,643,449,253",
+   "box": "495,839,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 6,
    "tag": "figcaption",
    "text": "After",
-   "box": "495,899,449,17",
+   "box": "495,1095,449,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "li",
    "cls": "tr-step",
-   "box": "24,942,932,327",
+   "box": "24,1138,932,327",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|12px|4px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "tr-step-head",
-   "box": "36,954,908,20",
+   "box": "36,1150,908,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -508,7 +648,7 @@
    "tag": "span",
    "cls": "tr-step-n",
    "text": "Step 3",
-   "box": "36,954,36,20",
+   "box": "36,1150,36,20",
    "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -516,7 +656,7 @@
    "tag": "span",
    "cls": "tr-act",
    "text": "wait",
-   "box": "82,957,28,14",
+   "box": "82,1153,28,14",
    "style": "12px|600|rgb(163, 240, 222)|rgba(0, 0, 0, 0)|rgb(163, 240, 222)|0px|0px"
   },
   {
@@ -524,7 +664,7 @@
    "tag": "span",
    "cls": "tr-what",
    "text": "408 s",
-   "box": "120,954,31,20",
+   "box": "120,1150,31,20",
    "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -532,70 +672,70 @@
    "tag": "span",
    "cls": "tr-app",
    "text": "Excel · Invoices.xlsx",
-   "box": "847,955,97,18",
+   "box": "847,1151,97,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "tr-shots",
-   "box": "36,984,908,274",
+   "box": "36,1180,908,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 5,
    "tag": "figure",
    "cls": "tr-shot",
-   "box": "36,984,449,274",
+   "box": "36,1180,449,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "tr-img",
-   "box": "36,984,449,253",
+   "box": "36,1180,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=/api/admin/training/trajectories/ts-0c29b003e757e752bd00df13/frames/2.jpg",
-   "box": "36,984,449,253",
+   "box": "36,1180,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 6,
    "tag": "figcaption",
    "text": "Before",
-   "box": "36,1240,449,17",
+   "box": "36,1436,449,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 5,
    "tag": "figure",
    "cls": "tr-shot",
-   "box": "495,984,449,274",
+   "box": "495,1180,449,274",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "tr-img",
-   "box": "495,984,449,253",
+   "box": "495,1180,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=/api/admin/training/trajectories/ts-0c29b003e757e752bd00df13/frames/2.jpg",
-   "box": "495,984,449,253",
+   "box": "495,1180,449,253",
    "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 6,
    "tag": "figcaption",
    "text": "After",
-   "box": "495,1240,449,17",
+   "box": "495,1436,449,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -610,8 +750,31 @@
    "tag": "button",
    "cls": "btn",
    "text": "Close",
-   "box": "896,734,60,34",
+   "box": "740,734,60,34",
    "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 14px|4px 4px 0px"
+  },
+  {
+   "d": 2,
+   "tag": "button",
+   "id": "trNextUnchecked",
+   "cls": "btn",
+   "text": "Next unchecked",
+   "box": "808,734,148,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 14px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "924,742,18,18",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "use",
+   "attrs": "href=#i-chevron-right",
+   "box": "931,747,5,9",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   }
  ],
  "needs": []

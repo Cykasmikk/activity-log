@@ -8,6 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { verbatim, oneLine, normText, cleanName, receivedOf, seenOf, receivedList, seenList, twoSidedOf, sanitize, shareable, toText, conversationLines, receivedHead, fileBase } from '../../session-format.mjs';
 import { redactText, redactCap, luhnValid } from '../../redact.mjs';
 import { validateLook, joinGrowth } from '../../web/vision.mjs';
+import { labelText } from '../../web/trajectory.mjs';
 import { cleanParticipants, chatOf, receivedKind, receivedKey, platformKeys, applyExtraction, applyReceived, pickScreens, isOwnScreen, emptyState, namesCompatible, isVmAction } from '../../engage.mjs';
 import { cleanUrl, cleanScreenText, appName, vmOf, vmName, toActions, joinTypingChunks, attributeTyping, hideUnseenTyping } from '../../actions.mjs';
 
@@ -64,6 +65,7 @@ const CASES = {
   'luhnValid': (v) => luhnValid(v.replace(/\D/g, '').slice(0, 19)),
   'validateLook': (v) => validateLook({ app: v, window: v, url: v, confidence: 0.9, actions: [{ type: 'click', target: v, text: v }, { type: 'type', text: v }],
     incoming: [{ from: 'person', kind: 'message', speaker: v, channel: v, text: v }], seen: { gist: v, items: [v, v] } }),
+  'labelText': (v) => { labelText(v); labelText(v.slice(0, 300)); },
   'joinGrowth': (v) => joinGrowth(v.slice(0, 4000), v.slice(0, 4000)),
   'cleanParticipants': (v) => cleanParticipants([v, v], v),
   'chatOf': (v) => chatOf({ chat_type: 'group', group: v, participants: [v, v], person: v, thread: v }, v),

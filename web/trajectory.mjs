@@ -10,6 +10,11 @@
 //             instruction_source ("inferred" | null), episodes [{ start_step, end_step, instruction }], outcome
 //             (done | partial | abandoned | unknown), steps, frames, images, truncated, steps_dropped, ocr_dropped,
 //             source: "vision-inferred" }
+//             instruction and the episodes' instructions are the task labels, suggested by the AI model. Once a training
+//             admin has checked them (applyLabels) the header also has labels_checked: true, labels_checked_at (UTC ISO),
+//             labels_edited (their text differs from the AI's) and, when it does, labels_original { instruction,
+//             episodes }: the AI's text. Never who checked (audit log only). instruction_source stays what the AI gave
+//             (null: it suggested nothing). Additive in al-trajectory/1: absent = not checked.
 //   frame   { record: "frame", frame (index in this trajectory), t, w, h, image (training image id | null: not kept, or
 //             removed by retention), ocr: [{ text, bbox }] }   one per picture the steps refer to: OCR is stored once
 //   step    { record: "step", step, t (UTC ISO ms), dt_ms (since the previous step; the first: since the start),
@@ -48,7 +53,8 @@ export const MAX_OBS = 12_000;                            // pictures recorded p
 export const MAX_STEPS = 20_000;                          // steps in one trajectory (the oldest go first)
 export const MAX_BYTES = 64 * 1024 * 1024;                // one trajectory, serialised, uncompressed
 export const STALE_MS = 24 * 3600_000;                    // a recording row without activity this long is finished
-const MAX_OCR_LINES = 300, MAX_OCR_TEXT = 300, MAX_EPISODES = 50, HEADER_SLACK = 256;
+export const MAX_EPISODES = 50, MAX_LABEL = 300;           // episodes in one trajectory, characters in one instruction
+const MAX_OCR_LINES = 300, MAX_OCR_TEXT = 300, HEADER_SLACK = 256;
 const MAX_IN_STEP = 40, IN_TEXT = 4000, IN_SPEAKER = 120, IN_CHANNEL = 200, SEEN_GIST = 600;
 const IN_FROM = ['person', 'ai', 'system'], IN_KINDS = ['message', 'reply', 'comment', 'mention', 'reaction'];
 const GUNZIP_MAX = MAX_BYTES + 8 * 1024 * 1024;
@@ -267,7 +273,7 @@ export const toJsonl = (t) => [t.header, ...(t.frames ?? []), ...t.steps].map((x
 export const gzipTrajectory = (t) => gzipAsync(Buffer.from(toJsonl(t), 'utf8'), { level: 6 });
 // the header facts the training data admin lists and filters by (stored as columns next to the gzip)
 export const headerMeta = (t) => ({ outcome: t.header.outcome ?? 'unknown', instruction: t.header.instruction ?? null, frames: t.header.frames ?? 0,
-  images: t.header.images ?? 0, rawBytes: Buffer.byteLength(toJsonl(t), 'utf8') });
+  images: t.header.images ?? 0, rawBytes: Buffer.byteLength(toJsonl(t), 'utf8'), checked: t.header.labels_checked === true });
 // bounded: a stored (or tampered) object can't inflate past maxOutputLength
 export async function readTrajectory(gz, { maxOutputLength = GUNZIP_MAX } = {}) {
   const lines = (await gunzipAsync(gz, { maxOutputLength })).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -304,20 +310,55 @@ const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v, n) => (typeof v === 'string' && v.trim() ? (redactCap(v.trim(), n).trim() || null) : null);   // redacted, then capped
 export function validateInference(d, stepCount) {
   const o = plain(d) ? d : {};
-  const instruction = text(o.instruction, 300);
+  const instruction = text(o.instruction, MAX_LABEL);
   const n = Number.isSafeInteger(stepCount) ? stepCount : 0;
   const episodes = [];
   let prevEnd = -1;
   for (const e of Array.isArray(o.episodes) ? o.episodes.slice(0, MAX_EPISODES) : []) {
     if (!plain(e) || !Number.isSafeInteger(e.start_step) || !Number.isSafeInteger(e.end_step)) continue;
     if (e.start_step < 0 || e.end_step < e.start_step || e.end_step >= n || e.start_step <= prevEnd) continue;
-    const ins = text(e.instruction, 300);
+    const ins = text(e.instruction, MAX_LABEL);
     if (!ins) continue;
     episodes.push({ start_step: e.start_step, end_step: e.end_step, instruction: ins });
     prevEnd = e.end_step;
   }
   const outcome = OUTCOMES.includes(o.outcome) ? o.outcome : 'unknown';
   return { instruction, instruction_source: instruction ? 'inferred' : null, episodes, outcome };
+}
+
+// ---------------------------------------------------------------- a training admin's check of the suggested labels
+// one label as it is stored: one line, redacted, then capped; null when it isn't text, is empty, is over the cap or has
+// control characters
+export function labelText(v) {
+  if (typeof v !== 'string' || v.length > MAX_LABEL) return null;
+  const line = v.replace(/\s+/g, ' ');
+  return /[\x00-\x1f\x7f]/.test(line) ? null : text(line, MAX_LABEL);
+}
+const badLabels = (message) => Object.assign(new Error(message), { status: 400 });
+const rangeOf = (e) => `${e?.start_step}-${e?.end_step}`;
+// The trajectory with its labels checked: { instruction, episodes: [{ start_step, end_step, instruction }] } as the admin
+// left them ("looks good" = unchanged). Only instruction texts change: the episodes must be exactly the stored ranges.
+// Answers { trajectory, changed (texts that differ from the stored ones), edited (they differ from the AI's) }; throws
+// { status: 400 } for labels that don't fit. An unchanged text is kept as stored (never redacted or cut again).
+export function applyLabels(t, { instruction, episodes }, at) {
+  const { labels_checked: _c, labels_checked_at: _a, labels_edited: _e, labels_original: kept, ...h } = t.header;
+  const stored = Array.isArray(h.episodes) ? h.episodes : [];
+  const given = new Map((Array.isArray(episodes) ? episodes : []).map((e) => [rangeOf(e), e]));
+  if (!Array.isArray(episodes) || episodes.length !== stored.length || given.size !== stored.length || !stored.every((e) => given.has(rangeOf(e)))) {
+    throw badLabels('episodes must be the trajectory\'s own, each once, with its start_step and end_step unchanged');
+  }
+  let changed = 0;
+  const pick = (was, now, what) => {
+    if (typeof was === 'string' && was && now === was) return was;
+    const v = labelText(now);
+    if (!v) throw badLabels(`${what} must be 1-${MAX_LABEL} characters, no control characters`);
+    if (v !== was) changed++;
+    return v;
+  };
+  const next = { instruction: pick(h.instruction, instruction, 'instruction'), episodes: stored.map((e) => ({ ...e, instruction: pick(e.instruction, given.get(rangeOf(e)).instruction, 'each episode\'s instruction') })) };
+  const original = kept ?? { instruction: h.instruction ?? null, episodes: stored };
+  const edited = next.instruction !== original.instruction || next.episodes.some((e, i) => e.instruction !== original.episodes?.[i]?.instruction);
+  return { changed, edited, trajectory: { ...t, header: { ...h, ...next, labels_checked: true, labels_checked_at: at, labels_edited: edited, ...(edited ? { labels_original: original } : {}) } } };
 }
 
 // ---------------------------------------------------------------- the pipeline (SQLite + the training vb)
@@ -344,10 +385,21 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
   const capped = (session, what, max) => { if (T.markTruncated(session)) log.warn(`training telemetry: ${what} capped for a recording (trajectory marked truncated)`, { session, max }); };
 
   // the trajectory to object storage; marked uploaded only if it is still the version written (a rewrite re-arms it).
-  // Answers true (uploaded), false (failed: retried later) or null (purged meanwhile: the object went again).
-  async function upload(session, tid, gz, version) {
-    if (!s3 || !tid) return false;
+  // One at a time per recording, in order, and a version already replaced is not sent: a slow older upload can never
+  // land on top of a newer one. Answers true (uploaded), false (failed: retried later) or null (nothing to keep: purged
+  // meanwhile, the object went again; or replaced, whose own upload follows).
+  const sending = new Map();                 // session → its last trajectory upload
+  function upload(session, tid, gz, version) {
+    if (!s3 || !tid) return Promise.resolve(false);
+    const p = (sending.get(session) ?? Promise.resolve()).then(() => send(session, tid, gz, version));
+    sending.set(session, p);
+    const done = () => { if (sending.get(session) === p) sending.delete(session); };
+    p.then(done, done);
+    return p;
+  }
+  async function send(session, tid, gz, version) {
     try {
+      if (T.meta(session)?.version !== version) return null;
       await s3.putTraining('trajectory', tid, gz);
       // purged while it was uploading: the object goes again (never left behind for a trajectory that no longer exists)
       if (!T.byTrajectoryId(tid)) { await removeObject('trajectory', tid); return null; }
@@ -525,13 +577,15 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
       counts.frames = gone.length;
       for (const f of gone) if (s3) await s3.deleteTraining('frame', f.id).catch((e) => log.warn('training frame delete failed (retried at the next sweep)', { err: e?.message }));
       for (const session of touched) {
-        const row = T.meta(session);
-        if (!row || row.status !== 'done' || finishing.has(session)) continue;
-        const t = pruneImageRefs(await readTrajectory(T.trajectory(session).gz), T.hasFrame);
-        const gz = await gzipTrajectory(t);
-        const version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, framesPruned: true, trajectoryId: tidOf(row), meta: headerMeta(t) });
-        if (version === null) continue;
-        await upload(session, tidOf(row), gz, version);
+        // read again when an admin's label check was stored meanwhile (false): it must never be undone
+        for (let version = false; version === false;) {
+          const row = T.meta(session), got = row?.status === 'done' && !finishing.has(session) ? T.trajectory(session) : null;
+          if (!got) break;
+          const t = pruneImageRefs(await readTrajectory(got.gz), T.hasFrame);
+          const gz = await gzipTrajectory(t);
+          version = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, framesPruned: true, trajectoryId: tidOf(row), meta: headerMeta(t), ifVersion: got.version });
+          if (version) await upload(session, tidOf(row), gz, version);
+        }
       }
       for (const r of T.expiredTrajectories(cutoffIso)) {
         if (finishing.has(r.session)) continue;
@@ -544,7 +598,7 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
           for (const id of fids) await removeObject('frame', id);
         }
       }
-      if (enabled) counts.uploads_retried = await retryUploads();
+      counts.uploads_retried = await retryUploads();         // (training off too: label checks and pruning still rewrite)
       await retryDeletes();
       if (s3) {
         for (const o of await s3.listTraining('frame').catch(() => [])) {
@@ -555,6 +609,25 @@ export function createTrainingPipeline({ db, s3 = null, training = { enabled: tr
         }
       }
       return { byVb: { training: counts } };
+    },
+    // A training admin checked the AI-suggested labels of a finished trajectory, `version` being the one they looked at
+    // (web/training-admin.mjs). Rewritten like retention does: SQLite first, then object storage in the background (tracked
+    // by settled(); a failed upload is retried by the sweep). done_seq stays. Answers { state }: 'saved' (+ version, header,
+    // changed, edited, labels), or nothing written: 'gone' (purged or expired, also while saving), 'recording', 'stale'
+    // (stored again since). Throws { status: 400 } for labels that don't fit the trajectory.
+    async checkLabels(session, { version, instruction, episodes }, { at = new Date().toISOString() } = {}) {
+      const row = T.meta(session);
+      if (!row) return { state: 'gone' };
+      if (row.status !== 'done') return { state: 'recording' };
+      const got = row.version === version ? T.trajectory(session) : null;
+      if (!got) return { state: 'stale' };
+      const { trajectory: t, changed, edited } = applyLabels(await readTrajectory(got.gz), { instruction, episodes }, at);
+      const gz = await gzipTrajectory(t);
+      const v = T.store(session, { gz, endedAt: t.header.ended_at, steps: t.header.steps, truncated: t.header.truncated, trajectoryId: tidOf(row), meta: headerMeta(t), ifVersion: version });
+      if (v === null) return { state: 'gone' };
+      if (v === false) return { state: 'stale' };
+      track(session, upload(session, tidOf(row), gz, v));
+      return { state: 'saved', version: v, header: t.header, changed, edited, labels: 1 + t.header.episodes.length };
     },
     // Privacy / admin purge (web/training-admin.mjs): every trajectory row of these sessions (any status, a recording
     // still going included: it records nothing more) goes at once with its looks, pictures and images, in SQLite and in

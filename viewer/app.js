@@ -858,7 +858,9 @@ document.addEventListener('keydown', (e) => {
   if (!top) return;
   const f = [...top.querySelectorAll(FOCUSABLE)].filter((x) => x.getClientRects().length && !x.closest('[hidden], [inert]'));
   if (!f.length) return;
-  const i = f.indexOf(document.activeElement);
+  const i = f.indexOf(document.activeElement), at = document.activeElement;
+  // on a heading or a step that only a script can focus: the browser goes on from there, unless that leaves the dialog
+  if (i < 0 && top.contains(at) && f.some((x) => at.compareDocumentPosition(x) & (e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING))) return;
   if (i < 0) { (e.shiftKey ? f[f.length - 1] : f[0]).focus(); e.preventDefault(); }
   else if (e.shiftKey && i === 0) { f[f.length - 1].focus(); e.preventDefault(); }
   else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); }
@@ -3155,9 +3157,11 @@ async function loadPlatforms() {
 // that flag does, so nobody else has any of its DOM. Everything shown is pseudonymous (op- operators, ts- trajectory
 // ids); identity export appears only with status.account.trainingIdentity. Dates are shown in UTC, as recorded.
 const TR_API = '/api/admin/training';
-const TR = { on: false, wanted: false, identity: false, f: { since: '', until: '', operator: '', outcome: '' }, cursors: [null], page: 0, limit: 25,
-  list: null, sum: null, operators: [], seq: 0, previewSeq: 0, open: null, lastFocus: null, reloadT: null };
+const TR = { on: false, wanted: false, identity: false, f: { since: '', until: '', operator: '', outcome: '', checked: '' }, cursors: [null], page: 0, limit: 25,
+  list: null, sum: null, operators: [], seq: 0, previewSeq: 0, open: null, lastFocus: null, reloadT: null,
+  lab: null, hold: null };                       // the open preview's labels; hold(): a dialog's say before the user closes it (true = stay)
 const TR_OUTCOMES = { done: 'Done', partial: 'Partial', abandoned: 'Abandoned', unknown: 'Unknown' };
+const TR_CHECKED = { yes: 'Checked', no: 'Not checked' };
 const trUtc = (t) => (typeof t === 'string' && t.length >= 16 ? `${t.slice(0, 10)} ${t.slice(11, 16)} UTC` : '–');
 const trBytes = (n) => (!Number.isFinite(n) ? '–' : n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
 const trNum = (n) => (Number.isFinite(n) ? n.toLocaleString('en') : '–');
@@ -3199,13 +3203,15 @@ function buildTraining() {
         h('button', { class: 'btn btn-sm', id: 'trPrivacy', type: 'button', onclick: () => trPrivacyDialog() }, icon('lock'), 'Privacy purge'))),
     h('div', { class: 'tr-body' },
       h('dl', { class: 'kpis tr-kpis', 'aria-label': 'Training data totals for these filters' },
-        kpi('trKTraj', 'Trajectories'), kpi('trKSteps', 'Steps'), kpi('trKFrames', 'Frames'), kpi('trKSize', 'Stored size'), kpi('trKWeek', 'Last 7 days')),
+        kpi('trKTraj', 'Trajectories'), kpi('trKSteps', 'Steps'), kpi('trKFrames', 'Frames'), kpi('trKSize', 'Stored size'), kpi('trKWeek', 'Last 7 days'), kpi('trKChecked', 'Labels checked')),
       h('form', { class: 'tr-filters', id: 'trFilters', role: 'search', 'aria-label': 'Filter trajectories', onsubmit: (e) => { e.preventDefault(); trApplyFilters(); } },
         field('trSince', 'From (UTC)', h('input', { type: 'date', id: 'trSince' })),
         field('trUntil', 'To (UTC)', h('input', { type: 'date', id: 'trUntil' })),
         field('trOperator', 'Operator', h('select', { class: 'select', id: 'trOperator' }, h('option', { value: '' }, 'All operators'))),
         field('trOutcome', 'Outcome', h('select', { class: 'select', id: 'trOutcome' }, h('option', { value: '' }, 'All outcomes'),
           Object.entries(TR_OUTCOMES).map(([v, l]) => h('option', { value: v }, l)))),
+        field('trChecked', 'Labels', h('select', { class: 'select', id: 'trChecked' }, h('option', { value: '' }, 'All labels'),
+          Object.entries(TR_CHECKED).map(([v, l]) => h('option', { value: v }, l)))),
         h('div', { class: 'tr-filter-btns' },
           h('button', { class: 'btn btn-sm btn-primary', type: 'submit' }, icon('filter'), 'Apply'),
           h('button', { class: 'btn btn-sm', type: 'button', id: 'trReset', onclick: () => trResetFilters() }, 'Reset'))),
@@ -3213,7 +3219,7 @@ function buildTraining() {
       h('div', { class: 'tr-table-wrap' },
         h('table', { class: 'tr-table', id: 'trTable', role: 'table' },          // explicit roles: the phone layout (cards) keeps table semantics
           h('caption', { class: 'sr-only' }, 'Trajectories, most recently written first'),
-          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Started', 'Duration', 'Operator', 'Steps', 'Outcome', 'Instruction', 'Actions'].map((c) => h('th', { scope: 'col', role: 'columnheader' }, c)))),
+          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, ['Started', 'Duration', 'Operator', 'Steps', 'Outcome', 'Instruction', 'Labels', 'Actions'].map((c) => h('th', { scope: 'col', role: 'columnheader' }, c)))),
           h('tbody', { id: 'trRows', role: 'rowgroup' }))),
       h('div', { class: 'tr-pager' },
         h('span', { class: 'tr-range', id: 'trRange', 'aria-live': 'polite' }),
@@ -3221,20 +3227,20 @@ function buildTraining() {
         h('button', { class: 'btn btn-sm', type: 'button', id: 'trNext', disabled: true, onclick: () => trPage(1) }, 'Older', icon('chevron-right')))));
   $('#summaryView').after(sec);
   const scrim = h('div', { class: 'picker-scrim tr-scrim', id: 'trScrim', hidden: true });
-  scrim.addEventListener('click', (e) => { if (e.target === e.currentTarget) trClose(); });
-  scrim.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); trClose(); } });
+  scrim.addEventListener('click', (e) => { if (e.target === e.currentTarget) trDismiss(); });
+  scrim.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); trDismiss(); } });
   document.body.append(scrim);
 }
 function trApplyFilters() {
   const since = $('#trSince').value, until = $('#trUntil').value;
   if (since && until && since > until) { trError('“From” must be on or before “To”.'); $('#trSince').setAttribute('aria-invalid', 'true'); $('#trSince').focus(); return; }
   $('#trSince').removeAttribute('aria-invalid');
-  TR.f = { since, until, operator: $('#trOperator').value, outcome: $('#trOutcome').value };
+  TR.f = { since, until, operator: $('#trOperator').value, outcome: $('#trOutcome').value, checked: $('#trChecked').value };
   TR.cursors = [null]; TR.page = 0;
   loadTraining();
 }
 function trResetFilters() {
-  for (const q of ['#trSince', '#trUntil', '#trOperator', '#trOutcome']) $(q).value = '';
+  for (const q of ['#trSince', '#trUntil', '#trOperator', '#trOutcome', '#trChecked']) $(q).value = '';
   trApplyFilters();
 }
 function trPage(d) {
@@ -3270,6 +3276,7 @@ function renderTraining() {
   $('#trKFrames').textContent = trNum(s.totals.frames);
   $('#trKSize').textContent = trBytes(s.totals.bytes.stored);
   $('#trKWeek').textContent = trNum(s.last_7_days.trajectories);
+  $('#trKChecked').textContent = trNum(s.totals.labels_checked);
   const sel = $('#trOperator'), cur = TR.f.operator;
   const ops = [...new Set([...TR.operators, ...(cur ? [cur] : [])])];
   sel.replaceChildren(h('option', { value: '' }, 'All operators'), ...ops.map((o) => h('option', { value: o }, o)));
@@ -3281,16 +3288,19 @@ function renderTraining() {
     h('td', { class: 'tr-num', 'data-label': 'Steps', role: 'cell' }, trNum(t.steps)),
     h('td', { 'data-label': 'Outcome', role: 'cell' }, h('span', { class: `tr-outcome tr-o-${t.outcome}` }, TR_OUTCOMES[t.outcome] ?? t.outcome)),
     h('td', { class: 'tr-instr', title: t.instruction || null, 'data-label': 'Instruction', role: 'cell' }, t.instruction ? truncate(t.instruction, 90) : h('span', { class: 'tr-none' }, 'Not inferred')),
+    h('td', { 'data-label': 'Labels', role: 'cell' }, trCheckedMark(t.labels_checked)),
     h('td', { class: 'tr-acts', role: 'cell' },
       h('button', { class: 'btn btn-sm', type: 'button', 'aria-label': `Preview trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPreview(t.trajectory_id, e.currentTarget) }, icon('eye'), 'Preview'),
       h('button', { class: 'btn btn-sm tr-purge', type: 'button', 'aria-label': `Purge trajectory started ${trUtc(t.started_at)}`, onclick: (e) => trPurgeDialog(t, e.currentTarget) }, icon('x'), 'Purge'))));
   $('#trRows').replaceChildren(...(rows.length ? rows
-    : [h('tr', { role: 'row' }, h('td', { class: 'tr-empty', colspan: '7', role: 'cell' }, s.totals.trajectories || TR.page ? 'No trajectories on this page.' : 'No trajectories match these filters.'))]));
+    : [h('tr', { role: 'row' }, h('td', { class: 'tr-empty', colspan: '8', role: 'cell' }, s.totals.trajectories || TR.page ? 'No trajectories on this page.' : 'No trajectories match these filters.'))]));
   const from = TR.page * TR.limit;
   $('#trRange').textContent = l.total ? `${from + 1}–${from + l.trajectories.length} of ${trNum(l.total)}` : '0 trajectories';
   $('#trPrev').disabled = TR.page === 0;
   $('#trNext').disabled = !l.next_cursor;
 }
+const trCheckedMark = (yes) => h('span', { class: `tr-check${yes ? ' is-checked' : ''}` }, yes ? icon('check') : null, TR_CHECKED[yes ? 'yes' : 'no']);
+const trRowButton = (tid) => (tid ? document.querySelector(`#trRows tr[data-tid="${CSS.escape(tid)}"] .tr-acts .btn`) : null);
 // ---- dialogs: one at a time in #trScrim; focus moves in, Tab stays in, Escape / Close / the scrim close it and
 // focus returns to what opened it
 function trDialog({ title, sub = null, body, foot = null, cls = '' }) {
@@ -3299,11 +3309,11 @@ function trDialog({ title, sub = null, body, foot = null, cls = '' }) {
   const dlg = h('div', { class: `picker tr-dialog ${cls}`.trim(), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'trDlgTitle', 'aria-describedby': sub ? 'trDlgSub' : null },
     h('div', { class: 'picker-head' },
       h('div', {}, h('h2', { id: 'trDlgTitle' }, title), sub ? h('p', { id: 'trDlgSub' }, sub) : null),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => trClose() }, icon('x'))),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => trDismiss() }, icon('x'))),
     h('div', { class: 'picker-body' }, body),
     foot ? h('div', { class: 'picker-foot tr-foot' }, foot) : null);
   scrim.replaceChildren(dlg);
-  scrim.hidden = false;
+  scrim.hidden = false; TR.hold = null;
   const shown = (x) => x.getClientRects().length && !x.closest('[hidden]');
   const first = dlg.querySelector('[data-autofocus]') ?? [...dlg.querySelectorAll(FOCUSABLE)].find((x) => shown(x) && !x.closest('.picker-head'));
   (first ?? dlg.querySelector('.icon-btn')).focus();
@@ -3312,20 +3322,30 @@ function trDialog({ title, sub = null, body, foot = null, cls = '' }) {
 function trClose({ restore = true } = {}) {
   const scrim = $('#trScrim');
   if (!scrim || scrim.hidden) return;
-  scrim.hidden = true; scrim.replaceChildren(); TR.open = null;
+  const tid = TR.open;
+  scrim.hidden = true; scrim.replaceChildren(); TR.open = null; TR.lab = null; TR.hold = null;
   const back = TR.lastFocus; TR.lastFocus = null;
-  if (restore) (back?.isConnected ? back : $('#trTitle'))?.focus();
+  if (restore) (back?.isConnected ? back : trRowButton(tid) ?? $('#trTitle'))?.focus();   // (the list may have been drawn again)
 }
-// ---- preview: header facts, then each step with its before / after screenshots (the action point marked)
-async function trPreview(tid, opener) {
+// the user closes the dialog (Escape, Close, the scrim): text typed and not saved holds it open
+function trDismiss() { if (!TR.hold?.()) trClose(); }
+// ---- preview: header facts, the task labels, then each step with its before / after screenshots (the action point marked)
+// from: the preview it takes over from (the next unchecked one, or the same one again): that stays open until this one is here
+async function trPreview(tid, opener, { from = null } = {}) {
   const seq = ++TR.previewSeq;                     // the latest Preview asked for: a slower earlier answer never opens over it
-  TR.lastFocus = opener ?? document.activeElement;
+  if (!from) TR.lastFocus = opener ?? document.activeElement;
   let j;
-  try { j = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?limit=50`); } catch (e) { if (seq === TR.previewSeq) toast(`Couldn’t open the trajectory: ${e.message}`); return; }
-  if (seq !== TR.previewSeq || !TR.on) return;
+  try { j = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(tid)}?limit=50`); } catch (e) {
+    if (seq !== TR.previewSeq) return;
+    if (from) TR.previewSeq = from.seq;             // nothing newer was asked for: the open one goes on
+    toast(`Couldn’t open the trajectory: ${e.message}`);
+    return;
+  }
+  if (seq !== TR.previewSeq || !TR.on || (from && TR.open !== from.tid)) return;
+  if (from && from.tid !== tid) TR.lastFocus = null;   // closing goes back to the row of the one that shows
   const t = j.trajectory, frames = new Map(j.frames.map((f) => [f.frame, f]));
   const facts = [['Operator', h('code', { class: 'tr-op' }, t.operator)], ['Started', trUtc(t.started_at)], ['Ended', trUtc(t.ended_at)], ['Steps', trNum(j.total_steps)],
-    ['Outcome', TR_OUTCOMES[t.outcome] ?? t.outcome], ['Instruction', t.instruction ?? 'Not inferred'], ['Source', t.source ?? '–'], ['Region', t.region ?? '–']];
+    ['Outcome', TR_OUTCOMES[t.outcome] ?? t.outcome], ['Source', t.source ?? '–'], ['Region', t.region ?? '–']];
   const list = h('ol', { class: 'tr-steps', 'aria-label': 'Steps' });
   const more = h('button', { class: 'btn btn-sm', type: 'button', hidden: j.next_offset == null }, 'Show more steps');
   let next = j.next_offset;
@@ -3343,10 +3363,126 @@ async function trPreview(tid, opener) {
     } catch (e) { if (seq === TR.previewSeq) toast(`Couldn’t load more steps: ${e.message}`); }
     finally { more.disabled = false; }
   });
-  TR.open = tid;
+  const lab = { tid, seq, version: j.version, pos: j.seq, t, editing: false, busy: false,
+    root: h('section', { class: 'tr-labels', id: 'trLabels', 'aria-labelledby': 'trLabTitle' }),
+    say: h('span', { class: 'pick-count', id: 'trNextMsg', role: 'status' }),
+    next: h('button', { class: 'btn', type: 'button', id: 'trNextUnchecked', onclick: () => trNextUnchecked(lab) }, 'Next unchecked', icon('chevron-right')) };
+  trLabels(lab);
+  TR.open = tid; TR.lab = lab;
   trDialog({ title: 'Trajectory', sub: `${tid} · ${t.schema}`, cls: 'tr-preview',
-    body: [h('dl', { class: 'tr-facts' }, facts.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))), list, more],
-    foot: [h('span', { class: 'pick-count' }), h('button', { class: 'btn', type: 'button', onclick: () => trClose() }, 'Close')] });
+    body: [h('dl', { class: 'tr-facts' }, facts.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v)))), lab.root, list, more],
+    foot: [lab.say, h('button', { class: 'btn', type: 'button', onclick: () => trDismiss() }, 'Close'), lab.next] });
+  TR.hold = () => trLabelsHold(lab);
+}
+// ---- task labels: what the AI model suggested at Stop, for a training admin to confirm or correct. The focus starts on
+// the heading, not on "Looks good": a held or repeated Enter must never confirm something nobody read.
+const trRange = (e) => (e.start_step === e.end_step ? `Step ${e.start_step + 1}` : `Steps ${e.start_step + 1}–${e.end_step + 1}`);
+const trLabHere = (lab) => TR.on && lab.seq === TR.previewSeq && TR.open === lab.tid;
+const trLabList = (rows) => h('dl', { class: 'tr-lab-list' }, rows.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v ?? h('span', { class: 'tr-none' }, 'No suggestion')))));
+function trLabels(lab, { focus = null } = {}) {
+  const t = lab.t, eps = Array.isArray(t.episodes) ? t.episodes : [], checked = t.labels_checked === true, any = !!t.instruction || eps.length > 0;
+  const state = checked ? h('span', { class: 'tr-check is-checked' }, icon('check'), `Checked, ${t.labels_edited ? 'edited' : 'unchanged'}`)
+    : h('span', { class: 'tr-check' }, any ? icon('sparkle') : null, any ? 'AI-suggested, not checked' : 'No AI suggestion, not checked');
+  const head = h('div', { class: 'tr-lab-head' }, h('h3', { id: 'trLabTitle', class: 'tr-title', tabindex: '-1', 'data-autofocus': '' }, 'Task labels'), state,
+    checked ? h('time', { class: 'tr-lab-when', datetime: t.labels_checked_at }, trUtc(t.labels_checked_at)) : null);
+  lab.err = h('div', { class: 'tr-lab-err', id: 'trLabErr', role: 'alert' });
+  lab.next.hidden = lab.editing;
+  lab.next.classList.toggle('btn-primary', checked);        // one main action at a time: check this one, then go on
+  if (lab.editing) lab.root.replaceChildren(head, trLabelsForm(lab, eps));
+  else {
+    const was = t.labels_original, diff = !was ? [] : [...(was.instruction !== t.instruction ? [['Whole task', was.instruction]] : []),
+      ...eps.map((e, i) => [trRange(e), was.episodes?.[i]?.instruction, e.instruction]).filter(([, a, b]) => a !== b)];
+    lab.root.replaceChildren(...[head,
+      any ? trLabList([['Whole task', t.instruction], ...eps.map((e) => [trRange(e), e.instruction])])
+        : h('p', { class: 'tr-lab-note' }, 'The AI model suggested no task: it was off or didn’t answer when this recording stopped.'),
+      any && !t.instruction ? h('p', { class: 'tr-lab-note' }, 'Add the whole task to check these labels.') : null,
+      diff.length ? h('details', { class: 'tr-lab-was' }, h('summary', {}, 'The AI’s original text'), trLabList(diff)) : null,
+      h('div', { class: 'tr-lab-acts' },
+        t.instruction && !checked ? h('button', { class: 'btn btn-sm btn-primary', type: 'button', id: 'trLabGood', onclick: () => trSaveLabels(lab, { instruction: t.instruction, episodes: eps }) }, icon('check'), 'Looks good') : null,
+        h('button', { class: 'btn btn-sm', type: 'button', id: 'trLabEdit', onclick: () => { if (lab.busy) return; lab.editing = true; trLabels(lab, { focus: '#trLabTask' }); } }, any ? 'Edit' : 'Write the task')),
+      lab.err].filter(Boolean));
+  }
+  if (focus) $(focus)?.focus();
+}
+function trLabelsForm(lab, eps) {
+  const box = (id, label, value) => {
+    const area = h('textarea', { id, rows: '2', maxlength: '300', required: true, 'aria-describedby': 'trLabHint' });
+    area.value = value ?? ''; area.defaultValue = area.value;
+    area.addEventListener('input', () => area.removeAttribute('aria-invalid'));
+    return [area, h('div', { class: 'field' }, h('label', { for: id }, label), area)];
+  };
+  const [task, taskField] = box('trLabTask', 'Whole task', lab.t.instruction);
+  const parts = eps.map((e, i) => box(`trLabPart${i}`, trRange(e), e.instruction));
+  lab.areas = [task, ...parts.map(([a]) => a)];
+  return h('form', { class: 'tr-lab-form', novalidate: true, onsubmit: (e) => {
+    e.preventDefault();
+    if (lab.busy) return;
+    const empty = lab.areas.filter((a) => !a.value.trim());
+    for (const a of empty) a.setAttribute('aria-invalid', 'true');
+    if (empty.length) { trLabelsError(lab, 'Every label needs a text.'); empty[0].focus(); return; }
+    const now = (a, was) => (a.value === a.defaultValue && was ? was : a.value);      // untouched: exactly as stored (a textarea rewrites line ends)
+    trSaveLabels(lab, { instruction: now(task, lab.t.instruction), episodes: eps.map((x, i) => ({ ...x, instruction: now(parts[i][0], x.instruction) })) });
+  } }, taskField, parts.map(([, f]) => f),
+  h('p', { class: 'field-hint', id: 'trLabHint' }, 'At most 300 characters each. Keys and passwords are redacted when you save. The step ranges can’t change.'),
+  lab.err,
+  h('div', { class: 'tr-lab-acts' }, h('button', { class: 'btn btn-sm btn-primary', type: 'submit', id: 'trLabSave' }, 'Save labels'),
+    h('button', { class: 'btn btn-sm', type: 'button', id: 'trLabCancel', onclick: () => { if (!lab.busy) trLabelsView(lab); } }, 'Cancel')));
+}
+function trLabelsView(lab) { lab.editing = false; trLabels(lab, { focus: '#trLabEdit' }); }
+const trLabelsDirty = (lab) => lab.editing && lab.areas.some((a) => a.value !== a.defaultValue);
+function trLabelsHold(lab) {
+  if (!lab.editing) return false;
+  if (trLabelsDirty(lab)) trLabelsError(lab, lab.busy ? 'Still saving.' : 'Your changes aren’t saved: save them, or cancel to discard them.');
+  else if (!lab.busy) trLabelsView(lab);
+  return true;
+}
+function trLabelsError(lab, msg, { reload = false } = {}) {
+  lab.err.replaceChildren(...(msg ? [h('p', { class: 'tr-error' }, msg)] : []),
+    ...(reload ? [h('button', { class: 'btn btn-sm', type: 'button', id: 'trLabReload', onclick: () => trPreview(lab.tid, null, { from: lab }) }, icon('refresh'), 'Reload')] : []));
+}
+function trLabelsBusy(lab, on) {                   // (aria-disabled, not disabled: the focus stays on the button pressed)
+  lab.busy = on;
+  lab.root.setAttribute('aria-busy', String(on));
+  for (const b of [...lab.root.querySelectorAll('.tr-lab-acts .btn'), lab.next]) { if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+}
+const trLabelsChanged = (lab, msg) => trLabelsError(lab, `${msg}${trLabelsDirty(lab) ? ' Copy what you typed if you need it, then reload.' : ' Reload to see it as it is now.'}`, { reload: true });
+async function trSaveLabels(lab, { instruction, episodes }) {
+  if (lab.busy) return;                            // a double click saves once
+  trLabelsError(lab, ''); lab.say.textContent = '';
+  trLabelsBusy(lab, true);
+  let r = null, err = null;
+  try {
+    r = await trFetch(`${TR_API}/trajectories/${encodeURIComponent(lab.tid)}/labels`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' },
+      body: JSON.stringify({ version: lab.version, instruction, episodes: episodes.map((e) => ({ start_step: e.start_step, end_step: e.end_step, instruction: e.instruction })) }) });
+  } catch (e) { err = e; }
+  trLabelsBusy(lab, false);
+  if (r || err.status === 404) trReloadSoon();
+  if (!trLabHere(lab)) { if (err) toast(`Couldn’t save the labels: ${err.message}`); return; }   // closed meanwhile
+  if (err?.status === 404) { trClose(); toast('This trajectory was purged: its labels weren’t saved.', 4500); return; }
+  if (err?.status === 409) { trLabelsChanged(lab, 'This recording was changed since you opened it: nothing was saved.'); $('#trLabReload')?.focus(); return; }
+  if (err) { trLabelsError(lab, `Couldn’t save the labels: ${err.message}. Try again.`); return; }   // (what was typed stays)
+  Object.assign(lab, { version: r.version, t: r.trajectory, editing: false });
+  trLabels(lab, { focus: null });
+  lab.next.focus();
+  announce(r.trajectory.labels_edited ? 'Labels saved and checked.' : 'Labels checked.');
+}
+// the next one down the list (these filters) whose labels nobody checked yet, then from the top again
+async function trNextUnchecked(lab) {
+  if (lab.busy || lab.editing) return;
+  trLabelsBusy(lab, true);
+  lab.say.textContent = 'Looking for the next one…';
+  try {
+    let found = null;
+    for (const cursor of [lab.pos, '']) {
+      const l = await trFetch(`${TR_API}/trajectories?${trQuery({ checked: 'no', limit: 2, cursor })}`);
+      found = l.trajectories.find((x) => x.trajectory_id !== lab.tid);
+      if (found || !trLabHere(lab)) break;
+    }
+    if (!trLabHere(lab)) return;
+    lab.say.textContent = found ? '' : 'No other unchecked labels with these filters.';
+    if (found) await trPreview(found.trajectory_id, null, { from: lab });
+  } catch (e) { lab.say.textContent = `Couldn’t look for the next one: ${e.message}`; }
+  finally { trLabelsBusy(lab, false); }
 }
 function trStep(s, frames, tid) {
   const a = s.action ?? {}, o = s.observation ?? {};
@@ -3372,7 +3508,8 @@ function trExportDialog() {
   const radio = (name, value, label, hint, checked) => h('label', { class: 'tr-radio' }, h('input', { type: 'radio', name, value, checked }),
     h('span', {}, h('strong', {}, label), h('small', {}, hint)));
   const est = h('p', { class: 'tr-estimate', id: 'trEstimate', 'aria-live': 'polite' }, 'Estimating…');
-  const filt = [TR.f.since && `from ${TR.f.since}`, TR.f.until && `to ${TR.f.until}`, TR.f.operator && `operator ${TR.f.operator}`, TR.f.outcome && `outcome ${TR_OUTCOMES[TR.f.outcome]}`].filter(Boolean);
+  const filt = [TR.f.since && `from ${TR.f.since}`, TR.f.until && `to ${TR.f.until}`, TR.f.operator && `operator ${TR.f.operator}`, TR.f.outcome && `outcome ${TR_OUTCOMES[TR.f.outcome]}`,
+    TR.f.checked && `labels ${TR_CHECKED[TR.f.checked].toLowerCase()}`].filter(Boolean);
   const idBox = TR.identity ? h('label', { class: 'set-check tr-identity' }, h('input', { type: 'checkbox', id: 'trIdentity' }),
     h('span', {}, 'Include identities (operator sub, name and session id). Audited: only with a recorded need.')) : null;
   const dlg = trDialog({ title: 'Export training data', sub: `${filt.length ? `Filtered: ${filt.join(', ')}` : 'Everything'}. A gzip JSON Lines file; its last line says where to resume if it stops early.`, cls: 'tr-export',
@@ -3473,13 +3610,18 @@ function trPrivacyDialog() {
     } catch (e) { go.textContent = 'Purge permanently'; err.textContent = e.message; err.hidden = false; check(); }
   });
 }
-// live: a training admin purged something (here or in another tab): refresh what shows; an open preview of a purged
-// trajectory closes
+// live: a training admin purged something or checked labels (here or in another tab): refresh what shows; an open preview
+// of a purged trajectory closes, one whose labels someone else just saved says so (what is typed there stays)
 function trainingChanged(data) {
   if (!TR.on) return;
   let j = null; try { j = JSON.parse(data); } catch { return; }
   const ids = Array.isArray(j?.trajectories) ? j.trajectories.filter((x) => typeof x === 'string') : [];
   if (TR.open && ids.includes(TR.open)) { trClose(); announce('This trajectory was purged.'); toast('This trajectory was purged.'); }
+  const c = j?.action === 'labels_checked' ? j.checked : null, lab = TR.lab;
+  if (c && lab && c.id === lab.tid && c.version > lab.version && !lab.busy && trLabHere(lab)) trLabelsChanged(lab, 'Someone else just checked these labels.');
+  trReloadSoon();
+}
+function trReloadSoon() {
   if (S.view !== 'training') return;
   clearTimeout(TR.reloadT);
   TR.reloadT = setTimeout(() => loadTraining(), 300);
