@@ -254,7 +254,36 @@ if (hasKustomize) {
   ok(images.length >= 6 && images.every((i) => i.startsWith('${HARBOR_REGISTRY}/')) && /SECURE_ANALYZERS_PREFIX: \$\{HARBOR_REGISTRY\}\//.test(code) && /TRIVY_DB_REPOSITORY: \$\{HARBOR_REGISTRY\}\//.test(code),
     `CI: all ${images.length} tool images, GitLab analyzers and Trivy DBs come from Harbor`);
   ok(/ARTIFACTORY_NPM_URL/.test(code) && /_authToken=\\\$\{ARTIFACTORY_NPM_TOKEN\}/.test(code) && /npm ci/.test(code), 'CI: npm through Artifactory, token referenced (never written to .npmrc)');
-  ok(['engage', 'web-enterprise', 'auth-and-ai', 'deploy-manifests', 's3-and-segregation', 'session-lifecycle', 'virtual-buckets', 'training', 'training-admin'].every((t) => code.includes(`node test/unit/${t}.mjs`)) && /node build\/build\.mjs/.test(code) && /test\/run\.mjs --only ui\b/.test(code), 'CI: build, all unit suites and the web UI regression suite run');
+  ok(/^ {4}- node test\/run\.mjs --only unit\b/m.test(code) && /^ {4}- node test\/run\.mjs --only browser\b/m.test(code), 'CI: build guards + unit suites (run.mjs --only unit), browser + web UI regression suites (run.mjs --only browser) run');
+  // Every suite test/run.mjs registers must run in some CI job: named directly (`node test/...mjs`) or through
+  // the runner group the job calls (`node test/run.mjs [--only <group>]`). Each top-level `if (<cond>) { ... }`
+  // block of run.mjs is a group of suites; its condition (an expression over `only`) says which --only runs it.
+  {
+    const runner = read('test/run.mjs');
+    const aliases = Object.fromEntries([...(runner.match(/\(\{([^}]*)\}\)\[args/)?.[1] ?? '').matchAll(/(\w+): '(\w+)'/g)].map((m) => [m[1], m[2]]));
+    const always = { cond: 'true', files: [] }, blocks = [always];      // { cond, files }; suites outside any if run always
+    let open = null;
+    for (const line of runner.split('\n')) {
+      if (/^\S/.test(line)) {
+        const head = line.match(/^if \((.+?)\) (?:\{|await suite\()/);
+        open = head ? { cond: head[1], files: [] } : null;
+        if (open) blocks.push(open);
+      }
+      for (const m of line.matchAll(/'(test\/(?:unit|ui)\/[\w-]+\.mjs)'/g)) (open ?? always).files.push(m[1]);
+    }
+    const safe = blocks.every((b) => /^[\w\s!=&|'().,[\]]+$/.test(b.cond));     // plain comparisons over `only`, nothing else
+    const runsFor = (group) => blocks.filter((b) => safe && new Function('only', `return (${b.cond});`)(group)).flatMap((b) => b.files);
+    const registered = [...new Set(blocks.flatMap((b) => b.files))];
+    const reach = new Set();
+    for (const m of code.matchAll(/^\s*- node (test\/[\w/-]+\.mjs)(.*)$/gm)) {
+      if (m[1] !== 'test/run.mjs') { reach.add(m[1]); continue; }
+      const g = m[2].match(/--only (\w+)/)?.[1];
+      for (const f of runsFor(g ? aliases[g] ?? g : null)) reach.add(f);
+    }
+    const unreached = registered.filter((f) => !reach.has(f));
+    ok(safe && registered.length >= 19 && !unreached.length,
+      `CI: every suite test/run.mjs registers (${registered.length}) runs in a CI job${unreached.length ? ` (not run: ${unreached.join(', ')})` : ''}`);
+  }
   ok(/template: Jobs\/SAST\.gitlab-ci\.yml/.test(code) && /template: Jobs\/Secret-Detection\.gitlab-ci\.yml/.test(code) && /trivy fs/.test(code) && /trivy image --input image\.tar --exit-code 1/.test(code), 'CI: SAST, secret detection, Trivy filesystem + image CVE gate');
   ok(/\/kaniko\/executor/.test(code) && /--no-push/.test(code) && /crane push image\.tar/.test(code) && /\$\{CI_COMMIT_SHORT_SHA\}/.test(code) && /immutable/.test(code), 'CI: Kaniko build, scan before push, immutable short-SHA tag');
   ok(REGIONS.every((r) => code.includes(`deploy:${r}:`) && code.includes(`REGION: ${r}`)) && /kustomize edit set image/.test(code) && /@\$\{IMAGE_DIGEST\}/.test(code) && /\[skip ci\]/.test(code), 'CI: GitOps bump per region pins tag@digest');

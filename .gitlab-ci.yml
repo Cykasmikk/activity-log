@@ -127,17 +127,10 @@ test:unit:
   needs: [lint:manifests]
   variables:
     RENDERED_DIR: rendered                 # deploy-manifests.mjs reads these when kustomize isn't installed
+  # the runner builds dist/web (build guards) first, then every unit suite it registers; deploy-manifests.mjs
+  # checks that each suite in test/run.mjs is reached by a CI job, so a new suite can't be left out
   script:
-    - node build/build.mjs
-    - node test/unit/engage.mjs
-    - node test/unit/web-enterprise.mjs
-    - node test/unit/auth-and-ai.mjs
-    - node test/unit/deploy-manifests.mjs
-    - node test/unit/s3-and-segregation.mjs
-    - node test/unit/session-lifecycle.mjs
-    - node test/unit/virtual-buckets.mjs
-    - node test/unit/training.mjs
-    - node test/unit/training-admin.mjs
+    - node test/run.mjs --only unit
   artifacts:
     paths: [dist/]
     expire_in: 1 week
@@ -148,7 +141,7 @@ test:ui:
   extends: .npm-artifactory
   needs: []
   script:
-    - node test/run.mjs --only ui
+    - node test/run.mjs --only browser     # every browser suite + the web UI regression suite
   artifacts:
     when: on_failure
     paths: [test/.out/]

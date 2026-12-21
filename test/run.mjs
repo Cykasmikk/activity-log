@@ -2,6 +2,7 @@
 //   node test/run.mjs                 everything (~5 min; needs Chromium, see test/lib/browser.mjs)
 //   node test/run.mjs --only ui       just the build guards + the web UI regression suite (alias: --only parity)
 //   node test/run.mjs --only unit     just the build guards + the unit suites (no browser)
+//   node test/run.mjs --only browser  the build guards + every browser suite + the UI regression suite (CI test:ui)
 //   node test/run.mjs --update        rewrite the UI baselines (test/baselines/web/) instead of comparing with them
 //   --keep                            keep test/.out/tmp after a passing run
 // Logs, screenshots and the last UI snapshots are in test/.out/.
@@ -15,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'test', '.out');
 const args = process.argv.slice(2);
 const only = ({ parity: 'ui' })[args[args.indexOf('--only') + 1]] ?? (args.includes('--only') ? args[args.indexOf('--only') + 1] : null);
-if (only && !['ui', 'unit'].includes(only)) { console.error(`--only ${only}: expected ui (or parity) or unit`); process.exit(2); }
+if (only && !['ui', 'unit', 'browser'].includes(only)) { console.error(`--only ${only}: expected ui (or parity), unit or browser`); process.exit(2); }
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'shots'), { recursive: true });
 const results = [];
@@ -61,7 +62,7 @@ async function webServer(data, port) {
 }
 
 // ---------------------------------------------------------------- 2. unit suites
-if (only !== 'ui') {
+if (!only || only === 'unit') {
   await suite('unit: engagement, people and AI summary', 'test/unit/engage.mjs', []);
   await suite('unit: web container characterization, logger and config', 'test/unit/web-enterprise.mjs', []);
   await suite('unit: sign-in (OIDC/proxy/basic), hardened web server, AI retry + egress', 'test/unit/auth-and-ai.mjs', []);
@@ -75,7 +76,7 @@ if (only !== 'ui') {
 }
 
 // ---------------------------------------------------------------- 3. UI suites (web container in a real browser)
-if (!only) {
+if (!only || only === 'browser') {
   {
     const port = await freePort(3157), s = await webServer(tmp('web-data'), port);
     try { await suite('ui: recording a shared screen, AI model, engagement, summary, export', 'test/ui/screen-share.mjs', [s.url, path.join(OUT, 'shots')]); }

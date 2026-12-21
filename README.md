@@ -165,6 +165,7 @@ npm run build                     # dist/web, with the build guards
 npm test                          # everything: build guards, unit suites, UI suites, UI regression (several minutes)
 node test/run.mjs --only unit     # build guards + unit suites (no browser)
 node test/run.mjs --only ui       # build guards + every screen and dialog vs test/baselines/web (needs Chromium)
+node test/run.mjs --only browser  # build guards + every browser suite + UI regression (what CI's test:ui runs)
 ```
 
 ## Other flavours
