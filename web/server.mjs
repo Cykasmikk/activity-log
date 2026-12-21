@@ -138,6 +138,13 @@ const QUIET = new Set(['/healthz', '/readyz', '/api/capture', '/api/status', '/a
 const LIVE_PER_PERSON = 6;                 // open tabs per person on /api/stream (more get 429 and fall back to polling)
 const LIVE_HEARTBEAT_MS = 25_000;         // comment line on quiet streams, well inside the mesh's 60 s idle timeout
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The request target, read once: everything (gates, body caps, sign-in, the API itself) sees this one URL. Only the
+// origin form ("/path?query") is served; an absolute form, "//host", "*" or a backslash in the path (which URL parsing
+// turns into "/") is refused (null), so no two readers can ever disagree about the path.
+export function requestTarget(raw) {
+  if (typeof raw !== 'string' || raw[0] !== '/' || raw[1] === '/' || raw.split(/[?#]/, 1)[0].includes('\\')) return null;
+  try { const u = new URL(`http://local${raw}`); u.hash = ''; return u.host === 'local' ? u : null; } catch { return null; }
+}
 
 // Start the web container's server. Resolves once it is listening; { server, port, shutdown(signal) }.
 export async function startServer(cfg, {
@@ -333,7 +340,7 @@ export async function startServer(cfg, {
       return json(200, { ok: true, text: ev.text.length });
     }
     events = createEventApi({
-      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice, shared: sessionShared, requestId: () => als.getStore()?.trace?.['x-request-id'] ?? null,
+      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, isRecording: sub ? (id) => { const a = curDb.access(id); return !!a && db.isRecordingSession(a.owner, id); } : null, mayChangeAi: multiUser ? () => als.getStore()?.aiAdmin === true : null, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice, shared: sessionShared, requestId: () => als.getStore()?.trace?.['x-request-id'] ?? null,
       recorder: {
         name: 'web-container',
         async started(st) {
@@ -485,8 +492,10 @@ export async function startServer(cfg, {
     : null);
 
   async function route(req, res, ctx, rlog, seen) {
-    let url;
-    try { url = new URL(req.url, 'http://local'); } catch { return send(res, 400, '{"error":"bad request"}'); }
+    let gone = false, onGone = null;                             // the client went away (at any time from here on)
+    res.once('close', () => { gone = true; onGone?.(); });
+    const url = requestTarget(req.url);
+    if (!url) return send(res, 400, '{"error":"bad request"}');
     seen.path = url.pathname;
     try {
       // probes: kubelet and the mesh call these by pod IP, without a Host name or credentials
@@ -553,14 +562,18 @@ export async function startServer(cfg, {
         if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-sp-viewer'] !== '1') return send(res, 403, '{"error":"forbidden"}');
         const actor = actorOf(seen.who);
         // the deployment's AI model is everyone's: in multi-user mode only admins (OIDC_ADMIN_GROUPS) change, test or probe it,
-      // also when no admin group is set (then nobody does); single-user modes (none, basic) are unchanged
-      if (multiUser && url.pathname === '/api/ai' && req.method === 'POST' && !actor?.admin) {
+        // also when no admin group is set (then nobody does); single-user modes (none, basic) are unchanged. The AI
+        // service asks again (mayChangeAi, from this request's own person), so this path check isn't the only barrier.
+        const scope = als.getStore();
+        if (scope) scope.aiAdmin = actor?.admin === true;
+        const aiWrite = url.pathname === '/api/ai' && req.method !== 'GET' && req.method !== 'HEAD';
+        if (multiUser && aiWrite && !actor?.admin) {
           return send(res, 403, JSON.stringify({ error: 'Only administrators can change deployment AI settings.' }));
         }
         const chunks = []; let n = 0; const max = MAX_BODY[url.pathname] ?? 64 * 1024;
         for await (const c of req) { n += c.length; if (n > max) return send(res, 413, '{"error":"too large"}'); chunks.push(c); }
         const headers = Object.entries(req.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding|keep-alive|upgrade)$/i.test(k));
-        const request = new Request(`http://local${req.url}`, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
+        const request = new Request(url, { method: req.method, headers, body: chunks.length ? Buffer.concat(chunks) : undefined });
         const rt = runtimeFor(actor);
         const delId = req.method === 'DELETE' ? url.pathname.match(/^\/api\/sessions\/([\w-]+)$/)?.[1] : null;
         const delVb = delId ? db.vbOf(delId) : undefined;            // for the audit line only (taken before it goes)
@@ -569,7 +582,7 @@ export async function startServer(cfg, {
           rlog.error('api error', { path: url.pathname, detail: (await r.text().catch(() => '')).slice(0, 2000) });
           return internalError(res, ctx.request_id);
         }
-        if (multiUser && url.pathname === '/api/ai' && req.method === 'POST' && r.status === 200) {
+        if (multiUser && aiWrite && r.status === 200) {
           for (const other of tenants.values()) if (other !== rt) other.events.reloadAi();
         }
         const delMatch = req.method === 'DELETE' && r.status === 200 && url.pathname.match(/^\/api\/sessions\/([\w-]+)$/);
@@ -613,7 +626,8 @@ export async function startServer(cfg, {
         res.writeHead(r.status, { ...Object.fromEntries(r.headers), ...SECURITY });
         if (!r.body) return res.end();
         const reader = r.body.getReader();                       // stream (Ask AI sends its steps as they happen)
-        res.on('close', () => reader.cancel().catch(() => {}));
+        onGone = () => reader.cancel().catch(() => {});          // stops the model call and frees the Ask AI slot
+        if (gone) return void onGone();                          // it left before the API answered
         for (;;) { const { value, done } = await reader.read(); if (done) break; res.write(value); }
         return res.end();
       }
@@ -687,60 +701,53 @@ export async function startServer(cfg, {
   }
 
   // ---------------------------------------------------------------- graceful shutdown
+  // The grace period is shared out, so nothing slow (a request, a model call, one person's build) takes everyone's time:
+  //   requests in flight                                     until `saveFrom`
+  //   every person's screen reader and recording, at once    until `readUntil`, then each recording is saved
+  //   refreshes and builds after Stop, waited for once       until `tailFrom`
+  //   trajectories, the retention sweep, object storage      until `deadline`
   let stopping = null;
   function shutdown(signal = 'shutdown') {
     stopping ??= (async () => {
       draining = true;
       hub.closeAll();                     // live streams would otherwise hold the drain open for the whole grace period
       trainingAdmin.abortAll();           // so would exports (resumable from their last next_cursor)
-      const deadline = Date.now() + cfg.shutdownGraceMs;
-      log.info('shutting down: draining', { signal, inflight, grace_ms: cfg.shutdownGraceMs });
+      const grace = cfg.shutdownGraceMs, deadline = Date.now() + grace;
+      const tailFrom = deadline - Math.min(5_000, grace / 4), readUntil = tailFrom - Math.min(1_000, grace / 10), saveFrom = tailFrom - Math.min(5_000, grace / 4);
+      const left = (until) => Math.max(0, until - Date.now());
+      const within = (p, until) => Promise.race([p.then(() => true, () => true), sleep(left(until)).then(() => false)]);   // false: not in time
+      log.info('shutting down: draining', { signal, inflight, grace_ms: grace });
       for (const t of timers) clearInterval(t);
       retention.stop();
-      if (drainDelayMs > 0) await sleep(Math.min(drainDelayMs, cfg.shutdownGraceMs));
+      if (drainDelayMs > 0) await sleep(Math.min(drainDelayMs, grace));
       const closed = new Promise((r) => server.close(() => r()));
       server.closeIdleConnections();
-      while (inflight > 0 && Date.now() < deadline) await sleep(25);
-      if (inflight > 0) log.warn('shutdown grace period over: closing open connections', { inflight });
+      while (inflight > 0 && Date.now() < saveFrom) await sleep(25);
+      if (inflight > 0) log.warn('shutdown: the time for requests is over: closing open connections', { inflight });
       server.closeAllConnections();
-      await Promise.race([closed, sleep(1000)]);
+      await within(closed, Math.min(Date.now() + 1000, readUntil));
       auth.close();
-      if (!started) {                     // object storage start-up still running: give it what is left of the grace period
-        const done = await Promise.race([startup.then(() => true), sleep(Math.max(0, deadline - Date.now() - 1000)).then(() => false)]);
-        if (!done) log.warn('shutdown: object storage start-up did not finish in time (it runs again at the next start)');
-      }
-      // flush every active user's screen reader and snapshot their open recording within the grace period
+      if (!started && !(await within(startup, saveFrom))) log.warn('shutdown: object storage start-up did not finish in time (it runs again at the next start)');
       const rts = activeRuntimes();
-      for (const rt of rts) {
-        if (rt.vision) {
-          const left = Math.max(500, deadline - Date.now() - 1000);
-          const done = await Promise.race([rt.vision.flush().then(() => true, () => true), sleep(left).then(() => false)]);
-          if (!done) { log.warn('shutdown: screen reader did not finish in time', { user: rt.sub ?? undefined, queued_pictures: rt.vision.stats().queued, waited_ms: left }); rt.vision.reset(); }
+      await Promise.all(rts.map(async (rt) => {
+        if (rt.vision && !(await within(rt.vision.flush(), readUntil))) {
+          log.warn('shutdown: screen reader did not finish in time', { user: rt.sub ?? undefined, queued_pictures: rt.vision.stats().queued });
+          rt.vision.reset();
         }
-        await rt.state.get().then((st) => st.recording && rt.events.snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
-        const rest = Math.max(0, deadline - Date.now());
-        const finished = await Promise.race([rt.events.finished().then(() => true, () => true), sleep(rest).then(() => false)]);
-        if (!finished) log.warn('shutdown: the stopped session was not refreshed in time', { user: rt.sub ?? undefined, waited_ms: rest });
-        // engagements and the summary written after Stop (or asked for): saved before the database closes, within the grace period
-        const left = Math.max(0, deadline - Date.now());
-        const built = await Promise.race([rt.events.builds().then(() => true, () => true), sleep(left).then(() => false)]);
-        if (!built) log.warn('shutdown: a summary or engagements build did not finish in time', { user: rt.sub ?? undefined, waited_ms: left });
+        const saved = rt.state.get().then((st) => st.recording && rt.events.snapshot()).catch((e) => log.error('saving the recording session failed', { err: e }));
+        if (!(await within(saved, tailFrom))) log.warn('shutdown: the recording session was not saved in time', { user: rt.sub ?? undefined });
+      }));
+      const refreshed = await Promise.all(rts.map((rt) => within(rt.events.finished(), tailFrom)));
+      rts.forEach((rt, i) => { if (!refreshed[i]) log.warn('shutdown: the stopped session was not refreshed in time', { user: rt.sub ?? undefined }); });
+      // engagements and summaries written after Stop (or asked for): saved before the database closes
+      if (!(await within(Promise.all(rts.map((rt) => rt.events.builds())), tailFrom))) {
+        log.warn('shutdown: a summary or engagements build did not finish in time', { builds: rts.reduce((n, rt) => n + rt.events.activeBuilds(), 0) });
       }
-      {
-        const rest = Math.max(0, deadline - Date.now());
-        const done = await Promise.race([training.settled().then(() => true, () => true), sleep(rest).then(() => false)]);
-        if (!done) log.warn('shutdown: training trajectories did not finish in time (finished at the next start)', { waited_ms: rest });
-      }
-      {
-        const rest = Math.max(0, deadline - Date.now());
-        const swept = await Promise.race([retention.idle().then(() => true, () => true), sleep(rest).then(() => false)]);
-        if (!swept) log.warn('shutdown: the retention sweep did not finish in time', { waited_ms: rest });
-      }
-      if (s3) {
-        const rest = Math.max(0, deadline - Date.now());
-        const synced = await Promise.race([db.flushS3().then(() => true, () => true), sleep(rest).then(() => false)]);
-        if (!synced) log.warn('shutdown: object storage sync did not finish in time', { waited_ms: rest });
-      }
+      const [trained, swept, synced] = await Promise.all([within(training.settled(), deadline), within(retention.idle(), deadline), s3 ? within(db.flushS3(), deadline) : true]);
+      if (!trained) log.warn('shutdown: training trajectories did not finish in time (finished at the next start)');
+      if (!swept) log.warn('shutdown: the retention sweep did not finish in time');
+      // (once more: the trajectories and the sweep may have queued copies meanwhile)
+      if (s3 && !(synced && await within(db.flushS3(), deadline))) log.warn('shutdown: object storage sync did not finish in time');
       try { db.close(); } catch (e) { log.error('closing the database failed', { err: e }); }
       log.info('shutdown complete', { signal });
     })();

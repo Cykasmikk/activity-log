@@ -54,7 +54,7 @@ export function modelIds(body) {
 const ERROR_TEXT = Object.freeze({
   ai_off: 'Can’t reach the AI model, or it took too long to answer. Try again in a moment.',
   ai_auth: 'The AI model refused the API key. Check it in Settings › AI model.',
-  ai_blocked: 'The AI model’s address is outside this deployment’s allowed AI endpoints.',
+  ai_blocked: 'The AI model’s address is outside this deployment’s allowed AI endpoints, or it redirects to another address.',
   ai_error: 'The AI model couldn’t answer this time. Try again; if it keeps failing, ask your administrator to check the AI model.',
   ai_none: 'Connect an AI model in Settings first.',
   internal: 'Something went wrong while answering. Try again.',
@@ -85,6 +85,9 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
   const maxRetries = Math.max(0, Math.min(2, Math.floor(Number(retries)) || 0));
   const allowed = () => { try { return !validateUrl || validateUrl(root) === true; } catch { return false; } };
   const blocked = () => Object.assign(new Error(`The AI model at ${where} is outside this deployment’s allowed AI endpoints.`), { code: 'ai_blocked' });
+  // A redirect is never followed: it would lead (with the prompt, and the key on the same host) to an address
+  // validateUrl never saw. redirect: 'manual' answers it as is in Node and as an opaque answer in a browser.
+  const redirected = (r) => r.type === 'opaqueredirect' || [301, 302, 303, 307, 308].includes(r.status);
   const cancelled = () => Object.assign(new Error('The AI call was cancelled.'), { code: 'aborted' });
   const withTrace = (extra) => ({ ...traceOnly(typeof traceHeaders === 'function' ? traceHeaders() : traceHeaders), ...traceOnly(extra), ...headers });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -107,7 +110,7 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
       const deadline = AbortSignal.timeout(timeoutMs);             // one deadline across retries
       const signal = outer ? AbortSignal.any([deadline, outer]) : deadline;
       const hdrs = withTrace(callTrace);
-      const post = (quick) => fetch(`${root}/chat/completions`, { method: 'POST', headers: hdrs, signal,
+      const post = (quick) => fetch(`${root}/chat/completions`, { method: 'POST', headers: hdrs, signal, redirect: 'manual',
         body: JSON.stringify({ model: vision ? vModel : model, messages, temperature, stream: false, ...(quick ? { reasoning_effort: 'none' } : {}),
           ...(tools ? { tools, tool_choice: 'auto' } : {}), ...(json ? { response_format: { type: 'json_object' } } : {}) }) });
       const send = async (quick) => {                              // transient overload (429/502/503/504): back off and retry
@@ -123,6 +126,10 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
     } catch (e) {
       if (outer?.aborted) throw cancelled();
       throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The AI model took too long to answer.' : `Can’t reach the AI model at ${where}.`), { code: 'ai_off' });
+    }
+    if (redirected(r)) {
+      await r.body?.cancel().catch(() => {});
+      throw Object.assign(new Error(`The AI model at ${where} answered with a redirect, which is never followed.`), { code: 'ai_blocked', upstreamStatus: r.status });
     }
     if (!r.ok) {
       // the model's own error body is kept apart (`detail`, for the log), never in the message
@@ -153,7 +160,8 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
   async function listModels({ timeoutMs = 4000 } = {}) {
     if (!allowed()) return { up: false, models: [], error: 'not an allowed AI endpoint' };
     try {
-      const r = await fetch(`${root}/models`, { headers: withTrace(), signal: AbortSignal.timeout(timeoutMs) });
+      const r = await fetch(`${root}/models`, { headers: withTrace(), redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+      if (redirected(r)) { await r.body?.cancel().catch(() => {}); return { up: false, models: [], error: 'redirects to another address (not followed)' }; }
       if (!r.ok) { await r.body?.cancel().catch(() => {}); return { up: false, models: [], error: r.status === 401 || r.status === 403 ? 'API key refused' : `HTTP ${r.status}` }; }
       return { up: true, models: modelIds(await r.json().catch(() => null)) };
     } catch { return { up: false, models: [], error: 'not answering' }; }

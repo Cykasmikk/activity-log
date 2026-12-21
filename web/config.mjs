@@ -82,6 +82,7 @@
 //   RETENTION_TRAINING_DAYS         training telemetry kept this long (default 730; required, at most 1825, in production)
 //   RETENTION_TRAINING_FRAMES_DAYS  pictures in training telemetry (default 180, at most RETENTION_TRAINING_DAYS)
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { redact } from './logger.mjs';
@@ -157,19 +158,27 @@ const isLinkLocal = (h) => {
   return false;
 };
 
-// The pod itself, however it's written: localhost and *.localhost, 127.0.0.0/8, 0.0.0.0/8, ::1, :: and IPv4-mapped or
-// -compatible forms of those. In a production region these reach the sidecar (Envoy admin on :15000) and the app's own
+// Names /etc/hosts gives the machine itself: the usual loopback aliases, and its own host name (a pod's is the pod name;
+// its headless-service name starts with it).
+const LOOPBACK_NAME = /^(localhost\d?|ip6-localhost|ip6-loopback|localhost\d?\.localdomain\d?)$/;
+const OWN_HOST = os.hostname().toLowerCase().replace(/\.$/, ''), OWN_SHORT = OWN_HOST.split('.')[0];
+const isOwnName = (name) => !!OWN_SHORT && (name === OWN_HOST || name === OWN_SHORT || name.startsWith(`${OWN_SHORT}.`));
+// The pod itself, however it's written: localhost and *.localhost, the names above, 127.0.0.0/8, 0.0.0.0/8, ::1, :: and
+// IPv4-mapped, -compatible or NAT64 (64:ff9b::/96) forms of those. In a production region these reach the sidecar (Envoy admin on :15000) and the app's own
 // ports, never an AI model, so the AI egress policy refuses them unless AI_ALLOWED_HOSTS names the host itself.
 const isLocalOnly = (h) => {
   const name = String(h ?? '').toLowerCase().replace(/\.$/, '');
-  if (name === 'localhost' || name.endsWith('.localhost')) return true;
+  if (LOOPBACK_NAME.test(name) || name.endsWith('.localhost')) return true;
   const p = ipv4Parts(name);
   if (p) return p[0] === 127 || p[0] === 0;
+  if (isOwnName(name)) return true;
   const g = ipv6Groups(name.replace(/^\[|\]$/g, ''));
   if (!g) return false;
   if (g.slice(0, 7).every((x) => x === 0) && g[7] <= 1) return true;                  // ::, ::1
   const low = g[6] >> 8;                                                                  // first byte of an embedded IPv4
-  return g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0) && (low === 127 || low === 0);  // ::ffff:127/104, ::127/104
+  if (low !== 127 && low !== 0) return false;
+  return (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0))         // ::ffff:127/104, ::127/104
+    || (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0));         // 64:ff9b::127.0.0.0/104
 };
 
 // Cluster-internal or private-network hosts: never public SaaS.

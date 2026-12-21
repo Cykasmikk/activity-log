@@ -71,7 +71,7 @@ export const isVmAction = (a) => !!(a?.vm || a?.in_vm || VM_APPS.test(a?.app ?? 
 const keyName = (k) => (k.startsWith('app:') || k.startsWith('title:') ? k.slice(k.indexOf(':') + 1) : k);
 
 // ---------------------------------------------------------------- people
-const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const norm = (s) => String(s ?? '').normalize('NFKD').replace(/[̀-ͯ\u200c\u200d]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const idKey = (i) => `${i.platform}|${norm(i.handle || i.display_name)}`;
 let n = 0;
 const newId = (p) => `${p}${Date.now().toString(36)}${(n++ % 1296).toString(36)}`;
@@ -517,8 +517,9 @@ export function createEngager(host) {
     if (!todo.length || !host.ai) return;
     for (let i = 0; i < todo.length; i += 30) {
       const batch = todo.slice(i, i + 30);
-      const listing = batch.map((k) => `- key: ${k} | seen as: ${samples.get(k) ?? keyName(k)}`).join('\n');
-      const j = await host.ai.json(CLASSIFY_PROMPT, listing, { timeoutMs: 120_000 });
+      const u = untrustedQuote();                  // keys and samples come from window titles: one quoted block, one line each
+      const listing = batch.map((k) => `- key: ${k} | seen as: ${samples.get(k) ?? keyName(k)}`.replace(/\s+/g, ' ')).join('\n');
+      const j = await host.ai.json(`${CLASSIFY_PROMPT}\n${u.rule}`, u.q(`\n${listing}\n`), { timeoutMs: 120_000 });
       for (const p of Array.isArray(j.platforms) ? j.platforms : []) {
         if (!batch.includes(p.key)) continue;
         await host.platforms.set(p.key, { key: p.key, name: str(p.name, 60) ?? keyName(p.key), social: p.social === true,
@@ -548,12 +549,12 @@ export function createEngager(host) {
     for (let i = 0; i < todo.length; i += MAX_LINES) {
       const chunk = todo.slice(i, i + MAX_LINES);
       const start = chunk[0].a.time, end = chunk[chunk.length - 1].a.time;
-      const u = untrustedQuote();                  // window titles and screen text are other people's words: quoted data
-      const lines = chunk.map(({ a, key }) => `${a.time} [${key}] ${a.app ?? ''}: ${a.summary}${a.url && !a.summary.includes(a.url) ? ` <${a.url}>` : ''}${a.target && !a.summary.includes(a.target) ? ` (in ${u.q(`“${String(a.target).slice(0, 300)}”`)})` : ''}${a.window ? ` (window ${u.q(`“${String(a.window).slice(0, 300)}”`)})` : ''}`);
+      const u = untrustedQuote();                  // summaries, window titles and screen text hold other people's words: quoted data
+      const lines = chunk.map(({ a, key }) => `${a.time} [${key}] ${a.app ?? ''}: ${a.summary}${a.url && !a.summary.includes(a.url) ? ` <${a.url}>` : ''}${a.target && !a.summary.includes(a.target) ? ` (in “${String(a.target).slice(0, 300)}”)` : ''}${a.window ? ` (window “${String(a.window).slice(0, 300)}”)` : ''}`.replace(/\s+/g, ' '));
       const screens = host.screens ? await host.screens(new Date(Date.parse(start) - 60_000).toISOString(), new Date(Date.parse(end) + 30_000).toISOString()).catch(() => []) : [];
       const ctx = pickScreens(screens, chunk.map((c) => c.key), { quote: u.q });
       const known = st.people.slice(0, 60).map((p) => `${p.name} (${p.identities.map((x) => x.platform + (x.handle ? ' ' + x.handle : '')).join(', ')})`);
-      const content = `ACTIONS (time [platform key] app: what they did):\n${lines.join('\n')}` +
+      const content = `ACTIONS (time [platform key] app: what they did):\n${u.q(`\n${lines.join('\n')}\n`)}` +
         (ctx.length ? `\n\nSCREEN TEXT at the time (for context: names, handles, who a chat is with):\n${ctx.join('\n---\n')}` : '') +
         (known.length ? `\n\nPEOPLE ALREADY KNOWN this session (reuse these exact names):\n${known.join('\n')}` : '');
       const j = await host.ai.json(`${EXTRACT_PROMPT}\n${u.rule}`, content);

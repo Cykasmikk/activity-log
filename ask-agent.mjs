@@ -6,7 +6,7 @@
 // dbSource(db) is that source for backends that keep events themselves (the web container); sessionSource(s) answers
 // from one saved session only (Ask AI while a session is open: never other sessions or live activity in its window).
 import { toActions, cleanScreenText, vmName } from './actions.mjs';
-import { conversationLines, twoSidedOf, BACKGROUND_LABEL, untrustedQuote } from './session-format.mjs';
+import { conversationLines, quoteLines, twoSidedOf, BACKGROUND_LABEL, untrustedQuote } from './session-format.mjs';
 import { aiErrorCode, aiErrorText } from './ai-client.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer
@@ -15,11 +15,12 @@ export const fmtTime = (t) => new Date(t).toLocaleString('en-AU', { weekday: 'sh
 export const since = (minutes, dflt = 120) => new Date(Date.now() - Math.min(Math.max(Number(minutes) || dflt, 1), 31 * 24 * 60) * 60_000).toISOString();
 
 // One-line actions for the model, newest 200.
-export function actionLines(acts, kind = 'all') {
+// quote: wraps the lines as one quoted block (window titles, targets and AI replies in them are other people's words)
+export function actionLines(acts, kind = 'all', { quote = null } = {}) {
   let a = acts;
   if (kind && kind !== 'all') a = a.filter((x) => x.action === kind);
-  const lines = a.slice(-200).map((x) => `${fmtTime(x.time)} ${x.app ?? ''}: ${x.summary}${x.in_vm ? ` [VM: ${x.in_vm}]` : ''}${x.seen ? ' (seen on screen)' : ''}`);
-  return { count: a.length, shown: lines.length, actions: lines };
+  const lines = a.slice(-200).map((x) => `${fmtTime(x.time)} ${x.app ?? ''}: ${x.summary}${x.in_vm ? ` [VM: ${x.in_vm}]` : ''}${x.seen ? ' (seen on screen)' : ''}`.replace(/\s+/g, ' '));
+  return { count: a.length, shown: lines.length, actions: quoteLines(lines, quote) };
 }
 // Engagements (from engage.mjs) for the model.
 // person: part of a person's name, a conversation (thread), a group chat's name or one of its members.
@@ -27,9 +28,9 @@ export function actionLines(acts, kind = 'all') {
 // my_actions with kind 'all': the conversation two-sided (the user's actions and what came in for them, in time order)
 // and, apart, the low-priority background of what else was on screen. A kind filter is the user's own actions only.
 export const CONTEXT_BUDGET = 24_000;                     // characters of one my_actions answer
-// quote: wraps received and seen text as quoted data (the agent's untrustedQuote().q)
+// quote: wraps the actions, received and seen text as quoted data (the agent's untrustedQuote().q)
 export function timelineLines({ actions = [], received = [], seen = [] }, kind = 'all', { budget = CONTEXT_BUDGET, quote = undefined } = {}) {
-  if (kind && kind !== 'all') return actionLines(actions, kind);
+  if (kind && kind !== 'all') return actionLines(actions, kind, { quote });
   const { main, background } = conversationLines({ actions, received, seen }, { budget, maxLines: 200, perMessage: 600, quote,
     time: fmtTime, action: (a) => `${a.summary}${a.in_vm ? ` [VM: ${a.in_vm}]` : ''}${a.seen ? ' (seen on screen)' : ''}` });
   return { count: actions.length + received.length, received: received.length, shown: main.length, actions: main,

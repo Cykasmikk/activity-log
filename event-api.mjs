@@ -51,7 +51,9 @@ const genericWindow = replaceableWindow;
 // notify(type, id, info): optional, told when a session changed ('changed': started, imported, renamed, shared,
 // finished; info.before = who could read it before a sharing change) or was deleted ('deleted'; info = the store's
 // answer, with who could read it). The web container pushes these to open tabs (web/live.mjs).
-export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console, notify = null, requestId = null, shared = null }) {
+// isRecording(id): optional, multi-user hosts: is this session being recorded right now, by whoever owns it.
+// liveCacheMax: most bytes of the recording session's events kept in memory between autosaves.
+export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, mayChangeAi = null, isRecording = null, featureOpts = null, log = console, notify = null, requestId = null, shared = null, liveCacheMax = 32 * 1024 * 1024 }) {
   const emit = (type, id, info) => { try { notify?.(type, id, info); } catch (e) { log.warn(`session ${type} notice failed: ${e.message}`); } };
   const getState = () => state.get();
   const setState = (x) => state.set(x);
@@ -93,27 +95,43 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   // The live session's events are kept between autosaves: with a store that can watch its events (db.watchEvents), the
   // next one reads only what came in or changed since (from the earliest event written or removed), not every event
   // from the start again. Any other session (refinish) is read whole, as is the live one when it changes.
+  // Bounded: screen text (most of the bytes) is kept only for the captures of a session with screenshots, the one reader
+  // that needs it, and only while everything fits in liveCacheMax; past it the texts go and that reader (text: true)
+  // reads the session whole; when not even the rest fits, nothing is kept and every read is a whole one.
   const MAX_EVENTS = 200_000;
-  let live = null;                                 // { id, start, until, list, watch, sizes }
+  let live = null;                                 // { id, start, until, list, bytes, noText, watch, sizes }
+  const bytesOf = (e) => { let n = 64; for (const v of Object.values(e)) n += 16 + (typeof v === 'string' ? v.length * 2 : Array.isArray(v) ? v.reduce((k, x) => k + 16 + String(x).length * 2, 0) : 0); return n; };
+  const withoutText = (e) => { if (e.kind !== 'screen' || e.text === undefined) return e; const { text, ...rest } = e; return rest; };
   // one reader of the cache at a time (the autosave and the engagement pass both use it): a second caller never sees a
   // half-updated cache or misses a change the first one took
   let reading = Promise.resolve();
-  const eventsOf = (s, end) => { const p = reading.then(() => readEvents(s, end)); reading = p.catch(() => {}); return p; };
-  async function readEvents(s, end) {
-    if (!s.id || typeof db.watchEvents !== 'function') return (await db.range(s.started_at, end, { newestFirst: false, limit: MAX_EVENTS })).list;
-    if (live?.id !== s.id || live.start !== s.started_at) live = { id: s.id, start: s.started_at, until: null, list: null, watch: db.watchEvents(), sizes: new Map() };
-    const changed = live.watch.take();             // taken and read with no await between them: nothing slips through
-    let list;
-    if (!live.list) list = (await db.range(s.started_at, end, { newestFirst: false, limit: MAX_EVENTS })).list;
-    else {
-      const cut = changed !== null && changed < live.until ? changed : live.until;
-      let i = live.list.length;
-      while (i > 0 && live.list[i - 1].time >= cut) i--;          // the list is in (time, id) order, as the store reads it
-      const kept = live.list.slice(0, i);
-      const { list: more } = await db.range(cut > s.started_at ? cut : s.started_at, end, { newestFirst: false, limit: MAX_EVENTS - kept.length });
-      list = kept.concat(more);
-    }
-    live.list = list; live.until = end;
+  const eventsOf = (s, end, o) => { const p = reading.then(() => readEvents(s, end, o)); reading = p.catch(() => {}); return p; };
+  async function readEvents(s, end, { text = false } = {}) {
+    const whole = async () => (await db.range(s.started_at, end, { newestFirst: false, limit: MAX_EVENTS })).list;
+    if (!s.id || typeof db.watchEvents !== 'function') return whole();
+    if (live?.id !== s.id || live.start !== s.started_at) live = { id: s.id, start: s.started_at, until: null, list: null, bytes: 0, noText: false, watch: db.watchEvents(), sizes: new Map() };
+    const c = live;                                // (a Stop or a delete may drop `live` while this reads)
+    const changed = c.watch.take();                // taken and read with no await between them: nothing slips through
+    const slim = (e) => (!c.noText && s.screenshots && e.frame != null ? e : withoutText(e));
+    let list, kept = [], more, bytes = 0;
+    try {
+      if (!c.list || (text && c.noText)) more = list = await whole();
+      else {
+        const cut = changed !== null && changed < c.until ? changed : c.until;
+        let i = c.list.length;
+        bytes = c.bytes;
+        while (i > 0 && c.list[i - 1].time >= cut) bytes -= bytesOf(c.list[--i]);   // the list is in (time, id) order, as the store reads it
+        kept = c.list.slice(0, i);
+        more = (await db.range(cut > s.started_at ? cut : s.started_at, end, { newestFirst: false, limit: MAX_EVENTS - kept.length })).list;
+        list = kept.concat(more);
+      }
+    } catch (e) { if (live === c) live = null; throw e; }     // the change it took would be lost: the next read is a whole one
+    const add = more.map(slim);
+    for (const e of add) bytes += bytesOf(e);
+    c.list = kept.concat(add);
+    if (bytes > liveCacheMax && !c.noText && s.screenshots) { c.noText = true; c.list = c.list.map(withoutText); bytes = c.list.reduce((n, e) => n + bytesOf(e), 0); }
+    if (bytes > liveCacheMax) { c.list = null; bytes = 0; }
+    c.bytes = bytes; c.until = end;
     return list;
   }
   // a kept picture's size: the store's size-only lookup (never the picture itself), else the picture as before
@@ -126,7 +144,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
   }
   // a session's actions (and kept screenshots) from the activity between its start and `end`
   async function fill(s, end) {
-    const list = await eventsOf(s, end);
+    const list = await eventsOf(s, end, { text: s.screenshots === true });
     s.actions = toActions(list);
     // what came in for the user and what else was seen (two-sided capture): kept on the session, verbatim (session-format.mjs)
     const two = twoSidedOf(list);
@@ -392,7 +410,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (window?.start && window?.end) forgetRecent(window.start, window.end);
   }
   const svc = createAiService({
-    flavour, kv, log, shared: sh, requestId: requestId ?? undefined, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
+    flavour, kv, log, shared: sh, requestId: requestId ?? undefined, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, mayChangeAi: mayChangeAi ?? undefined, isRecording: isRecording ?? undefined, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
     sessions: {
       get: (id) => db.get('sessions', id),
       update: (id, fn) => lockedSession(id, async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s, { update: true }); } }),
@@ -577,7 +595,9 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
 
   return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames,
     // engagements / summaries still being written (after Stop, or asked for): resolves when none is left
-    builds: () => svc.settled(),
+    builds: () => svc.settled(), activeBuilds: () => svc.activeBuilds().length,
+    // the live events cache's size (rows, bytes), for tests and diagnostics
+    liveCache: () => ({ rows: live?.list?.length ?? 0, bytes: live?.list ? live.bytes : 0 }),
     // the web container's per-user runtimes: Settings › AI model changed by another user; nothing left to finish
     reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length && !svc.asking(),
     // is this session still being finished after Stop (the host's store refuses to delete it meanwhile, 409)

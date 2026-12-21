@@ -444,7 +444,7 @@ export function createAuthProvider(cfg, {
     }
     let tokens;
     try {
-      const r = await fetchImpl(disco.token_endpoint, { method: 'POST', headers, body: form.toString(), signal: AbortSignal.timeout(httpTimeoutMs) });
+      const r = await fetchImpl(disco.token_endpoint, { method: 'POST', headers, body: form.toString(), redirect: 'manual', signal: AbortSignal.timeout(httpTimeoutMs) });
       if (!r.ok) { log.warn('oidc token exchange failed', { status: r.status }); return err(502, 'sign-in failed', 'failed'); }
       tokens = await r.json();
     } catch (e) {

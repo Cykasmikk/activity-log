@@ -655,7 +655,7 @@ try {
       ok(!logs.some(([, m]) => /screen reader did not finish/.test(m)), 'DD-11: no timeout logged when the reader finishes in time');
     }
     const src = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
-    ok(/Promise\.race\(\[(?:VISION|rt\.vision)\.flush\(\)/.test(src) && /queued_pictures: (?:VISION|rt\.vision)\.stats\(\)\.queued/.test(src) && /Math\.max\((?:500|1000), deadline - Date\.now\(\) - 1000\)/.test(src),
+    ok(/within\(rt\.vision\.flush\(\), readUntil\)/.test(src) && /queued_pictures: rt\.vision\.stats\(\)\.queued/.test(src) && /readUntil = tailFrom - /.test(src),
       'DD-11: the flush is bounded by the grace period and logs the pictures left on timeout');
   }
 

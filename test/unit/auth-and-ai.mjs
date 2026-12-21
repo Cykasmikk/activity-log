@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -55,7 +56,9 @@ async function startIdp() {
       st.jwksFetches++;
       return send(200, { keys: st.published.map((k) => ({ ...keys[k].jwk, kid: k, use: 'sig', ...(keys[k].kty === 'EC' ? { alg: keys[k].jwk.crv === 'P-256' ? 'ES256' : 'ES384' } : {}) })) });
     }
+    if (u.pathname === '/moved') { st.moved = (st.moved ?? 0) + 1; req.resume(); return send(200, {}); }
     if (u.pathname === '/as/token.oauth2' && req.method === 'POST') {
+      if (st.tokenRedirect) { req.resume(); res.writeHead(307, { Location: `${issuer}/moved` }); return res.end(); }
       st.tokenCalls++;
       let body = ''; for await (const c of req) body += c;
       const f = new URLSearchParams(body);
@@ -487,6 +490,10 @@ try {
       r = await req(port, `/auth/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(q.get('state'))}`, { headers: { ...html, cookie: cookieOf(login, 'al_login') } });
       ok(r.status === 302 && r.headers.location === '/auth/signin?error=forbidden' && !cookieOf(r, 'al_session'), 'callback (browser): outside the required group → "Access restricted" screen, no session');
     }
+    idp.st.tokenRedirect = true;
+    const moved = await signIn();
+    idp.st.tokenRedirect = false;
+    ok(moved.cb.status === 502 && !moved.session && !idp.st.moved, `a token endpoint that redirects is not followed: the code and the client secret go nowhere else (${idp.st.moved ?? 0} followed)`);
     const evilRet = await signIn({ ret: '//evil.example/x' });
     ok(evilRet.cb.headers.location === '/', 'return address is same-site only (no open redirect)');
     r = await req(port, '/auth/logout', { headers: { cookie: f.session } });
@@ -1030,6 +1037,113 @@ try {
     ok(/activity-log-shell-v9/.test(src) && basicType.type === 'basic', 'A2-07: the shell cache is versioned v9 (old copies are dropped on activate)');
     const srvSrc = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
     ok(/st\[1\], 'no-cache'\)/.test(srvSrc), 'A2-07: the server sends the app shell no-cache (cacheable offline), API answers stay no-store');
+  }
+
+  // ====================================================================== slice 9 (1): one reading of the request target; POST /api/ai is admin-only twice
+  {
+    const s = await startServer('target', { OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, OIDC_ADMIN_GROUPS: 'al-admins', AI_VISION: '0', AI_BASE_URL: `http://127.0.0.1:${aiPort}/v1`, AI_MODEL: 'fake-model' });
+    const evil = JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/evil`, model: 'evil' });
+    // a raw request line: node:http would tidy the target first
+    const raw = (target, { method = 'POST', body = evil, groups = GROUP, headers = '' } = {}) => new Promise((resolve) => {
+      const c = net.connect(s.port, '127.0.0.1');
+      let out = '';
+      const done = () => { c.destroy(); resolve({ status: Number(out.match(/^HTTP\/1\.1 (\d+)/)?.[1]) || 0, text: out }); };
+      c.on('data', (d) => { out += d; }); c.on('close', done); c.on('error', done);
+      c.setTimeout(4000, done);
+      c.write(`${method} ${target} HTTP/1.1\r\nHost: localhost:${s.port}\r\nx-forwarded-user: mallory\r\nx-forwarded-groups: ${groups}\r\nx-sp-viewer: 1\r\nContent-Type: application/json\r\nConnection: close\r\n${headers}Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    });
+    const setting = async () => (await req(s.port, '/api/ai', { headers: { 'x-forwarded-user': 'mallory', 'x-forwarded-groups': GROUP } })).j;
+    const before = await setting();
+    const notOrigin = ['foo://h/api/x\\..\\..\\..\\..\\api\\ai', 'foo://h/api/ai', 'http://localhost/api/ai', 'http://evil.example/api/ai', '//localhost/api/ai', '//h/x/../api/ai', '///api/ai', '/\\h/api/ai', '\\api\\ai',
+      '/api\\ai', '/api/x\\..\\ai', '*', 'api/ai', '?x=/api/ai', 'localhost:80'];
+    const sameRoute = ['/api/ai', '/api/ai?x=1', '/api/ai#x', '/api/./ai', '/api/x/../ai', '/api/%2e/ai', '/api/x/%2e%2e/ai', '/api/x/.%2E/ai', '/x/..//api/ai', '/api/%61i', '/api//ai', '/api/ai/', '/API/AI', '/healthz/../api/ai', '/auth/x/../../api/ai'];
+    const got = [];
+    for (const t of notOrigin) got.push([t, (await raw(t)).status]);
+    ok(got.every(([, c]) => c === 400), `target: anything but an origin-form target is refused with 400 (${got.filter(([, c]) => c !== 400).map(([t, c]) => `${t} → ${c}`).join(', ') || 'all'})`);
+    const got2 = [];
+    for (const t of sameRoute) got2.push([t, (await raw(t)).status]);
+    ok(got2.every(([, c]) => c >= 400 && c < 500), `target: no spelling of /api/ai lets a non-admin through (${got2.map(([t, c]) => `${t} ${c}`).join(', ')})`);
+    const verbs = [];
+    for (const m of ['PUT', 'PATCH', 'DELETE']) verbs.push([m, (await raw('/api/ai', { method: m })).status]);
+    ok(verbs.every(([, c]) => c === 403), `target: no other method changes the AI settings for a non-admin either (${verbs.join(' ')})`);
+    ok(JSON.stringify((await setting())?.baseUrl) === JSON.stringify(before?.baseUrl) && before?.model === (await setting())?.model, `target: the deployment's AI setting is unchanged (${(await setting())?.baseUrl})`);
+    const g = (t) => raw(t, { method: 'GET', body: '' });
+    const fine = [(await g('/api/feed?limit=5&q=a%20b%2Fc%26d')).status, (await g('/api/feed?q=a\\b')).status, (await g('/api/feed?q=http://x//y')).status, (await g('/api/status?')).status, (await g('/healthz')).status, (await g('/readyz?x=1')).status, (await g('/')).status];
+    ok(fine.every((c) => c === 200), `target: ordinary targets with queries and encoded characters still work (${fine.join()})`);
+    ok((await g('/api/sessions/none%2Fsuch')).status === 404 && (await g('/api/engagement?session=a%26b%3Dc')).status === 404, 'target: encoded characters reach the API as sent (404 for an unknown session)');
+    const adm = await raw('/api/ai', { groups: `${GROUP},al-admins`, body: JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: 'by-admin' }) });
+    ok(adm.status === 200 && (await setting())?.model === 'by-admin', `target: an administrator still changes the AI settings (${adm.status})`);
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+    // the second barrier: the handler itself asks who may change the settings, whatever path or gate led to it
+    const { createAiService } = await import('../../ai-service.mjs');
+    const kv = new Map();
+    const mk = (mayChangeAi) => createAiService({ flavour: 'web', log: memLog(), mayChangeAi, kv: { get: async (k) => kv.get(k), set: async (k, v) => { kv.set(k, v); } }, sessions: { get: async () => null, currentId: async () => null } });
+    const send = (svc, method = 'POST') => svc.api(new Request('http://local/api/ai', { method, ...(method === 'HEAD' ? {} : { body: evil }) }));
+    const r1 = await send(mk(() => false)), r2 = await send(mk(() => false), 'PUT'), r3 = await send(mk(() => undefined));
+    ok(r1.status === 403 && r2.status === 403 && r3.status === 403 && !kv.size, `handler barrier: the AI settings route refuses non-admins by itself, any writing method (${r1.status},${r2.status},${r3.status}, ${kv.size} saved)`);
+    const r4 = await send(mk(() => false), 'HEAD');
+    ok(r4.status === 200 && !kv.size, `handler barrier: HEAD only reads (${r4.status}, ${kv.size} saved)`);
+    ok((await send(mk(undefined))).status === 200 && kv.get('ai')?.model === 'evil', 'handler barrier: single-user hosts (no such check) save as before');
+  }
+
+  // ====================================================================== slice 9 (2): the AI client never follows a redirect
+  {
+    const hits = [];
+    const other = http.createServer((q, r) => { hits.push(`${q.method} ${q.url}`); r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ data: [{ id: 'm' }], choices: [{ message: { content: '{}' } }] })); });
+    const otherPort = await listen(other);
+    let status = 302, calls = 0;
+    const redir = http.createServer((q, r) => { q.resume(); calls++; r.writeHead(status, { Location: `http://127.0.0.1:${otherPort}${q.url}?secret=1` }); r.end(); });
+    const redirPort = await listen(redir);
+    cleanups.push(() => other.close(), () => redir.close());
+    const c = createAiClient({ baseUrl: `http://127.0.0.1:${redirPort}/v1`, apiKey: 'sk-x', model: 'm', retryBaseMs: 1, validateUrl: (u) => u.includes(String(redirPort)) });
+    const seen = [];
+    for (status of [301, 302, 303, 307, 308]) {
+      const e = await c.chat([{ role: 'user', content: 'hi' }]).then(() => null, (x) => x);
+      const l = await c.listModels();
+      seen.push(`${status}:${e?.code}:${/redirect/i.test(e?.message ?? '')}:${l.up}:${/redirect/i.test(l.error ?? '')}`);
+    }
+    ok(seen.every((x) => /:ai_blocked:true:false:true$/.test(x)) && !hits.length, `redirect: chat and listModels refuse one (${seen.join(' ')}; followed: ${hits.length})`);
+    ok(calls === 10, `redirect: never retried (${calls} calls)`);
+    const { aiErrorText } = await import('../../ai-client.mjs');
+    ok(/redirect/.test(aiErrorText('ai_blocked')) && !/secret=1/.test(JSON.stringify((await c.listModels()))), 'redirect: the person gets a fixed text that names the cause, never the address');
+  }
+
+  // ====================================================================== slice 9 (8): the pod's own names are not an AI endpoint in production
+  {
+    const own = os.hostname().toLowerCase(), prod = { noLoopback: true };
+    const bad = ['http://ip6-localhost:15000/v1', 'http://ip6-loopback/v1', 'http://IP6-LOCALHOST./v1', 'http://localhost6/v1', 'http://localhost.localdomain/v1', `http://${own}:3050/v1`, `http://${own.split('.')[0]}.activity-log.al.svc.cluster.local/v1`,
+      'http://[64:ff9b::7f00:1]/v1', 'http://[64:ff9b::127.0.0.1]/v1', 'http://[64:ff9b::0.0.0.0]/v1'];
+    const passed = bad.filter((u) => aiHostAllowed(u, prod) || aiHostAllowed(u, { ...prod, allowExternal: true }) || aiHostAllowed(u, { ...prod, allowedHosts: ['litellm.corp.internal', '*.cluster.local'] }));
+    ok(!passed.length, `loopback names (production): refused without an exact allow-list entry (${passed.join(' ') || 'all refused'})`);
+    ok(aiHostAllowed('http://ip6-localhost:4000/v1', { ...prod, allowedHosts: ['ip6-localhost'] }) && aiHostAllowed(`http://${own}/v1`, { ...prod, allowedHosts: [own] }) && aiHostAllowed('http://[64:ff9b::7f00:1]/v1', { ...prod, allowedHosts: ['[64:ff9b::7f00:1]'] }),
+      'loopback names (production): the exact host in AI_ALLOWED_HOSTS still works');
+    ok(aiHostAllowed('http://litellm.ai.svc.cluster.local:4000/v1', prod) && aiHostAllowed('http://litellm:4000/v1', prod) && aiHostAllowed('http://[64:ff9b::a01:203]/v1', { ...prod, allowExternal: true }) && aiHostAllowed('http://ip6-localhost/v1'),
+      'loopback names: in-cluster services, other NAT64 addresses and local installs are unchanged');
+  }
+
+  // ====================================================================== slice 9 (10): a client gone before the API answered
+  {
+    const { startServer: start } = await import('../../web/server.mjs');
+    const fake = await startFakeAi(0, { ask: () => ({ delayMs: 4000 }) });
+    cleanups.push(() => fake.close());
+    const lg = memLog(); lg.child = () => lg;
+    const app = await start(loadConfig({ AL_DATA: path.join(TMP, 'gone'), AL_PORT: String(await freePort()), AI_BASE_URL: fake.url, AI_MODEL: 'fake-model', AI_VISION: '0', TRAINING_ENABLED: '0' }), { log: lg, drainDelayMs: 0 });
+    cleanups.push(() => app.shutdown('test').catch(() => {}));
+    const ev = app.runtimeOf(null), api = ev.api;
+    let open, answered = 0;
+    const gate = new Promise((r) => { open = r; });
+    ev.api = async (r) => { const a = await api(r); if (/\/api\/ask$/.test(r.url)) { answered++; await gate; } return a; };     // the API is slow to hand its answer over
+    const rq = http.request({ host: '127.0.0.1', port: app.port, path: '/api/ask', method: 'POST', headers: { host: 'localhost', 'x-sp-viewer': '1', 'content-type': 'application/json' } });
+    rq.on('error', () => {}); rq.end(JSON.stringify({ question: 'what did I do?' }));
+    for (let i = 0; i < 100 && !(answered && fake.asked.n); i++) await sleep(20);
+    rq.destroy();
+    await sleep(150);                                                    // the server has seen the connection close
+    const busy = !ev.idle();
+    open();
+    await sleep(400);
+    ok(busy && fake.asked.n === 1 && fake.asked.aborted === 1 && ev.idle(), `disconnect before the answer: the model call is cancelled and the Ask slot freed (asked ${fake.asked.n}, aborted ${fake.asked.aborted}, idle ${ev.idle()})`);
+    await app.shutdown('test');
   }
 } catch (e) {
   failed++;

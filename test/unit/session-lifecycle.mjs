@@ -30,6 +30,8 @@ import { loadConfig } from '../../web/config.mjs';
 import { startServer } from '../../web/server.mjs';
 import { sessionSource, createAskAgent } from '../../ask-agent.mjs';
 import { STATE_DEFAULTS, createEventApi } from '../../event-api.mjs';
+import { createAiService, createSessionShared } from '../../ai-service.mjs';
+import { startMockS3 } from '../lib/mock-s3.mjs';
 import { freePort } from '../lib/server.mjs';
 
 let failed = 0;
@@ -764,6 +766,184 @@ try {
     ok(ren.status === 200 && s?.name === 'Renamed by admin' && s?.summary?.text === 'Owner summary.' && summaries === 1,
       `shared builds: the admin's rename and the owner's summary both persist, one summary written (${JSON.stringify({ name: s?.name, summary: s?.summary?.text, summaries })})`);
     await srv.shutdown('test');
+  }
+
+  // ======================================================================= slice 9 (6, 7): the live events cache is bounded, and exact
+  {
+    const store = openDb(path.join(TMP, 'live-cache.db'));
+    cleanups.push(() => store.close());
+    let failNext = false;
+    const spy = { ...store, range: async (...a) => { if (failNext) { failNext = false; throw new Error('disk I/O error'); } return store.range(...a); } };
+    const state = { get: async () => store.getState(STATE_DEFAULTS), set: async (x) => store.setState(STATE_DEFAULTS, x) };
+    const recorder = { name: 'web-container', started() {}, stopped() {}, restarted() {}, windows: async () => [], storage: async () => ({ kind: 'server', label: 'vol' }) };
+    const mk = (db, o = {}) => createEventApi({ db, state, flavour: 'web', kv: store.kv, recorder, log: { debug() {}, info() {}, warn() {}, error() {} }, ...o });
+    const FIELDS = ['actions', 'received', 'seen', 'captures', 'captures_bytes', 'count'];
+    const pick = (s) => JSON.stringify(FIELDS.map((k) => s?.[k]));
+    const actionsOf = async (ev, id) => (await (await ev.api(new Request(`http://local/api/actions?session=${id}`))).json()).actions;
+    let seed = 20261222;
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    for (const [what, screenshots, liveCacheMax] of [['no screenshots', false, undefined], ['screenshots', true, undefined], ['screenshots, over the cap', true, 60_000], ['nothing fits', false, 2_000]]) {
+      const ev = mk(spy, liveCacheMax ? { liveCacheMax } : {});
+      await ev.setRecording('start', { screenshots });
+      const id = store.getState(STATE_DEFAULTS).current, t0 = Date.parse((await store.get('sessions', id)).started_at);
+      await sleep(400);
+      const ids = [];
+      let n = 0, wrong = 0, most = 0;
+      const put = async (at) => {
+        const eid = `lc-${rnd(1000)}-${what.length}-${n++}`, time = new Date(t0 + at).toISOString(), k = rnd(5);
+        if (k <= 1) {
+          const frame = screenshots && rnd(3) ? 900000 + what.length * 10000 + n : null;
+          if (frame) await store.put('frames', { id: frame, time, blob: new Blob([Buffer.alloc(5 + rnd(9), 1)], { type: 'image/jpeg' }) });
+          await store.put('events', { id: eid, time, app: 'Chrome', kind: 'screen', window: `Page ${rnd(9)}`, url: `https://s${rnd(4)}.example/p`, text: `screen ${eid} ${'x'.repeat(rnd(3000))}`, ...(frame ? { frame } : {}) });
+        } else if (k === 2) await store.put('events', { id: eid, time, app: 'Slack', action: 'click', element: `Button ${rnd(20)}`, window: 'Slack' });
+        else if (k === 3) await store.put('events', { id: eid, time, kind: 'received', from: 'person', speaker: 'Bob', text: `hello ${eid}`, app: 'Slack' });
+        else await store.put('events', { id: eid, time, kind: 'seen', gist: `note ${eid}`, items: ['a'] });
+        ids.push(eid);
+      };
+      for (let round = 0; round < 40; round++) {
+        for (let i = rnd(8); i >= 0; i--) {
+          const op = rnd(10);
+          if (op < 6 || !ids.length) await put(1 + rnd(12) * 25);                  // few distinct times: late inserts and equal times
+          else if (op < 8) { const e = await store.get('events', ids[rnd(ids.length)]); if (e) await store.put('events', { ...e, app: 'Teams', window: `Relabelled ${rnd(5)}`, ...(e.text ? { text: `${e.text} again` } : {}) }); }
+          else await store.del('events', ids[rnd(ids.length)]);
+        }
+        if (rnd(2)) await actionsOf(ev, id);                                       // the other reader of the cache, in between
+        const mine = pick(await ev.snapshot()), full = pick(await mk(store).snapshot());
+        if (mine !== full || JSON.stringify(await actionsOf(ev, id)) !== JSON.stringify(await actionsOf(mk(store), id))) wrong++;
+        most = Math.max(most, ev.liveCache?.().bytes ?? Infinity);
+      }
+      ok(wrong === 0, `live cache (${what}): 40 rounds of late inserts, relabels, deletes and equal times all equal an uncached read (${wrong} differ)`);
+      ok(most <= (liveCacheMax ?? 32 * 1024 * 1024), `live cache (${what}): never over its bound (${most} of ${liveCacheMax ?? 'the default'})`);
+      // a failed read loses nothing
+      if (!liveCacheMax) {
+        await store.put('events', { id: `lost-${what.length}`, time: new Date(t0 + 1).toISOString(), app: 'Slack', action: 'click', element: 'Early and important', window: 'Slack' });
+        failNext = true;
+        const e = await rejects(ev.snapshot());
+        const after = await ev.snapshot();
+        ok(/disk I\/O/.test(e?.message ?? '') && after.actions.some((a) => a.target === 'Early and important') && pick(after) === pick(await mk(store).snapshot()), `live cache (${what}): a change whose read failed is in the next one`);
+      }
+      await ev.setRecording('stop'); await ev.finished();
+      await sleep(1100);                                                          // ids are start times
+    }
+    // 10,000 full screens: their text is not held in memory
+    const ev = mk(store);
+    await ev.setRecording('start', {});
+    const id = store.getState(STATE_DEFAULTS).current, t0 = Date.parse((await store.get('sessions', id)).started_at);
+    for (let i = 0; i < 10_000; i++) await store.put('events', { id: `big-${i}`, time: new Date(t0 + 1 + (i % 300)).toISOString(), app: 'Chrome', kind: 'screen', window: 'W', text: 'y'.repeat(4000) });
+    await sleep(400);
+    await ev.snapshot();
+    const c = ev.liveCache?.() ?? {};
+    ok(c.rows === 10_000 && c.bytes < 5 * 1024 * 1024, `live cache: 10,000 screens of 4,000 characters take ${Math.round((c.bytes ?? NaN) / 1024)} KB, not 40 MB (${c.rows} rows)`);
+    await ev.setRecording('stop'); await ev.finished();
+    ok(ev.liveCache?.().rows === 0, 'live cache: gone after Stop');
+  }
+
+  // ======================================================================= slice 9 (4): no build on a session still being recorded; a failed build doesn't stop the live pass
+  {
+    const ai = http.createServer(async (rq, rs) => { rq.resume(); rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(rq.url === '/v1/models' ? { data: [{ id: 'fake-model' }] } : { choices: [{ message: { content: '{}' } }] })); });
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise((r) => ai.close(r)));
+    const AI = { baseUrl: `http://127.0.0.1:${ai.address().port}/v1`, apiKey: '', model: 'fake-model', visionModel: '', local: true };
+    const srv = await startServer(loadConfig({ AL_DATA: fs.mkdtempSync(path.join(TMP, 'rb-')), AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', AI_VISION: '0', AI_BASE_URL: AI.baseUrl, AI_MODEL: AI.model, TRAINING_ENABLED: '0',
+      OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', OIDC_ADMIN_GROUPS: 'al-admins' }), { log: memLog().lg, drainDelayMs: 0 });
+    cleanups.push(() => srv.shutdown('test').catch(() => {}));
+    const as = (sub, groups) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': groups, 'content-type': 'application/json' });
+    const OLGA = as('olga', 'al-users'), ADMIN = as('root', 'al-users,al-admins');
+    const post = (H, p, b) => call(srv.port, p, { method: 'POST', headers: H, body: JSON.stringify(b) });
+    await post(OLGA, '/api/recording', { action: 'start', name: 'Live one' });
+    const id = (await call(srv.port, '/api/status', { headers: OLGA })).j.session.id;
+    const byAdmin = await post(ADMIN, `/api/sessions/${id}/build`, {}), byOwner = await post(OLGA, `/api/sessions/${id}/build`, {});
+    ok(byAdmin.status === 409 && byAdmin.j?.error === byOwner.j?.error && /written when recording stops/.test(byAdmin.j?.error ?? ''), `build: refused for an admin too while the owner records (${byAdmin.status} ${JSON.stringify(byAdmin.j)}, owner ${byOwner.status})`);
+    ok((await call(srv.port, `/api/engagement?session=${id}`, { headers: OLGA })).j?.building === null, 'build: nothing was started for it');
+    await post(OLGA, '/api/recording', { action: 'stop' });
+    await srv.runtimeOf('olga').finished(); await srv.runtimeOf('olga').builds();
+    ok((await post(ADMIN, `/api/sessions/${id}/build`, {})).status === 202, 'build: once it stopped, the admin may');
+    await srv.shutdown('test');
+    // live(): only a build running or on its way holds it back
+    const shared = createSessionShared(), s = { id: 's-1', started_at: iso(Date.now() - 60_000), actions: [] };
+    let passes = 0;
+    const svc = createAiService({ flavour: 'web', shared, log: { warn() {}, error() {}, info() {} }, kv: { get: async () => null, set: async () => {} }, aiDefaults: AI,
+      sessions: { get: async () => s, update: async (_, fn) => { fn(s); }, currentId: async () => s.id }, actionsOf: async () => { passes++; return []; } });
+    const tried = async (b) => { passes = 0; if (b) shared.building.set(s.id, b); else shared.building.delete(s.id); await svc.live(); return passes; };
+    const got = [await tried({ what: 'all', error: 'x', at: Date.now() }), await tried({ what: 'all', started: 'x' }), await tried({ what: 'all', started: 'x', waiting: true }), await tried(null)];
+    ok(got.join() === '1,0,0,1', `live pass: runs after a failed build, not during a running or queued one (failed, running, queued, none: ${got})`);
+  }
+
+  // ======================================================================= slice 9 (3): shutdown is shared out fairly and stays within the grace period
+  {
+    const never = new Promise(() => {}), sockets = new Set();
+    const ai = http.createServer(async (rq, rs) => {
+      const send = (b) => { rs.writeHead(200, { 'Content-Type': 'application/json' }); rs.end(JSON.stringify(b)); };
+      if (rq.url === '/v1/models') return send({ data: [{ id: 'fake-model' }] });
+      let b = ''; for await (const x of rq) b += x;
+      const sys = JSON.parse(b).messages.find((m) => m.role === 'system')?.content ?? '';
+      const answer = (o) => send({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
+      if (/^Write a short, plain summary/.test(sys)) return never;                                // a model that never answers
+      if (/^You watch screenshots/.test(sys)) { await sleep(1500); return answer({ app: 'Chrome', window: 'Teams | Dana', actions: [{ type: 'typed', target: 'Message', text: 'read at shutdown', entered: true }], confidence: 0.9 }); }
+      answer({});
+    });
+    ai.on('connection', (c) => sockets.add(c));
+    await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+    cleanups.push(() => { for (const c of sockets) c.destroy(); ai.close(); });
+    const mock = await startMockS3({ accessKey: 'AK', secretKey: 'SK', bucket: 'al-test', pageSize: 100 }), VB = `k1:${crypto.randomBytes(32).toString('base64')}`;
+    cleanups.push(() => mock.close?.());
+    const GRACE = 5000;
+    const run = async ({ vision, users }) => {
+      const dir = fs.mkdtempSync(path.join(TMP, 'fair-')), { lg, lines } = memLog();
+      const srv = await startServer(loadConfig({ AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'warn', AI_VISION: vision ? '1' : '0', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', TRAINING_ENABLED: '0',
+        AL_SHUTDOWN_GRACE_MS: String(GRACE), OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-',
+        S3_ENDPOINT: mock.endpoint, S3_BUCKET: 'al-test', S3_ACCESS_KEY_ID: 'AK', S3_SECRET_ACCESS_KEY: 'SK', VB_MASTER_KEYS: VB, VB_ACTIVE_KID: 'k1' }), { log: lg, drainDelayMs: 0 });
+      cleanups.push(() => srv.shutdown('test').catch(() => {}));
+      await srv.started;
+      const as = (sub) => ({ host: `localhost:${srv.port}`, 'x-sp-viewer': '1', 'x-forwarded-user': sub, 'x-forwarded-groups': 'al-users,al-holding-a', 'content-type': 'application/json' });
+      const post = (sub, p, b) => call(srv.port, p, { method: 'POST', headers: as(sub), body: JSON.stringify(b) });
+      const ids = {};
+      for (const u of users) { await post(u, '/api/recording', { action: 'start', name: u }); ids[u] = (await call(srv.port, '/api/status', { headers: as(u) })).j.session.id; }
+      // shared: a recording is copied to object storage at every save only then (a private one once it has ended)
+      for (const u of users) await post(u, `/api/sessions/${ids[u]}/sharing`, { shared_groups: ['al-holding-a'] });
+      return { srv, dir, lines, post, as, ids };
+    };
+    const savedOf = async (dir, id) => { const db = openDb(path.join(dir, 'activity-log.db')); const s = await db.forActor({ sub: 'reader', name: '', holdingGroups: ['al-holding-a'], admin: false }).get('sessions', id); db.close(); return s; };
+    {
+      const { srv, dir, lines, post, ids, as } = await run({ vision: false, users: ['ann', 'ben'] });
+      await post('ann', '/api/recording', { action: 'stop' });                       // ann's summary never comes
+      await srv.runtimeOf('ann').finished(); await sleep(200);
+      await call(srv.port, '/api/capture', { method: 'POST', headers: { ...as('ben'), 'content-type': 'image/jpeg', 'x-al-title': 'Bens%20page' }, body: new Uint8Array([0xff, 0xd8, 1]) });
+      await sleep(300);
+      const putsAt = [];
+      mock.hooks.before = async (e) => { if (e.method === 'PUT') { await sleep(400); putsAt.push(e.path); } };
+      const t = Date.now();
+      await srv.shutdown('test');
+      const took = Date.now() - t;
+      mock.hooks.before = null;
+      ok(took <= GRACE + 250, `shutdown: one build that never ends doesn't take it past the grace period (${took} of ${GRACE} ms)`);
+      ok((await savedOf(dir, ids.ben))?.actions?.some((a) => a.app === 'Shared screen') && putsAt.some((p) => p.includes(ids.ben)) && !lines.some((l) => /object storage sync did not finish/.test(l.msg)),
+        `shutdown: the other person's recording is saved and in object storage (${putsAt.length} uploads finished)`);
+      ok(lines.filter((l) => /build did not finish/.test(l.msg)).length === 1, 'shutdown: the builds are waited for once, and that is logged');
+    }
+    {
+      const users = ['cat', 'dan', 'eve'], { srv, dir, lines, ids, as } = await run({ vision: true, users });
+      for (const u of users) await call(srv.port, '/api/capture', { method: 'POST', headers: { ...as(u), 'content-type': 'image/jpeg', 'x-al-title': 'Shared%20window' }, body: new Uint8Array([0xff, 0xd8, 1, 2]) });
+      const t = Date.now();
+      await srv.shutdown('test');
+      const took = Date.now() - t, got = [];
+      for (const u of users) got.push((await savedOf(dir, ids[u]))?.actions?.some((a) => a.text === 'read at shutdown') === true);
+      ok(got.every(Boolean) && !lines.some((l) => /screen reader did not finish/.test(l.msg)), `shutdown: everyone's last picture is read, not only the first person's (${got})`);
+      ok(took <= GRACE + 250, `shutdown: still within the grace period (${took} of ${GRACE} ms)`);
+    }
+    {
+      // a request that never ends leaves the saving its share of the time
+      const { srv, dir, ids, as } = await run({ vision: false, users: ['fay'] });
+      const c = http.request({ host: '127.0.0.1', port: srv.port, path: '/api/capture', method: 'POST', headers: { ...as('fay'), 'content-type': 'image/jpeg', 'content-length': '9' } });
+      c.on('error', () => {}); c.write(Buffer.from([0xff, 0xd8]));
+      await sleep(200);
+      let put = false;
+      mock.hooks.before = async (e) => { if (e.method === 'PUT' && e.path.includes(ids.fay)) { await sleep(400); put = true; } };
+      const t = Date.now();
+      await srv.shutdown('test');
+      mock.hooks.before = null;
+      ok(put && Date.now() - t <= GRACE + 250 && !!(await savedOf(dir, ids.fay)), `shutdown: a request that never ends doesn't use up the time for saving (${Date.now() - t} ms, uploaded ${put})`);
+    }
   }
 } catch (e) {
   ok(false, `unexpected error: ${e.stack}`);

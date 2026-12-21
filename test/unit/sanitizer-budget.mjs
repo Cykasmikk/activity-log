@@ -37,6 +37,8 @@ const HOSTILE = {
   dashes: fill('- '),
   keyish: fill('api_key='),
   ocid: fill('ocid1.'),
+  joiners: fill('\u200c\u200d'),
+  asciiJoiners: fill('a\u200d'),
 };
 const T = '2026-12-18T03:00:00.000Z';
 const CASES = {

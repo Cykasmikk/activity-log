@@ -31,6 +31,22 @@ if (typeof present === 'function') {
 }
 
 // no copies left
+// U+200C / U+200D carry meaning (Persian and Indic text, joined emoji); zero-width space, direction marks and controls don't
+{
+  const { verbatim, oneLine, normText } = await import('../../session-format.mjs');
+  const fa = 'می\u200cخواهم', hi = 'क्\u200dष', family = '👩\u200d👩\u200d👧', mixed = 'PDF\u200cها';
+  for (const [what, v] of [['Persian', fa], ['Indic', hi], ['joined emoji', family], ['a Latin word with a Persian ending', mixed]])
+    ok(present(v, 100) === v && verbatim(v, 100) === v && oneLine(v, 100) === v, `joiners kept: ${what}`);
+  ok(present(`\u200e${fa}\u200f\u200b\u2067\u0000`, 100) === fa, 'direction marks, zero-width space and controls still go');
+  for (const v of ['\u200c', '\u200d\u200d', ' \u200c \u200d ', '\u200bnull\u200d', '\u200d'.repeat(5000)]) ok(present(v, 100) === null && verbatim(v, 100) === null && oneLine(v, 100) === null, `only joiners (or a "nothing" word with one) is nothing: ${J(v.slice(0, 12))}`);
+  ok(present('sk-abc\u200ddef', 100) === 'sk-abcdef' && verbatim('pass\u200c\u200dword', 100) === 'password', 'between two ASCII characters a joiner means nothing: out, so it can\'t split a secret past the redaction');
+  ok(normText(fa) === normText('میخواهم'), 'the dedupe key ignores joiners (the same message read twice)');
+  const { emptyState, resolvePerson } = await import('../../engage.mjs');
+  const st = emptyState();
+  resolvePerson(st, { platform: 'a.com', display_name: 'علی\u200cرضا' }); resolvePerson(st, { platform: 'a.com', display_name: 'علیرضا' });
+  ok(st.people.length === 1 && st.people[0].name === 'علی\u200cرضا', 'one person, whether or not the joiner was read');
+}
+
 const src = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 for (const f of ['engage.mjs', 'web/vision.mjs'])
   ok(!/null\|none/.test(src(f).replace(/NOT_A_SENDER = .*/, '')), `${f}: no cleaner of its own for "null/none/n/a/unknown" (uses present)`);

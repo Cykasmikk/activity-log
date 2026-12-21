@@ -14,6 +14,9 @@
 //   aiDefaults?: {…}                                    e.g. from environment variables
 //   aiClientOptions?: { traceHeaders, validateUrl }     extra client options (web container: tracing + egress policy)
 //   aiManaged?: boolean                                 the deployment fixes where AI runs (egress policy): never "on this computer"
+//   isRecording?: (id) => boolean                       multi-user hosts: is this session being recorded, by whoever owns it
+//   mayChangeAi?: () => boolean                         multi-user hosts: may the person asking change, test or probe the AI
+//                                                       settings (anything but true = 403); left out: the one user may
 //   sessions: { get(id), update(id, fn), currentId() }   update: the host's locked read-modify-write
 //             optional, multi-user hosts only (the web container with sign-in):
 //             canWrite(id) → may this user change it (else POST engagement/build answer 403: shared read-only)
@@ -174,7 +177,8 @@ export function createAiService(host) {
   async function live() {
     const id = await host.sessions.currentId();
     if (!id || !(await ai())) return;
-    if (building.has(id)) return;
+    const b = building.get(id);
+    if (b && !b.error) return;                             // running or on its way (a failed one is only remembered)
     await queue(id, () => withState(id, async (st, s) => {
       const e = await engager();
       await e.pass(st, await host.actionsOf(s), { source: 'ai_live', range: spanOf(s), received: await receivedOf(s) });
@@ -228,7 +232,8 @@ export function createAiService(host) {
   async function api(request) {
     const url = new URL(request.url), p = url.pathname, method = request.method;
     if (p === '/api/ai') {
-      if (method === 'GET') return json(200, { ...pub(await config()), status: await aiStatus({ withModels: true }) });
+      if (method === 'GET' || method === 'HEAD') return json(200, { ...pub(await config()), status: await aiStatus({ withModels: true }) });
+      if (host.mayChangeAi && host.mayChangeAi() !== true) return json(403, { error: 'Only administrators can change deployment AI settings.' });
       const b = await request.json().catch(() => ({}));
       const okUrl = host.aiClientOptions?.validateUrl;
       const egress = () => json(400, { error: 'That address isn’t one of this deployment’s allowed AI endpoints.', code: 'ai_egress' });
@@ -283,7 +288,8 @@ export function createAiService(host) {
       if (!(await canWrite(id))) return readOnly();
       if (m[2] === 'build') {
         if (!(await ai())) return json(409, { error: 'Connect an AI model in Settings first.' });
-        if (id === await host.sessions.currentId()) return json(409, { error: 'The summary is written when recording stops.' });
+        // also someone else's: an admin's build would close the session's books while its owner is still recording it
+        if (id === await host.sessions.currentId() || (await host.isRecording?.(id)) === true) return json(409, { error: 'The summary is written when recording stops.' });
         return json(202, { started: build(id, b.what === 'summary' ? 'summary' : 'all', { rescan: b.what !== 'summary' }) });
       }
       try {
