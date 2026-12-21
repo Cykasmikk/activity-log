@@ -328,7 +328,7 @@ export async function startServer(cfg, {
       return json(200, { ok: true, text: ev.text.length });
     }
     events = createEventApi({
-      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice,
+      db: proxyDb, state, flavour: 'web', kv: proxyDb.kv, crop: cropJpeg, aiDefaults: cfg.ai.defaults, aiClientOptions, aiManaged: cfg.ai.egress.enforce, featureOpts: () => ({ screenReader: !!vision }), log: apiLog, notify: sessionNotice, requestId: () => als.getStore()?.trace?.['x-request-id'] ?? null,
       recorder: {
         name: 'web-container',
         async started(st) {
@@ -526,7 +526,9 @@ export async function startServer(cfg, {
         // state-changing calls need the viewer's header: a cross-site page can't send it without a CORS preflight we never grant
         if (req.method !== 'GET' && req.method !== 'HEAD' && req.headers['x-sp-viewer'] !== '1') return send(res, 403, '{"error":"forbidden"}');
         const actor = actorOf(seen.who);
-        if (multiUser && cfg.access.adminGroups.length > 0 && url.pathname === '/api/ai' && req.method === 'POST' && !actor?.admin) {
+        // the deployment's AI model is everyone's: in multi-user mode only admins (OIDC_ADMIN_GROUPS) change, test or probe it,
+      // also when no admin group is set (then nobody does); single-user modes (none, basic) are unchanged
+      if (multiUser && url.pathname === '/api/ai' && req.method === 'POST' && !actor?.admin) {
           return send(res, 403, JSON.stringify({ error: 'Only administrators can change deployment AI settings.' }));
         }
         const chunks = []; let n = 0; const max = MAX_BODY[url.pathname] ?? 64 * 1024;

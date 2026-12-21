@@ -139,7 +139,7 @@ try {
     ok(/TRAINING_ADMIN_GROUPS/.test(configError({ OIDC_MODE: 'proxy', TRAINING_ADMIN_GROUPS: 'ok,bad\u0007group' })?.message ?? ''), 'config: a training admin group with control characters is refused');
     ok(/TRAINING_EXPORT_MAX_BYTES/.test(configError({ TRAINING_EXPORT_MAX_BYTES: '1000' })?.message ?? '') && loadConfig({ TRAINING_EXPORT_MAX_BYTES: '1048576' }).training.exportMaxBytes === 1048576,
       'config: TRAINING_EXPORT_MAX_BYTES is bounded (at least 1 MiB)');
-    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', TRAINING_PSEUDONYM_KEY: PSEUDO_KEY.toString('base64'), RETENTION_TRAINING_DAYS: '730' };
+    const PROD = { REGION: 'east', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', TRAINING_PSEUDONYM_KEY: PSEUDO_KEY.toString('base64'), RETENTION_TRAINING_DAYS: '730' };
     ok(/TRAINING_ADMIN_GROUPS/.test(configError(PROD)?.message ?? ''), 'config: a production region with training on refuses to start without TRAINING_ADMIN_GROUPS');
     ok(loadConfig({ ...PROD, TRAINING_ADMIN_GROUPS: 'SG-AL-TrainingAdmins-east' }).training.adminGroups.length === 1 && loadConfig({ ...PROD, TRAINING_ENABLED: '0' }).training.enabled === false,
       'config: ... and starts with the group set, or with training off');

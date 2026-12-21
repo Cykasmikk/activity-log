@@ -17,6 +17,7 @@ import { loadConfig, aiHostAllowed, isInternalHost } from '../../web/config.mjs'
 import { createAiClient, traceOnly, RETRY_STATUS, modelIds, MAX_MODELS } from '../../ai-client.mjs';
 import { createEventApi, STATE_DEFAULTS } from '../../event-api.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
+import { startFakeAi } from '../lib/fake-ai.mjs';
 const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -358,7 +359,7 @@ try {
 
   {
     const port = await freePort();
-    const s = await startServer('oidc', { ...oidcEnv({ OIDC_REDIRECT_URI: `http://localhost:${port}/auth/callback` }), AL_SHUTDOWN_GRACE_MS: '3000',
+    const s = await startServer('oidc', { ...oidcEnv({ OIDC_REDIRECT_URI: `http://localhost:${port}/auth/callback` }), AL_SHUTDOWN_GRACE_MS: '3000', OIDC_ADMIN_GROUPS: 'al-admins',
       AI_BASE_URL: `http://127.0.0.1:${aiPort}/v1`, AI_MODEL: 'fake-model', AI_VISION: '0' }, port);
     ok(s.exitCode() === undefined, `server (oidc) started${s.exitCode() !== undefined ? `: ${s.out?.() ?? s.out}` : ''}`);
     let r = await req(port, '/healthz', { host: 'kubelet.internal' });
@@ -425,11 +426,12 @@ try {
     // trace headers reach the AI model
     aiSeen.length = 0;
     // (Settings › AI model › Test: always calls the model, unlike the cached status check)
-    r = await req(port, '/api/ai', { method: 'POST', body: JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: 'fake-model', test: true }), headers: { authorization: `Bearer ${tok}`, 'x-sp-viewer': '1', 'content-type': 'application/json', 'x-request-id': 'trace-req-1', traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', 'x-b3-traceid': '80f198ee56343ba864fe8b2a57d3eff7' } });
+    const adminTok = idp.sign(idp.claims({ groups: [GROUP, 'al-admins'] }), 'rsa1');   // only admins test the AI model (multi-user)
+    r = await req(port, '/api/ai', { method: 'POST', body: JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: 'fake-model', test: true }), headers: { authorization: `Bearer ${adminTok}`, 'x-sp-viewer': '1', 'content-type': 'application/json', 'x-request-id': 'trace-req-1', traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', 'x-b3-traceid': '80f198ee56343ba864fe8b2a57d3eff7' } });
     const seen = aiSeen.find((x) => x.url === '/v1/models')?.headers ?? {};
     ok(r.status === 200 && r.j?.up === true && seen['x-request-id'] === 'trace-req-1' && seen.traceparent?.startsWith('00-4bf9') && seen['x-b3-traceid'] === '80f198ee56343ba864fe8b2a57d3eff7',
       'trace: x-request-id, traceparent and x-b3-* are forwarded to the AI model');
-    ok(!('authorization' in seen) || !seen.authorization.includes(tok), 'trace: the user\'s token is never forwarded to the AI model');
+    ok(!('authorization' in seen) || !seen.authorization.includes(adminTok), 'trace: the user\'s token is never forwarded to the AI model');
 
     // browser sign-in: Authorization Code + PKCE
     const cookieOf = (res, name) => (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`));
@@ -640,11 +642,37 @@ try {
     await Promise.race([s.exited, sleep(8000)]);
   }
 
+  // ---------------------------------------------------------------- slice 2 (A): deployment AI settings are admin-only in multi-user mode
+  {
+    // OIDC_ADMIN_GROUPS empty (allowed locally): no signed-in user may repoint everyone's AI; reading it still works
+    const s = await startServer('proxy-noadmin', { OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, AI_VISION: '0' });
+    const who = { 'x-forwarded-user': 'mallory', 'x-forwarded-groups': GROUP, 'x-sp-viewer': '1', 'content-type': 'application/json' };
+    let r = await req(s.port, '/api/ai', { method: 'POST', headers: who, body: JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: 'fake-model' }) });
+    ok(r.status === 403 && /Only administrators/.test(r.j?.error ?? ''), `admin guard: with no OIDC_ADMIN_GROUPS, a signed-in user can't change the deployment AI settings (403, got ${r.status})`);
+    r = await req(s.port, '/api/ai', { method: 'POST', headers: who, body: JSON.stringify({ listModels: true, baseUrl: `http://127.0.0.1:${aiPort}/v1` }) });
+    ok(r.status === 403, 'admin guard: nor list models / test an address of their choosing (403)');
+    r = await req(s.port, '/api/ai', { headers: who });
+    ok(r.status === 200 && typeof r.j?.baseUrl === 'string', 'admin guard: reading the AI settings still works (200)');
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+  }
+  {
+    // single-user basic: unchanged, the one user changes the AI model
+    const s = await startServer('basic-ai', { AL_PASSWORD: 'correct horse battery', AI_VISION: '0' });
+    const auth = { authorization: `Basic ${Buffer.from('me:correct horse battery').toString('base64')}`, 'x-sp-viewer': '1', 'content-type': 'application/json' };
+    const r = await req(s.port, '/api/ai', { method: 'POST', headers: auth, body: JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: 'fake-model' }) });
+    ok(r.status === 200 && r.j?.model === 'fake-model', `admin guard: single-user basic mode still saves the AI model (200, got ${r.status})`);
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+  }
+
   // ---------------------------------------------------------------- production region: proxy sign-in + AI egress
   {
-    const s = await startServer('prod', { REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, AI_VISION: '0' });
+    const s = await startServer('prod', { REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_ADMIN_GROUPS: 'al-admins', OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: GROUP, AI_VISION: '0',
+      AI_ALLOWED_HOSTS: '127.0.0.1' });     // the test model listens on loopback: production allows that only when named
     ok(s.exitCode() === undefined, 'server (REGION=east, proxy) started');
     const who = { 'x-forwarded-user': 'ana', 'x-forwarded-groups': GROUP };
+    const admin = { 'x-forwarded-user': 'ana', 'x-forwarded-groups': `${GROUP},al-admins` };      // the one who sets the AI model
     let r = await req(s.port, '/readyz');
     ok(r.status === 200 && r.j.region === 'east', '/readyz: proxy mode is ready at once; region reported');
     r = await req(s.port, '/api/status');
@@ -656,7 +684,7 @@ try {
     ok(r.j?.account?.name === 'ana' && r.j.account.signOut === null && r.j.account.signIn === null, 'status.account (proxy): the name, no sign-out link (the proxy owns sign-out)');
     r = await req(s.port, '/auth/me', { headers: who });
     ok(r.status === 200 && r.j.user.sub === 'ana' && r.j.mode === 'proxy', 'proxy: /auth/me');
-    const post = (b) => req(s.port, '/api/ai', { method: 'POST', headers: { ...who, 'x-sp-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    const post = (b) => req(s.port, '/api/ai', { method: 'POST', headers: { ...admin, 'x-sp-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) });
     r = await post({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o' });
     ok(r.status === 400 && /allowed AI endpoints/.test(r.j?.error) && r.j.code === 'ai_egress', 'egress: Settings can\'t point a production region at public SaaS AI (400, code ai_egress for the UI)');
     r = await post({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o', test: true });
@@ -664,7 +692,7 @@ try {
     r = await post({ baseUrl: 'http://169.254.169.254/latest', model: 'x' });
     ok(r.status === 400, 'egress: cloud metadata address refused');
     r = await post({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: 'fake-model' });
-    ok(r.status === 200 && r.j?.status?.up === true, 'egress: an in-cluster/private endpoint is accepted');
+    ok(r.status === 200 && r.j?.status?.up === true, 'egress: an endpoint named in AI_ALLOWED_HOSTS is accepted');
     r = await req(s.port, '/api/ai', { headers: who });
     ok(r.status === 200 && r.j.baseUrl === `http://127.0.0.1:${aiPort}/v1`, 'egress: the allowed address was saved');
     ok(r.j.managed === true && r.j.local === false && Array.isArray(r.j.status?.models), 'managed deployment: /api/ai says so (the "runs on this computer" switch is hidden) and lists the models');
@@ -672,13 +700,28 @@ try {
     ok(r.status === 200 && r.j.up === true && JSON.stringify(r.j.models) === '["fake-model"]', 'model picker: { listModels } returns the endpoint\'s models');
     r = await post({ listModels: true, baseUrl: 'https://api.openai.com/v1' });
     ok(r.status === 400 && r.j.code === 'ai_egress', 'model picker: listing models at a public SaaS address is refused too (400 ai_egress)');
+    r = await post({ listModels: true, baseUrl: `http://localhost:${aiPort}/v1` });
+    ok(r.status === 400 && r.j.code === 'ai_egress', 'egress: another loopback name than the one listed is refused (400 ai_egress)');
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
+  }
+  {
+    // slice 2 (A): production, no AI_ALLOWED_HOSTS: the pod's own loopback (Envoy admin :15000, the app) is not "internal"
+    const s = await startServer('prod-loopback', { REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_ADMIN_GROUPS: 'al-admins', OIDC_MODE: 'proxy', AI_VISION: '0' });
+    const post = (b) => req(s.port, '/api/ai', { method: 'POST', headers: { 'x-forwarded-user': 'ana', 'x-forwarded-groups': 'al-admins', 'x-sp-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    const tries = [];
+    for (const u of [`http://127.0.0.1:${aiPort}/v1`, 'http://127.0.0.1:15000', 'http://localhost:15000/v1', 'http://[::1]:15000/v1', 'http://0.0.0.0:15000/v1'])
+      for (const b of [{ listModels: true, baseUrl: u }, { baseUrl: u, model: 'm', test: true }, { baseUrl: u, model: 'm' }]) tries.push((await post(b)).j?.code ?? 'allowed');
+    ok(tries.every((c) => c === 'ai_egress'), `egress (production): loopback refused for listing models, Test and Save (${tries.join(',')})`);
+    const r = await post({ listModels: true, baseUrl: 'http://litellm.ai.svc.cluster.local:4000/v1' });
+    ok(r.status === 200 && r.j.up === false, 'egress (production): an in-cluster name is still tried');
     s.proc.kill('SIGTERM');
     await Promise.race([s.exited, sleep(8000)]);
   }
   {
     // AI_ALLOWED_HOSTS: only the listed LiteLLM host, even another internal one is refused
-    const s = await startServer('prod-allow', { REGION: 'central', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_MODE: 'proxy', AI_ALLOWED_HOSTS: 'litellm.central.corp.internal', AI_VISION: '0' });
-    const who = { 'x-forwarded-user': 'ana' };
+    const s = await startServer('prod-allow', { REGION: 'central', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_ADMIN_GROUPS: 'al-admins', OIDC_MODE: 'proxy', AI_ALLOWED_HOSTS: 'litellm.central.corp.internal', AI_VISION: '0' });
+    const who = { 'x-forwarded-user': 'ana', 'x-forwarded-groups': 'al-admins' };
     const post = (b) => req(s.port, '/api/ai', { method: 'POST', headers: { ...who, 'x-sp-viewer': '1', 'content-type': 'application/json' }, body: JSON.stringify(b) });
     let r = await post({ listModels: true, baseUrl: `http://127.0.0.1:${aiPort}/v1` });
     ok(r.status === 400 && r.j.code === 'ai_egress', 'AI_ALLOWED_HOSTS: listing models at a host not on the list → 400 ai_egress');
@@ -690,9 +733,124 @@ try {
     await Promise.race([s.exited, sleep(8000)]);
   }
   {
-    const s = await startServer('prod-bad', { REGION: 'west', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt-4o' });
+    const s = await startServer('prod-bad', { REGION: 'west', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_ADMIN_GROUPS: 'al-admins', OIDC_MODE: 'proxy', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt-4o' });
     ok(s.exitCode === 1 && /egress/.test(s.out) && s.out.trim().split('\n').every((l) => { try { return JSON.parse(l).level; } catch { return false; } }),
       'startup: a public AI_BASE_URL in a production region refuses to start (logged as JSON)');
+  }
+
+  // ====================================================================== slice 2 (B, C): Ask AI errors, disconnect, concurrency
+  {
+    const { createAiService } = await import('../../ai-service.mjs');
+    const SECRET = 'SECRET-UPSTREAM-DETAIL sk-live-123 SELECT * FROM events';
+    let script = () => ({});
+    const fake = await startFakeAi(0, { ask: (n, body) => script(n, body) });
+    cleanups.push(() => fake.close());
+    const toolCall = (name = 'my_actions') => ({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${Math.random()}`, type: 'function', function: { name, arguments: '{}' } }] } }] });
+    const svcFor = ({ actions = async () => ({ count: 0, actions: [] }), log = memLog(), requestId = () => 'req-ask-1' } = {}) => ({ log, svc: createAiService({ flavour: 'web', log, requestId,
+      kv: { get: async () => null, set: async () => {} }, aiDefaults: { baseUrl: fake.url, apiKey: '', model: 'fake-model', visionModel: '', local: true },
+      sessions: { get: async () => null, update: async () => {}, currentId: async () => null }, actionsOf: async () => [],
+      askSource: () => ({ actions, screenText: async () => ({ hits: [] }), engagements: async () => ({ engagements: [] }) }) }) });
+    const ask = (svc) => svc.api(new Request('http://local/api/ask', { method: 'POST', body: JSON.stringify({ question: 'what did I do?' }) }));
+    const lines = async (r) => (await r.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const logged = (log, re) => JSON.stringify(log.lines, (k, v) => (v instanceof Error ? { message: v.message } : v)).match(re) !== null;   // web/logger.mjs serialises Errors the same way
+
+    // B: an upstream model error body never reaches the client; the detail is logged
+    script = () => ({ status: 500, body: { error: SECRET } });
+    let t = svcFor(), r = await ask(t.svc), ls = await lines(r);
+    let err = ls.find((x) => x.error);
+    ok(r.status === 200 && err && err.code === 'ai_error' && !JSON.stringify(ls).includes('SECRET-UPSTREAM') && !/500/.test(err.error) && err.requestId === 'req-ask-1',
+      `B: Ask AI model error → fixed message by code + requestId, no upstream body (${JSON.stringify(err)})`);
+    ok(logged(t.log, /SECRET-UPSTREAM/) && t.log.lines.some((l) => l.code === 'ai_error' && l.requestId === 'req-ask-1'), 'B: the upstream detail goes to the log (with code and requestId)');
+    // B: a failing tool's error text stays on the server (not streamed, not sent to the model)
+    const firstOnly = (out) => { const base = fake.asked.n; return (n) => (n === base + 1 ? out : {}); };
+    script = firstOnly({ body: toolCall() });
+    t = svcFor({ actions: async () => { throw new Error('SQLITE_ERROR: no such table secret_tbl'); } });
+    const before = fake.requests.length;
+    ls = await lines(await ask(t.svc));
+    const toModel = JSON.stringify(fake.requests.slice(before));
+    ok(ls.some((x) => x.result === 'tool failed') && ls.some((x) => x.answer) && !JSON.stringify(ls).includes('SQLITE') && !toModel.includes('SQLITE'),
+      `B: a failing tool shows "tool failed" only, to the client and the model (${JSON.stringify(ls.map((x) => x.result ?? x.error).filter(Boolean))})`);
+    ok(logged(t.log, /secret_tbl/), 'B: the tool failure detail is logged');
+    // B: an internal error (not the model's) → code internal, fixed text
+    script = firstOnly({ body: toolCall() });
+    t = svcFor({ actions: async () => ({ count: 1n }) });                       // JSON.stringify(BigInt) throws TypeError
+    ls = await lines(await ask(t.svc));
+    err = ls.find((x) => x.error);
+    ok(err?.code === 'internal' && !/BigInt|serialize/i.test(JSON.stringify(ls)) && logged(t.log, /BigInt/), `B: an internal failure → code internal, fixed text, detail logged (${JSON.stringify(err)})`);
+    // B: unreachable model → ai_off (the viewer refreshes its status), no host detail beyond a fixed text
+    const dead = createAiService({ flavour: 'web', log: memLog(), kv: { get: async () => null, set: async () => {} }, aiDefaults: { baseUrl: `http://127.0.0.1:${await freePort()}/v1`, apiKey: '', model: 'm', visionModel: '', local: true },
+      sessions: { get: async () => null, update: async () => {}, currentId: async () => null }, actionsOf: async () => [], askSource: () => ({ actions: async () => ({ count: 0 }) }) });
+    err = (await lines(await ask(dead))).find((x) => x.error);
+    ok(err?.code === 'ai_off' && /reach/.test(err.error), `B: unreachable model → code ai_off with a fixed message (${JSON.stringify(err)})`);
+    // B: a failed summary/engagement build shows a fixed message too (GET /api/engagement building.error)
+    {
+      const src = fs.readFileSync(path.join(ROOT, 'ai-service.mjs'), 'utf8');
+      ok(!/failed\(id, \{ what, error: err\.message \}\)/.test(src) && !/error: e\.message, code/.test(fs.readFileSync(path.join(ROOT, 'ask-agent.mjs'), 'utf8')),
+        'B: build failures and Ask errors never hand e.message to the client');
+    }
+
+    // C: the client goes away → the in-flight model call is aborted and no further one is made
+    script = () => ({ delayMs: 1500, body: toolCall() });
+    t = svcFor();
+    r = await ask(t.svc);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let got = '';
+    while (!/"result"/.test(got)) { const { value, done } = await reader.read(); if (done) break; got += dec.decode(value); }
+    await sleep(100);                                                           // the next model call is in flight
+    const n0 = fake.asked.n, ab0 = fake.asked.aborted;
+    await reader.cancel();
+    await sleep(400);
+    ok(fake.asked.aborted === ab0 + 1, `C: when the client disconnects, the in-flight model call is aborted (aborted ${ab0} → ${fake.asked.aborted})`);
+    await sleep(1800);
+    ok(fake.asked.n === n0 && !t.log.lines.some((l) => l.level === 'error'), `C: …and no further model call is made, nothing logged as an error (${n0} → ${fake.asked.n})`);
+
+    // C: at most 2 asks at once per actor; a third gets 429; slots come back when they end
+    script = () => ({ delayMs: 600 });
+    t = svcFor();
+    const [a1, a2] = [await ask(t.svc), await ask(t.svc)];
+    const a3 = await ask(t.svc);
+    ok(a1.status === 200 && a2.status === 200 && a3.status === 429 && (await a3.json()).error === 'too many requests', `C: a third concurrent Ask → 429 too many requests (${a1.status},${a2.status},${a3.status})`);
+    await Promise.all([a1.text(), a2.text()]);
+    const a4 = await ask(t.svc);
+    ok(a4.status === 200 && (await lines(a4)).some((x) => x.answer), 'C: once they finish, Ask works again (slots released)');
+    const c1 = await ask(t.svc), c2 = await ask(t.svc);
+    await c1.body.cancel(); await c2.body.cancel();
+    await sleep(50);
+    const a5 = await ask(t.svc);
+    ok(a5.status === 200, `C: a cancelled Ask releases its slot too (${a5.status})`);
+    await a5.text();
+  }
+
+  // slice 2 (C) through the web container: closing the HTTP connection stops the Ask loop; a third Ask at once → 429
+  {
+    let slow = true;
+    const toolCall = () => ({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${Math.random()}`, type: 'function', function: { name: 'my_actions', arguments: '{}' } }] } }] });
+    const fake = await startFakeAi(0, { ask: () => (slow ? { delayMs: 1500, body: toolCall() } : {}) });
+    cleanups.push(() => fake.close());
+    const s = await startServer('ask-abort', { AI_BASE_URL: fake.url, AI_MODEL: 'fake-model', AI_VISION: '0' });
+    const askReq = () => new Promise((resolve, reject) => {
+      const rq = http.request({ host: '127.0.0.1', port: s.port, path: '/api/ask', method: 'POST', headers: { host: 'localhost', 'x-sp-viewer': '1', 'content-type': 'application/json' } }, (res) => resolve({ rq, res }));
+      rq.on('error', () => {}); rq.end(JSON.stringify({ question: 'what did I do?' })); setTimeout(() => reject(new Error('no answer')), 5000);
+    });
+    const { rq, res } = await askReq();
+    await new Promise((r) => res.on('data', (d) => { if (/"result"/.test(String(d))) r(); }));
+    await sleep(100);
+    const n0 = fake.asked.n, ab0 = fake.asked.aborted;
+    rq.destroy();
+    await sleep(2500);
+    ok(res.statusCode === 200 && fake.asked.aborted === ab0 + 1 && fake.asked.n === n0, `C (server): the browser going away aborts the model call in flight, and no further one is made (n ${n0}→${fake.asked.n}, aborted ${ab0}→${fake.asked.aborted})`);
+    const [x, y] = [await askReq(), await askReq()];
+    const z = await askReq();
+    let zb = ''; for await (const c of z.res) zb += c;
+    ok(x.res.statusCode === 200 && y.res.statusCode === 200 && z.res.statusCode === 429 && JSON.parse(zb).error === 'too many requests', `C (server): a third Ask at once → 429 (${x.res.statusCode},${y.res.statusCode},${z.res.statusCode})`);
+    x.rq.destroy(); y.rq.destroy();
+    slow = false;
+    await sleep(300);
+    const w = await askReq();
+    let wb = ''; for await (const c of w.res) wb += c;
+    ok(w.res.statusCode === 200 && /"answer"/.test(wb), 'C (server): after those two went away, Ask answers again');
+    s.proc.kill('SIGTERM');
+    await Promise.race([s.exited, sleep(8000)]);
   }
 
   // ====================================================================== Slice 3A (sweep #2): security, egress, secrets

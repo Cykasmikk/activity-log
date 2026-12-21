@@ -71,9 +71,9 @@ try {
       `S3 settings: origin, bucket, prefix normalised, region us-ashburn-1 locally, path style by default (${JSON.stringify(safeConfig(s3).s3)})`);
     ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'http://localhost:9000' }).s3.prefix === 'activity-log', 'S3_PREFIX defaults to activity-log; http:// allowed for localhost');
     ok(loadConfig({ ...S3_ENV, S3_FORCE_PATH_STYLE: '0' }).s3.forcePathStyle === false, 'S3_FORCE_PATH_STYLE=0 turns path style off');
-    const prod = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' });
+    const prod = loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' });
     ok(prod.s3.region === 'east' && prod.s3.keyRegion === 'east' && /S3_REGION is not set/.test(prod.warnings.join()), 'production: S3_REGION defaults to REGION, with a warning to set the OCI region');
-    ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', S3_REGION: 'us-phoenix-1' }).s3.region === 'us-phoenix-1', 'S3_REGION is used as given');
+    ok(loadConfig({ ...S3_ENV, S3_ENDPOINT: 'https://objectstorage.example', REGION: 'east', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', S3_REGION: 'us-phoenix-1' }).s3.region === 'us-phoenix-1', 'S3_REGION is used as given');
 
     for (const missing of ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']) {
       const e = configError({ ...S3_ENV, [missing]: '' });

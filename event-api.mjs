@@ -52,7 +52,7 @@ const genericWindow = replaceableWindow;
 // notify(type, id, info): optional, told when a session changed ('changed': started, imported, renamed, shared,
 // finished; info.before = who could read it before a sharing change) or was deleted ('deleted'; info = the store's
 // answer, with who could read it). The web container pushes these to open tabs (web/live.mjs).
-export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console, notify = null }) {
+export function createEventApi({ db, state, flavour, kv, recorder, crop = null, aiDefaults = null, aiClientOptions = null, aiManaged = false, featureOpts = null, log = console, notify = null, requestId = null }) {
   const emit = (type, id, info) => { try { notify?.(type, id, info); } catch (e) { log.warn(`session ${type} notice failed: ${e.message}`); } };
   const getState = () => state.get();
   const setState = (x) => state.set(x);
@@ -342,7 +342,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
     if (window?.start && window?.end) forgetRecent(window.start, window.end);
   }
   const svc = createAiService({
-    flavour, kv, log, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
+    flavour, kv, log, requestId: requestId ?? undefined, aiDefaults: aiDefaults ?? undefined, aiClientOptions: aiClientOptions ?? undefined, aiManaged: aiManaged === true, featureOpts: featureOpts ?? undefined, crop: crop ?? undefined,
     sessions: {
       get: (id) => db.get('sessions', id),
       update: (id, fn) => locked(async () => { const s = await db.get('sessions', id); if (s) { fn(s); await db.put('sessions', s, { update: true }); } }),
@@ -526,7 +526,7 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
 
   return { api, snapshot, prune, setRecording, status, live: () => svc.live(), noteFrame, relabelFrames, ai: () => svc.ai(), finished: () => finishing, frames,
     // the web container's per-user runtimes: Settings › AI model changed by another user; nothing left to finish
-    reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length,
+    reloadAi: () => svc.reloadAi(), forgetSession, idle: () => finishingNow.size === 0 && !svc.activeBuilds().length && !svc.asking(),
     // is this session still being finished after Stop (the host's store refuses to delete it meanwhile, 409)
     isFinishing: (id) => finishingNow.has(id) };
 }

@@ -49,6 +49,20 @@ export function modelIds(body) {
   return [...ids].sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' })).slice(0, MAX_MODELS);
 }
 
+// What a person is shown when an AI call fails: a fixed text chosen by the error's code, never the error's own message
+// (that can carry the model's error body, a host or a database error). The detail goes to the log instead.
+const ERROR_TEXT = Object.freeze({
+  ai_off: 'Can’t reach the AI model, or it took too long to answer. Try again in a moment.',
+  ai_auth: 'The AI model refused the API key. Check it in Settings › AI model.',
+  ai_blocked: 'The AI model’s address is outside this deployment’s allowed AI endpoints.',
+  ai_error: 'The AI model couldn’t answer this time. Try again; if it keeps failing, ask your administrator to check the AI model.',
+  ai_none: 'Connect an AI model in Settings first.',
+  internal: 'Something went wrong while answering. Try again.',
+});
+export const AI_ERROR_CODES = Object.freeze(Object.keys(ERROR_TEXT));
+export const aiErrorCode = (e) => (e?.code && Object.hasOwn(ERROR_TEXT, e.code) ? e.code : e?.status === 409 ? 'ai_none' : 'internal');
+export const aiErrorText = (code) => ERROR_TEXT[code] ?? ERROR_TEXT.internal;
+
 // Trace headers a service mesh (Istio/Envoy, OpenTelemetry) needs propagated; nothing else may be passed this way.
 const TRACE_HEADER = /^(x-request-id|traceparent|tracestate|baggage|b3|x-b3-(traceid|spanid|parentspanid|sampled|flags)|x-ot-span-context)$/i;
 export const RETRY_STATUS = Object.freeze([429, 502, 503, 504]);
@@ -71,6 +85,7 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
   const maxRetries = Math.max(0, Math.min(2, Math.floor(Number(retries)) || 0));
   const allowed = () => { try { return !validateUrl || validateUrl(root) === true; } catch { return false; } };
   const blocked = () => Object.assign(new Error(`The AI model at ${where} is outside this deployment’s allowed AI endpoints.`), { code: 'ai_blocked' });
+  const cancelled = () => Object.assign(new Error('The AI call was cancelled.'), { code: 'aborted' });
   const withTrace = (extra) => ({ ...traceOnly(typeof traceHeaders === 'function' ? traceHeaders() : traceHeaders), ...traceOnly(extra), ...headers });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   function backoff(attempt, retryAfter) {
@@ -83,11 +98,14 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
   // Structured jobs (reading the screen, finding engagements) don't need the model to "think" first:
   // ask for no reasoning, and stop asking if the endpoint doesn't accept the parameter.
   let noThink = true;
-  async function chat(messages, { tools = null, json = false, vision = false, timeoutMs = 180_000, temperature = 0.2, fast = false, traceHeaders: callTrace = null } = {}) {
+  // signal (optional): the caller's AbortSignal (e.g. the person closed Ask AI): the call stops at once, code 'aborted'
+  async function chat(messages, { tools = null, json = false, vision = false, timeoutMs = 180_000, temperature = 0.2, fast = false, traceHeaders: callTrace = null, signal: outer = null } = {}) {
     if (!allowed()) throw blocked();
+    if (outer?.aborted) throw cancelled();
     let r;
     try {
-      const signal = AbortSignal.timeout(timeoutMs);               // one deadline across retries
+      const deadline = AbortSignal.timeout(timeoutMs);             // one deadline across retries
+      const signal = outer ? AbortSignal.any([deadline, outer]) : deadline;
       const hdrs = withTrace(callTrace);
       const post = (quick) => fetch(`${root}/chat/completions`, { method: 'POST', headers: hdrs, signal,
         body: JSON.stringify({ model: vision ? vModel : model, messages, temperature, stream: false, ...(quick ? { reasoning_effort: 'none' } : {}),
@@ -103,17 +121,20 @@ export function createAiClient({ baseUrl, apiKey = '', model = '', visionModel =
       r = await send(fast && noThink);
       if (fast && noThink && r.status === 400 && /reasoning/i.test(await r.clone().text())) { noThink = false; r = await send(false); }
     } catch (e) {
+      if (outer?.aborted) throw cancelled();
       throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The AI model took too long to answer.' : `Can’t reach the AI model at ${where}.`), { code: 'ai_off' });
     }
     if (!r.ok) {
-      const body = (await r.text()).slice(0, 300);
+      // the model's own error body is kept apart (`detail`, for the log), never in the message
+      const body = (await r.text().catch(() => '')).slice(0, 300);
       throw Object.assign(new Error(r.status === 401 || r.status === 403 ? 'The AI model refused the API key.'
-        : r.status === 404 && /model/i.test(body) ? `The AI model “${vision ? vModel : model}” isn’t available there.` : `The AI model answered ${r.status}: ${body}`),
-      { code: r.status === 401 || r.status === 403 ? 'ai_auth' : 'ai_error' });
+        : r.status === 404 && /model/i.test(body) ? `The AI model “${vision ? vModel : model}” isn’t available there.` : `The AI model answered ${r.status}.`),
+      { code: r.status === 401 || r.status === 403 ? 'ai_auth' : 'ai_error', upstreamStatus: r.status, detail: body });
     }
     // reading the body can still time out (same deadline), and a 200 can be an HTML error page from a proxy
     let text;
     try { text = await r.text(); } catch (e) {
+      if (outer?.aborted) throw cancelled();
       throw Object.assign(new Error(e.name === 'TimeoutError' || e.name === 'AbortError' ? 'The AI model took too long to answer.' : `Can’t reach the AI model at ${where}.`), { code: 'ai_off' });
     }
     try { return JSON.parse(text); } catch { throw Object.assign(new Error('The AI model’s answer wasn’t valid JSON (is the address an OpenAI-compatible endpoint?).'), { code: 'ai_error' }); }

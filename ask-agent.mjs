@@ -5,6 +5,7 @@
 // from one saved session only (Ask AI while a session is open: never other sessions or live activity in its window).
 import { toActions, cleanScreenText, vmName } from './actions.mjs';
 import { conversationLines, twoSidedOf, BACKGROUND_LABEL } from './session-format.mjs';
+import { aiErrorCode, aiErrorText } from './ai-client.mjs';
 
 const MAX_STEPS = 6;          // tool rounds before the model must answer
 const MAX_TEXT = 500;         // characters kept per screen-text hit
@@ -128,10 +129,13 @@ const TOOL_DEFS = [
       person: { type: 'string', description: 'Optional: only this person (part of their name), conversation, group chat or channel, or a group member.' } } } } },
 ];
 
-export function createAskAgent({ ai, source, scope = '' }) {
+// log: the host's logger (failure details go there, never to the person); requestId: () => the request's id, sent
+// with an error so support can find the log line.
+export function createAskAgent({ ai, source, scope = '', log = null, requestId = null }) {
   const tools = { my_actions: source.actions, search_screen_text: source.screenText, my_engagements: source.engagements };
 
-  async function ask(question, out) {
+  // signal: aborted when the person goes away (closes Ask AI, the tab, the connection): no further model or tool call
+  async function ask(question, out, { signal = null } = {}) {
     const t0 = Date.now();
     const messages = [
       { role: 'system', content: 'You answer questions about what the user did on their computer, using the tools. Prefer my_actions for ' +
@@ -146,7 +150,8 @@ export function createAskAgent({ ai, source, scope = '' }) {
     let usage = 0;
     try {
       for (let step = 0; step <= MAX_STEPS; step++) {
-        const j = await ai.chat(messages, { tools: step < MAX_STEPS ? TOOL_DEFS : null });
+        if (signal?.aborted) return;
+        const j = await ai.chat(messages, { tools: step < MAX_STEPS ? TOOL_DEFS : null, signal });
         usage += j.usage?.completion_tokens ?? 0;
         const msg = j.choices?.[0]?.message;
         if (!msg) throw Object.assign(new Error('The AI model sent an empty reply.'), { code: 'ai_error' });
@@ -163,14 +168,21 @@ export function createAskAgent({ ai, source, scope = '' }) {
           try { args = typeof c.function.arguments === 'string' ? JSON.parse(c.function.arguments || '{}') : (c.function.arguments ?? {}); } catch {}
           out({ step: `${c.function.name}(${JSON.stringify(args)})` });
           const impl = tools[c.function.name];
-          const result = impl ? await impl(args).catch((e) => ({ error: `tool failed: ${e.message}` })) : { error: 'unknown tool' };
+          if (signal?.aborted) return;
+          // a failing tool's own message (a database or type error) stays in the log: the model and the person see "tool failed"
+          const result = impl ? await impl(args).catch((e) => { log?.warn?.('ask: tool failed', { tool: c.function.name, err: e, requestId: requestId?.() ?? undefined }); return { error: 'tool failed' }; })
+            : { error: 'unknown tool' };
           out({ result: result.error ?? (result.hits ? `${result.hits.length} hits` : result.engagements ? `${result.engagements.length} engagements` : `${result.count} actions`) });
           messages.push({ role: 'tool', tool_call_id: c.id, name: c.function.name, content: JSON.stringify(result) });
         }
         if (step === MAX_STEPS - 1) messages.push({ role: 'user', content: 'No more searches are available. Answer the original question now using only the tool results above.' });
       }
     } catch (e) {
-      out({ error: e.message, code: e.code ?? 'ai_error' });
+      if (signal?.aborted || e?.code === 'aborted') return;                // nobody is listening any more
+      // the person gets a fixed text chosen by the code (and the request id); the detail goes to the log
+      const code = aiErrorCode(e), rid = requestId?.() ?? null;
+      log?.[code === 'internal' ? 'error' : 'warn']?.('ask failed', { code, requestId: rid ?? undefined, err: e, upstream_status: e?.upstreamStatus, detail: e?.detail });
+      out({ error: aiErrorText(code), code, ...(rid ? { requestId: rid } : {}) });
     }
   }
   return { ask };

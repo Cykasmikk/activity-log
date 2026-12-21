@@ -128,7 +128,9 @@ with PKCE required, scopes `openid profile email`, and a `groups` claim (see
 **Egress policy.** It is enforced when `REGION` is a production region or `AI_ALLOWED_HOSTS` is set.
 Then the AI endpoint must match `AI_ALLOWED_HOSTS` (or, with an empty list, be a cluster-internal
 or private-network host), unless `AI_ALLOW_EXTERNAL=1`. Link-local and cloud-metadata addresses
-(`169.254.0.0/16`, `fe80::/10`) are always refused. It is checked:
+(`169.254.0.0/16`, `fe80::/10`) are always refused. In a production region the pod's own loopback addresses
+(`localhost`, `127.0.0.0/8`, `0.0.0.0`, `::1`; the mesh sidecar's admin port lives there) are refused too, even
+with `AI_ALLOW_EXTERNAL=1`, unless `AI_ALLOWED_HOSTS` names that exact host. It is checked:
 
 - at start-up for `AI_BASE_URL` (a config error stops the server);
 - when an address is saved or tested in Settings › AI model (`400`, `code: "ai_egress"`, and the
@@ -151,7 +153,7 @@ with the owner and admins (`403` for anyone else; sessions you can't read answer
 |---|---|---|
 | `SECURITY_GROUP_PREFIX` | *(empty)* | Ping groups starting with this are holding groups, e.g. `al-holding-` (the overlays' placeholder) |
 | `SECURITY_GROUPS` | *(empty)* | Comma-separated allow-list of holding groups (a group matching either this or the prefix counts). With neither set, every group the user has except `OIDC_REQUIRED_GROUPS` and `OIDC_ADMIN_GROUPS`. Set one of them in production so directory-wide groups such as All-Staff never become holding groups. |
-| `OIDC_ADMIN_GROUPS` | *(empty)* | Comma-separated Ping groups whose members read and manage every session (admins, auditors). When set, only they may change Settings › AI model. |
+| `OIDC_ADMIN_GROUPS` | *(empty)* | Comma-separated Ping groups whose members read and manage every session (admins, auditors). With `oidc` / `proxy` sign-in only they may change, test or list models for Settings › AI model (empty: nobody may). Required in production regions with `oidc` / `proxy`. |
 
 Share from the Sessions tab (*Share*, then tick groups) or with
 `POST /api/sessions/<id>/sharing {"shared_groups":["al-holding-alpha"]}` (`[]` makes it private again;

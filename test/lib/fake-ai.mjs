@@ -41,8 +41,12 @@ export function fakeAnswer(system, user) {
 
 // look: optional (n, system) => answer for the screen reader's n-th look (1-based; vision prompt "You watch screenshots"),
 // to script what a vision model sees; without it a look answers {} (nothing seen).
-export function startFakeAi(port = 0, { look = null } = {}) {
+// ask: optional async (n, body) => { delayMs?, status?, body? } for the n-th Ask AI request (one with tools): wait delayMs,
+// then answer status (default 200) with body (default: the usual answer). `asked.n` counts those requests as they arrive,
+// `asked.aborted` the ones the client gave up on before the answer.
+export function startFakeAi(port = 0, { look = null, ask = null } = {}) {
   let looks = 0;
+  const asked = { n: 0, aborted: 0 };
   const calls = [], requests = [];          // requests: every chat request's system prompt and user content (first 500)
   const server = http.createServer(async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -52,11 +56,19 @@ export function startFakeAi(port = 0, { look = null } = {}) {
       const j = JSON.parse(b), sys = j.messages.find((m) => m.role === 'system')?.content ?? '', user = j.messages.find((m) => m.role === 'user')?.content;
       calls.push(sys.slice(0, 40));
       if (requests.length < 500) requests.push({ system: sys, user: typeof user === 'string' ? user : JSON.stringify(user ?? null), tools: !!j.tools });
+      if (j.tools && ask) {
+        const a = (await ask(++asked.n, j)) ?? {};
+        let gone = false;
+        res.on('close', () => { if (!res.writableFinished) { gone = true; asked.aborted++; } });
+        if (a.delayMs) await new Promise((r) => setTimeout(r, a.delayMs));
+        if (gone) return;
+        return send(a.status ?? 200, a.body ?? { choices: [{ message: { role: 'assistant', content: 'You messaged Bob Smith.' } }] });
+      }
       if (j.tools) return send(200, { choices: [{ message: { role: 'assistant', content: 'You messaged Bob Smith.' } }] });   // Ask AI
       if (look && /^You watch screenshots/.test(sys)) return send(200, { choices: [{ message: { role: 'assistant', content: JSON.stringify(look(++looks, sys) ?? {}) } }] });
       return send(200, { choices: [{ message: { role: 'assistant', content: JSON.stringify(fakeAnswer(sys, user)) } }] });
     }
     send(404, { error: 'not found' });
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/v1`, calls, requests, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/v1`, calls, requests, asked, close: () => server.close() })));
 }

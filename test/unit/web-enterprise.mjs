@@ -1055,7 +1055,7 @@ try {
 
     // regions
     for (const r of ['east', 'central', 'west']) {
-      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' });
+      const c = loadConfig({ REGION: r, OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' });
       ok(c.region === r && c.production === true && c.ai.egress.enforce === true, `config: REGION=${r} is production`);
     }
     ok(loadConfig({ REGION: 'LOCAL' }).region === 'local', 'config: region names are case-insensitive');
@@ -1066,7 +1066,7 @@ try {
     const SECRET = 'S'.repeat(48);
     const oidcEnv = { OIDC_MODE: 'oidc', OIDC_ISSUER_URL: 'https://sso.corp.example.com', OIDC_CLIENT_ID: 'activity-log', OIDC_CLIENT_SECRET: 'ping-client-secret',
       OIDC_REDIRECT_URI: 'https://activity.corp.example.com/auth/callback', AL_HOSTS: 'activity.corp.example.com', AL_SESSION_SECRET: SECRET,
-      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
+      OIDC_REQUIRED_GROUPS: 'SOC-Analysts, SOC-Leads', REGION: 'east', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'http://litellm.ai-gateway.svc.cluster.local:4000/v1', AI_MODEL: 'vllm/qwen' };
     const o = loadConfig(oidcEnv);
     ok(o.auth.mode === 'oidc' && o.auth.issuerUrl === 'https://sso.corp.example.com' && o.auth.clientId === 'activity-log' && o.auth.audience === 'activity-log'
       && JSON.stringify(o.auth.scopes) === '["openid","profile","email"]' && JSON.stringify(o.auth.requiredGroups) === '["SOC-Analysts","SOC-Leads"]'
@@ -1100,14 +1100,41 @@ try {
     ok(throwsConfig({ OIDC_MODE: 'none', AL_HOSTS: 'activity.example.com', AL_PASSWORD: 'x'.repeat(16) }), 'config: explicit none with remote hosts is invalid');
 
     // AI egress policy
-    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
-    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
-    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
+    ok(throwsConfig({ REGION: 'central', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' })?.message.includes('egress') === true, 'egress: public SaaS AI blocked in production');
+    ok(loadConfig({ REGION: 'central', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt', AI_ALLOW_EXTERNAL: '1' }).ai.egress.allowExternal, 'egress: AI_ALLOW_EXTERNAL=1 opts out');
+    ok(loadConfig({ REGION: 'west', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_BASE_URL: 'https://litellm.corp.example.com/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: '*.corp.example.com' }).ai.egress.allowedHosts[0] === '*.corp.example.com', 'egress: wildcard allow-list');
     ok(throwsConfig({ AI_BASE_URL: 'http://10.1.2.3:4000/v1', AI_MODEL: 'm', AI_ALLOWED_HOSTS: 'litellm.corp.example.com' }), 'egress: an allow-list is strict, even locally and for private IPs');
     ok(loadConfig({ AI_BASE_URL: 'https://api.openai.com/v1', AI_MODEL: 'gpt' }).warnings.some((w) => /AI_ALLOWED_HOSTS/.test(w)), 'egress: locally, a public endpoint is only a warning (backwards compatible)');
     ok(throwsConfig({ AI_ALLOWED_HOSTS: 'not a host' }), 'egress: bad allow-list entries rejected');
     ok(aiHostAllowed('https://litellm.corp.example.com/v1', { allowedHosts: ['*.example.com'] }) && !aiHostAllowed('https://example.com/v1', { allowedHosts: ['*.example.com'] })
       && !aiHostAllowed('https://evil-example.com/v1', { allowedHosts: ['*.example.com'] }) && !aiHostAllowed('not a url'), 'egress: wildcard matches subdomains only');
+    // slice 2 (A): loopback (Envoy admin :15000, the pod itself) is never "internal" for the AI in a production region unless
+    // AI_ALLOWED_HOSTS names it; link-local stays refused; local development (fake AI on 127.0.0.1) keeps working
+    {
+      const PROD_AI = { REGION: 'east', OIDC_MODE: 'proxy', OIDC_ADMIN_GROUPS: 'al-admins', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', AI_MODEL: 'm' };
+      const loops = ['http://127.0.0.1:15000/v1', 'http://localhost:4000/v1', 'http://[::1]:4000/v1', 'http://127.9.9.9/v1', 'http://0.0.0.0:15000/v1', 'http://[::ffff:127.0.0.1]:15000/v1', 'http://[::]:15000/v1', 'http://envoy.localhost/v1'];
+      const refused = loops.filter((u) => (throwsConfig({ ...PROD_AI, AI_BASE_URL: u })?.message ?? '').includes('egress'));
+      ok(refused.length === loops.length, `egress: loopback AI_BASE_URL refused in a production region (${refused.length}/${loops.length})`);
+      ok(loops.every((u) => (throwsConfig({ ...PROD_AI, AI_BASE_URL: u, AI_ALLOW_EXTERNAL: '1' })?.message ?? '').includes('egress')), 'egress: AI_ALLOW_EXTERNAL=1 does not open loopback in production');
+      const listed = loadConfig({ ...PROD_AI, AI_BASE_URL: 'http://127.0.0.1:4000/v1', AI_ALLOWED_HOSTS: '127.0.0.1' });
+      ok(listed.ai.defaults.baseUrl === 'http://127.0.0.1:4000/v1' && aiHostAllowed('http://127.0.0.1:4000/v1', listed.ai.egress) && !aiHostAllowed('http://localhost:4000/v1', listed.ai.egress),
+        'egress: a loopback host named in AI_ALLOWED_HOSTS is allowed (that host only)');
+      const prodEg = loadConfig({ ...PROD_AI }).ai.egress;
+      ok(!aiHostAllowed('http://127.0.0.1:15000/v1', prodEg) && aiHostAllowed('http://litellm.ai.svc.cluster.local:4000/v1', prodEg) && !aiHostAllowed('http://169.254.169.254/v1', prodEg),
+        'egress: production policy refuses loopback and link-local, accepts in-cluster names');
+      const devEg = loadConfig({}).ai.egress;
+      ok(loadConfig({ AI_BASE_URL: 'http://127.0.0.1:4000/v1', AI_MODEL: 'm' }).ai.defaults && aiHostAllowed('http://127.0.0.1:4000/v1', devEg) && aiHostAllowed('http://127.0.0.1:4000/v1', { allowExternal: true })
+        && aiHostAllowed('http://localhost:4000/v1', loadConfig({ AI_ALLOWED_HOSTS: 'localhost' }).ai.egress), 'egress: locally, loopback AI endpoints keep working');
+    }
+    // slice 2 (A): a production region with group sign-in names its admin groups (else nobody may set the AI model)
+    for (const mode of ['proxy', 'oidc']) {
+      const base = mode === 'proxy' ? { OIDC_MODE: 'proxy' } : oidcEnv;
+      const e = throwsConfig({ ...base, REGION: 'west', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins', OIDC_ADMIN_GROUPS: '' });
+      ok(e && /OIDC_ADMIN_GROUPS/.test(e.message) && /REGION=west/.test(e.message), `config: OIDC_MODE=${mode} in a production region refuses to start without OIDC_ADMIN_GROUPS`);
+    }
+    ok(loadConfig({ OIDC_MODE: 'proxy' }).access.adminGroups.length === 0, 'config: locally, OIDC_ADMIN_GROUPS may stay empty (then no one changes the AI model)');
+    ok(loadConfig({ REGION: 'west', AL_PASSWORD: 'long-enough-pass', RETENTION_TRAINING_DAYS: '730', TRAINING_PSEUDONYM_KEY: TEST_TRAINING_KEY, TRAINING_ADMIN_GROUPS: 'al-training-admins' }).auth.mode === 'basic',
+      'config: basic sign-in in production needs no OIDC_ADMIN_GROUPS (single user)');
     ok(['localhost', '127.0.0.1', '[::1]', 'litellm', 'litellm.ai.svc', 'litellm.ai.svc.cluster.local', 'host.docker.internal', '10.0.0.1', '172.20.1.1', '192.168.1.1', '100.64.0.1', '[fd12::1]'].every(isInternalHost)
       && !['api.openai.com', '8.8.8.8', '172.32.0.1', '169.254.169.254', '[fe80::1]', ''].some(isInternalHost), 'egress: internal vs public host detection');
   }

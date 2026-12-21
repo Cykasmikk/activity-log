@@ -24,8 +24,9 @@
 //   actionsOf(s) → actions                              fresh actions (for the recording session) or s.actions
 //   screens?(start, end), frames?({platform, thread, names, time}), crop?(buf, box)
 //   askSource(ai) → ask-agent source
+//   requestId?() → the current request's id (sent with an Ask AI error so support can find the log line)
 // }
-import { createAiClient, publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS } from './ai-client.mjs';
+import { createAiClient, publicAi, mergeAiSettings, aiConfigured, AI_DEFAULTS, aiErrorCode, aiErrorText } from './ai-client.mjs';
 import { createAskAgent, sessionSource } from './ask-agent.mjs';
 import { createEngager, stateOf, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, engagementLine, engagementView, PARTICIPANT_TYPES } from './engage.mjs';
 import { featuresFor } from './features.mjs';
@@ -36,6 +37,8 @@ export const LIVE_EVERY_MS = 2 * 60_000;
 
 export function createAiService(host) {
   const log = host.log ?? console;
+  const MAX_ASKS = 2;                                // Ask AI answers running at once for one user (a third gets 429)
+  let asking = 0;
   let cfg = null, client = null, seen = { at: 0, v: null };
   // what Settings sees; a managed deployment's model is never on the user's own computer
   const pub = (c) => ({ ...publicAi(c), ...(host.aiManaged ? { managed: true, local: false } : {}) });
@@ -153,7 +156,7 @@ export function createAiService(host) {
     await queue(id, () => withState(id, async (st, s) => {
       const e = await engager();
       await e.pass(st, await host.actionsOf(s), { source: 'ai_live', range: spanOf(s), received: await receivedOf(s) });
-    })).catch((e) => log.warn(`engagements (live): ${e.message}`));
+    })).catch((e) => log.warn(`engagements (live): ${e.message}`, { code: e?.code, detail: e?.detail }));
   }
   // After recording stops (or on demand): the rest of the session, matches, then the summary.
   // rescan: read the whole session again (analyst asked to "Look again"); found items are de-duplicated.
@@ -177,8 +180,9 @@ export function createAiService(host) {
         });
         building.delete(id);
       } catch (err) {
-        log.warn(`engagements (build): ${err.message}`);
-        failed(id, { what, error: err.message });
+        // the viewer shows a fixed text chosen by the error's code; the detail (model error body, database error) is logged
+        log.warn(`engagements (build): ${err.message}`, { session: id, code: err?.code, detail: err?.detail });
+        failed(id, { what, error: aiErrorText(aiErrorCode(err)) });
       }
       const r = reruns.get(id);
       if (r) { reruns.delete(id); build(id, r.what, { rescan: r.rescan }); }
@@ -287,12 +291,24 @@ export function createAiService(host) {
         scope = `The user is asking about one saved session, “${String(s.name || s.id).slice(0, 120)}” (${s.started_at} to ${s.ended_at ?? 'now'}). `
           + 'Every tool answers from that session only (minutes_ago is ignored); never describe activity outside it.';
       }
-      const agent = createAskAgent({ ai: a, source: source ?? host.askSource(a), scope });
-      const enc = new TextEncoder();
-      const body = new ReadableStream({ async start(c) {
-        await agent.ask(q, (o) => c.enqueue(enc.encode(JSON.stringify(o) + '\n')));
-        seen.at = 0; c.close();
-      } });
+      // at most MAX_ASKS at once for this user (this service is one user's); a slot is freed when the answer ends or the
+      // person goes away, whichever comes first
+      if (asking >= MAX_ASKS) return json(429, { error: 'too many requests' });
+      const rid = host.requestId?.() ?? null;
+      const agent = createAskAgent({ ai: a, source: source ?? host.askSource(a), scope, log, requestId: () => rid });
+      const enc = new TextEncoder(), stop = new AbortController();
+      asking++;
+      let held = true;
+      const release = () => { if (held) { held = false; asking--; } };
+      const body = new ReadableStream({
+        start(c) {
+          agent.ask(q, (o) => { if (!stop.signal.aborted) c.enqueue(enc.encode(JSON.stringify(o) + '\n')); }, { signal: stop.signal })
+            .catch((e) => log.error('ask failed', { err: e, requestId: rid ?? undefined }))
+            .finally(() => { release(); seen.at = 0; if (!stop.signal.aborted) { try { c.close(); } catch { /* already closed */ } } });
+        },
+        // the person closed Ask AI, the tab or the connection: abort the model call in flight, make no further one
+        cancel() { stop.abort(); release(); },
+      });
       return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8', ...HDR } });
     }
     return null;                                     // not ours
@@ -323,7 +339,7 @@ export function createAiService(host) {
     if (!list.length) return null;
     return Promise.all(list.map(async (x) => ({ id: x.id, name: (await Promise.resolve().then(() => host.sessions.get(x.id)).catch(() => null))?.name || null, stage: x.stage, remaining: x.remaining })));
   }
-  return { api, live, pending, stopped, build, forget, reloadAi, activeBuilds, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
+  return { api, live, pending, stopped, build, forget, reloadAi, activeBuilds, asking: () => asking, processing, features, aiStatus, ai, engagementsSince, platforms: async () => { await loadPlatforms(); return platforms; } };
 }
 
 // engagement.actions = indexes of the session actions at the same moment (for linking back).

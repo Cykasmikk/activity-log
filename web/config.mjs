@@ -157,6 +157,21 @@ const isLinkLocal = (h) => {
   return false;
 };
 
+// The pod itself, however it's written: localhost and *.localhost, 127.0.0.0/8, 0.0.0.0/8, ::1, :: and IPv4-mapped or
+// -compatible forms of those. In a production region these reach the sidecar (Envoy admin on :15000) and the app's own
+// ports, never an AI model, so the AI egress policy refuses them unless AI_ALLOWED_HOSTS names the host itself.
+const isLocalOnly = (h) => {
+  const name = String(h ?? '').toLowerCase().replace(/\.$/, '');
+  if (name === 'localhost' || name.endsWith('.localhost')) return true;
+  const p = ipv4Parts(name);
+  if (p) return p[0] === 127 || p[0] === 0;
+  const g = ipv6Groups(name.replace(/^\[|\]$/g, ''));
+  if (!g) return false;
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] <= 1) return true;                  // ::, ::1
+  const low = g[6] >> 8;                                                                  // first byte of an embedded IPv4
+  return g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0) && (low === 127 || low === 0);  // ::ffff:127/104, ::127/104
+};
+
 // Cluster-internal or private-network hosts: never public SaaS.
 export function isInternalHost(hostname) {
   const h = String(hostname ?? '').toLowerCase().replace(/\.$/, '');
@@ -172,11 +187,13 @@ export function isInternalHost(hostname) {
 
 const hostMatches = (host, pattern) => (pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) && host.length > pattern.length - 1 : host === pattern);
 
-// May the AI endpoint at `baseUrl` be called under this egress policy? (Also for addresses typed in Settings.)
-export function aiHostAllowed(baseUrl, { allowExternal = false, allowedHosts = [] } = {}) {
+// May the AI endpoint at `baseUrl` be called under the egress policy? (Also addresses typed in Settings.)
+// noLoopback (production regions): the pod's own addresses only when AI_ALLOWED_HOSTS lists that exact host.
+export function aiHostAllowed(baseUrl, { allowExternal = false, allowedHosts = [], noLoopback = false } = {}) {
   let host;
   try { host = new URL(baseUrl).hostname.toLowerCase(); } catch { return false; }
   if (isLinkLocal(host)) return false;                                 // cloud metadata endpoints, never
+  if (noLoopback && isLocalOnly(host)) return allowedHosts.includes(host);
   if (allowExternal) return true;
   if (allowedHosts.length) return allowedHosts.some((p) => hostMatches(host, p));
   return isInternalHost(host);
@@ -337,7 +354,7 @@ export function loadConfig(env = process.env) {
   const allowExternal = bool('AI_ALLOW_EXTERNAL', false);
   const allowedHosts = list(env.AI_ALLOWED_HOSTS).map((h) => h.toLowerCase());
   for (const h of allowedHosts) if (!isHostName(h.replace(/^\*\./, ''))) problems.push(`AI_ALLOWED_HOSTS: "${h.slice(0, 60)}" is not a host name (or *.domain)`);
-  const egress = { enforce: production || allowedHosts.length > 0, allowExternal, allowedHosts };
+  const egress = { enforce: production || allowedHosts.length > 0, allowExternal, allowedHosts, noLoopback: production };
   let defaults = null;
   const local = bool('AI_LOCAL', true), vision = bool('AI_VISION', true);
   if (has('AI_BASE_URL')) {
@@ -451,6 +468,10 @@ export function loadConfig(env = process.env) {
   training.adminLocal = bool('TRAINING_ADMIN_LOCAL', false);
   training.exportMaxBytes = int('TRAINING_EXPORT_MAX_BYTES', DEFAULTS.trainingExportMaxBytes, MIN_EXPORT_BYTES, MAX_EXPORT_BYTES);
   const multiUser = mode === 'oidc' || mode === 'proxy';
+  // the deployment's AI model (where everyone's screenshots and text go) is changed only by admins in multi-user mode
+  if (production && multiUser && !access.adminGroups.length) {
+    problems.push(`REGION=${region} is a production region: set OIDC_ADMIN_GROUPS (the Ping groups that manage every session and the AI model settings) with OIDC_MODE=${mode}`);
+  }
   if (production && training.enabled && !training.adminGroups.length) {
     problems.push(`REGION=${region} is a production region: set TRAINING_ADMIN_GROUPS (the Ping groups allowed to see training data) or turn training off with TRAINING_ENABLED=0`);
   }
