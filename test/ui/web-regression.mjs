@@ -11,7 +11,6 @@
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +21,7 @@ import { createRequire } from 'node:module';
 import { openDb } from '../../web/sqlite-db.mjs';
 import { createTrainingPipeline } from '../../web/trajectory.mjs';
 import { validateLook } from '../../web/vision.mjs';
+import { freePort } from '../lib/server.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BASE = path.join(ROOT, 'test', 'baselines', 'web');
@@ -41,7 +41,6 @@ if (UPDATE) fs.mkdirSync(BASE, { recursive: true });
 
 let pass = 0, fail = 0;
 const ok = (c, m, detail = []) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); if (!c) for (const d of detail) console.log(`      ${d}`); };
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 
 // ---------------------------------------------------------------------------------------------- server
 const port = await freePort();

@@ -6,16 +6,15 @@
 // Writes screenshots to test/.out/ui-audit/ for people to look at.
 //   node test/ui/enterprise-ux.mjs            (needs Chromium: npx playwright-core install chromium-headless-shell)
 import { chromium } from 'playwright-core';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { headlessShell } from '../lib/browser.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
 import { startMockIdp } from '../lib/mock-idp.mjs';
+import { startWebServer } from '../lib/server.mjs';
+import { wcag } from '../lib/contrast.mjs';
 const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -27,24 +26,10 @@ const FIXTURE_NAME = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')).name;
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
 const cleanups = [];
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the real web container server
-async function startWeb(name, env) {
-  const port = await freePort();
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), `al-ux-${name}-`));
-  const p = spawn(process.execPath, ['web/server.mjs'], { cwd: ROOT,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_NO_WARNINGS: '1', AL_DATA: data, AL_PORT: String(port), LOG_LEVEL: 'warn', ...env(port) } });
-  let log = ''; p.stdout.on('data', (d) => { log += d; }); p.stderr.on('data', (d) => { log += d; });
-  const stop = () => new Promise((r) => { if (p.exitCode != null) return r(); p.once('exit', r); p.kill('SIGTERM'); setTimeout(() => p.kill('SIGKILL'), 5000); });
-  cleanups.push(async () => { await stop(); fs.rmSync(data, { recursive: true, force: true }); });
-  for (let i = 0; i < 80; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${port}/readyz`)).ok) return { url: `http://localhost:${port}/`, port, log: () => log }; } catch {}
-    await sleep(250);
-  }
-  throw new Error(`web/server.mjs (${name}) didn't become ready:\n${log}`);
-}
+const startWeb = async (name, env) => { const w = await startWebServer({ name: `ux-${name}`, env, cleanups }); return { url: w.url, port: w.port, log: w.log }; };
 
 // A page with error capture and a fake "shared window" (a canvas we draw on) instead of the share dialog.
 async function newPage(browser, base, { width = 1360, height = 900, scheme = 'dark' } = {}) {
@@ -599,8 +584,7 @@ try {
     ok(JSON.stringify(themes) === '["dark","light","black","black-light","burgundy","burgundy-light","ink","ink-light","neon","neon-light"]', `theme: all ten Patina themes are defined (${themes.join(', ')})`);
     ok(!/999px|@import|https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(css), 'theme: no pill radii, no @import, no external URL in the stylesheet');
     // WCAG AA for every text colour on every surface it sits on, in all ten themes
-    const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+    const W = wcag(), ratio = (a, b) => W.ratio(W.hex(a), W.hex(b));
     const lowAA = [];
     for (const m of css.matchAll(/^(?::root, )?\[data-theme="([\w-]+)"\] ?\{([\s\S]*?)\}/gm)) {
       const tk = Object.fromEntries([...m[2].matchAll(/(--[\w-]+)\s*:\s*(#[0-9a-f]{6})/gi)].map((x) => [x[1], x[2]]));

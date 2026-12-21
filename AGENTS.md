@@ -190,6 +190,7 @@ node test/unit/training.mjs                   # redaction, validated vision, tra
 node test/unit/training-admin.mjs             # training admin API: access, export (raw/chat, capped, resumable), purges, audit
 node test/unit/two-sided.mjs                  # received + seen capture, verbatim storage, format, Ask AI, two-way engagements
 node test/unit/sanitizer-budget.mjs           # every text sanitizer on 1 MB of hostile input within its time budget
+node test/unit/present.mjs                    # the one "present" cleaner (session-format.mjs) used by engage + vision
 node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a real browser (needs Chromium)
 node test/ui/training-admin.mjs               # Training data view: access, export download, purges, live, keyboard, contrast
 node test/ui/timeline-reset.mjs               # Timeline flush on delete (here / other tab) and new recording (needs Chromium)

@@ -6,7 +6,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -18,6 +17,7 @@ import { createAiClient, traceOnly, RETRY_STATUS, modelIds, MAX_MODELS } from '.
 import { createEventApi, STATE_DEFAULTS } from '../../event-api.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
+import { freePort } from '../lib/server.mjs';
 const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -29,7 +29,6 @@ const cleanups = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64u = (x) => Buffer.from(x).toString('base64url');
 const nowS = () => Math.floor(Date.now() / 1000);
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const listen = (server) => new Promise((res) => server.listen(0, '127.0.0.1', () => res(server.address().port)));
 const memLog = () => { const lines = []; const mk = (level) => (msg, extra) => lines.push({ level, msg, ...(extra ?? {}) }); return { lines, debug: mk('debug'), info: mk('info'), warn: mk('warn'), error: mk('error') }; };
 

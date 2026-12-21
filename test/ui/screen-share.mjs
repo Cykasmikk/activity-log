@@ -6,6 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import { headlessShell } from '../lib/browser.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
+import { installContrast } from '../lib/contrast.mjs';
 
 const [BASE, OUT] = process.argv.slice(2);
 let pass = 0, fail = 0;
@@ -112,12 +113,11 @@ ok(shared?.format === 'activity-log-session' && shared.name === 'Report writing'
 ok(!/"(thought|bbox|point|operator|operator_groups|frame_before|frame_after|dwell_ms|dt_ms|captures)"|op-[0-9a-f]{16}/.test(body), 'the downloaded JSON has no training-only fields (and no screenshots)');
 // WCAG AA (4.5:1) in all 10 themes: the saved banner's text and link, and the training notice in the start menu
 await p.click('#startBtn'); await p.waitForSelector('#startMenu:not([hidden])');
+await installContrast(p);
 const aa = await p.evaluate(() => {
   const still = Object.assign(document.createElement('style'), { textContent: '*, *::before, *::after { transition: none !important }' });   // read settled colours
   document.head.append(still);
-  const rgb = (c) => c.match(/[\d.]+/g).map(Number).slice(0, 3);
-  const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const cr = WCAG.cssRatio;
   const bg = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (!/rgba\(.*, 0\)$|transparent/.test(c)) return c; } return 'rgb(255,255,255)'; };
   const out = {};
   for (const t of ['dark', 'light', 'black', 'black-light', 'burgundy', 'burgundy-light', 'ink', 'ink-light', 'neon', 'neon-light']) {

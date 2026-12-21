@@ -14,7 +14,7 @@
 // before and never carry the training-only fields; the whole validated look goes to onLook (the trainer).
 import { redactCap } from '../redact.mjs';
 import { newEventId } from '../event-api.mjs';
-import { RECEIVED_FROM, MESSAGE_KINDS, INCOMING_CAPS, SEEN_CAPS, normText, verbatim, oneLine } from '../session-format.mjs';
+import { RECEIVED_FROM, MESSAGE_KINDS, INCOMING_CAPS, SEEN_CAPS, normText, verbatim, oneLine, present } from '../session-format.mjs';
 
 const SETTLE_MS = 3000;          // screen unchanged this long = a step finished
 const MAX_WAIT_MS = 20_000;      // constantly changing (video, scrolling): look anyway
@@ -105,11 +105,10 @@ export function isTransition(prev, next) {
 export const ACTION_TYPES = Object.freeze(['click', 'double_click', 'right_click', 'type', 'key', 'hotkey', 'scroll', 'drag', 'switch_app', 'navigate', 'wait']);
 const LEGACY_TYPES = { typed: 'type', clicked: 'click', switched_app: 'switch_app', navigated: 'navigate', scrolled: 'scroll', opened: 'navigate' };
 const MAX_ACTIONS = 12, GRID = 1000, GRID_SLACK = 5, MAX_SCROLL = 10_000;
-const NULLISH = /^(null|none|n\/a|unknown)$/i;
 const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const str = (v) => (typeof v === 'string' && v.trim() && !NULLISH.test(v.trim()) ? v.trim() : null);
-// redacted first, then capped (redact.mjs redactCap): a secret at the cut never survives as a short fragment
-const safe = (v, n) => { const t = str(v); return t === null ? null : (redactCap(t, n).trim() || null); };
+// redacted first, then capped (redact.mjs redactCap): a secret at the cut never survives as a short fragment. present()
+// only cuts the model's text far past n first (room for what redaction shortens), so no regex reads megabytes.
+const safe = (v, n) => { const t = present(v, n + 4096); return t === null ? null : (redactCap(t, n).trim() || null); };
 const unit = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
 // a coordinate on the 0-1000 grid: a little overshoot is clamped, anything further off (or not a number) is refused
 const coord = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= -GRID_SLACK && v <= GRID + GRID_SLACK ? Math.round(Math.min(GRID, Math.max(0, v))) : null);

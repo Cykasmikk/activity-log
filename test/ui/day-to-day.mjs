@@ -14,15 +14,14 @@
 //      1-on-1 rows tagged, the count says how many group chats, export → import keeps them, AA contrast in every theme
 //   node test/ui/day-to-day.mjs          (needs Chromium: npx playwright-core install chromium-headless-shell)
 import { chromium } from 'playwright-core';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessShell } from '../lib/browser.mjs';
 import { startFakeAi, fakeAnswer } from '../lib/fake-ai.mjs';
+import { startWebServer } from '../lib/server.mjs';
+import { installContrast } from '../lib/contrast.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'test', '.out', 'day-to-day');
@@ -33,19 +32,12 @@ const FX = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
 const cleanups = [];
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(200); } };
 
 // ---------------------------------------------------------------- the real web container (no AI to begin with)
-const port = await freePort();
-const data = fs.mkdtempSync(path.join(os.tmpdir(), 'al-d2d-'));
-const srv = spawn(process.execPath, ['web/server.mjs'], { cwd: ROOT,
-  env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_NO_WARNINGS: '1', AL_DATA: data, AL_PORT: String(port), LOG_LEVEL: 'warn', AI_VISION: '0' } });
-let srvLog = ''; srv.stdout.on('data', (d) => { srvLog += d; }); srv.stderr.on('data', (d) => { srvLog += d; });
-cleanups.push(async () => { await new Promise((r) => { if (srv.exitCode != null) return r(); srv.once('exit', r); srv.kill('SIGTERM'); setTimeout(() => srv.kill('SIGKILL'), 5000); }); fs.rmSync(data, { recursive: true, force: true }); });
+const { port } = await startWebServer({ name: 'd2d', env: { AI_VISION: '0' }, cleanups });
 const BASE = `http://localhost:${port}/`;
-if (!(await until(async () => (await fetch(`http://127.0.0.1:${port}/readyz`)).ok, 20000))) throw new Error(`web/server.mjs didn't become ready:\n${srvLog}`);
 const fake = await startFakeAi();
 cleanups.push(() => fake.close());
 const browser = await chromium.launch({ executablePath: headlessShell() });
@@ -398,10 +390,9 @@ try {
     await p.evaluate(() => refreshStatus());
     await view('sessions');
     await p.waitForSelector('.badge-proc', { timeout: 10000 });
+    await installContrast(p);
     const contrast = await p.evaluate(() => {
-      const rgb = (c) => { const m = c.match(/[\d.]+/g).map(Number); return m.slice(0, 3); };
-      const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const cr = WCAG.cssRatio;
       const token = (n) => { const d = document.createElement('i'); d.style.color = `var(${n})`; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
       const out = {};
       for (const t of ['dark', 'light', 'black', 'black-light', 'burgundy', 'burgundy-light', 'ink', 'ink-light', 'neon', 'neon-light']) {
@@ -487,10 +478,9 @@ try {
     // AA contrast for the new marks in all 10 themes
     await view('engagement');
     await p.waitForSelector('#engBody .badge-group');
+    await installContrast(p);
     const contrast = await p.evaluate(() => {
-      const rgb = (c) => c.match(/[\d.]+/g).map(Number).slice(0, 3);
-      const lum = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const cr = WCAG.cssRatio;
       const token = (n) => { const d = document.createElement('i'); d.style.color = `var(${n})`; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
       const out = {};
       for (const t of ['dark', 'light', 'black', 'black-light', 'burgundy', 'burgundy-light', 'ink', 'ink-light', 'neon', 'neon-light']) {

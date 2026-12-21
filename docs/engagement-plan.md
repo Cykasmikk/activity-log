@@ -1,5 +1,8 @@
 # Engagement + AI Summary tabs: agreed design (2026-12-10)
 
+> **Historical:** written for the multi-flavour app (Windows app, browser extension, screenpipe, Ollama; tag
+> `archive/multi-flavour`). See [README.md](../README.md) for what Activity Log is today: one web container.
+
 Two new tabs next to Timeline | Actions | Sessions, in every flavour (PARITY.md applies). Since 0.2.0 the web
 container is the only flavour; the Windows app and extension notes below are history (tag `archive/multi-flavour`).
 

@@ -12,13 +12,11 @@
 //              390 px, the settle animation only without prefers-reduced-motion
 //   node test/ui/two-sided.mjs          (needs Chromium: npx playwright-core install chromium-headless-shell)
 import { chromium } from 'playwright-core';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { headlessShell } from '../lib/browser.mjs';
+import { startWebServer } from '../lib/server.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'test', '.out', 'two-sided');
@@ -29,18 +27,11 @@ const PARITY = fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'parity-sessi
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
 const cleanups = [];
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(200); } };
 
-const port = await freePort();
-const data = fs.mkdtempSync(path.join(os.tmpdir(), 'al-two-sided-'));
-const srv = spawn(process.execPath, ['web/server.mjs'], { cwd: ROOT,
-  env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_NO_WARNINGS: '1', AL_DATA: data, AL_PORT: String(port), LOG_LEVEL: 'warn', AI_VISION: '0' } });
-let srvLog = ''; srv.stdout.on('data', (d) => { srvLog += d; }); srv.stderr.on('data', (d) => { srvLog += d; });
-cleanups.push(async () => { await new Promise((r) => { if (srv.exitCode != null) return r(); srv.once('exit', r); srv.kill('SIGTERM'); setTimeout(() => srv.kill('SIGKILL'), 5000); }); fs.rmSync(data, { recursive: true, force: true }); });
+const { port } = await startWebServer({ name: 'two-sided', env: { AI_VISION: '0' }, cleanups });
 const BASE = `http://localhost:${port}/`;
-if (!(await until(async () => (await fetch(`http://127.0.0.1:${port}/readyz`)).ok, 20000))) throw new Error(`web/server.mjs didn't become ready:\n${srvLog}`);
 const imported = async (body) => { const r = await fetch(`${BASE}api/sessions/import`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SP-Viewer': '1' }, body }); return (await r.json()).id; };
 const twoId = await imported(FX), parityId = await imported(PARITY);
 

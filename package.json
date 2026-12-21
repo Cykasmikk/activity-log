@@ -7,8 +7,7 @@
     "build": "node build/build.mjs",
     "test": "node test/run.mjs",
     "test:ui": "node test/run.mjs --only ui",
-    "test:ui:update": "node test/ui/web-regression.mjs --update",
-    "test:parity": "node test/run.mjs --only ui"
+    "test:ui:update": "node test/ui/web-regression.mjs --update"
   },
   "devDependencies": {
     "playwright-core": "1.55.1"

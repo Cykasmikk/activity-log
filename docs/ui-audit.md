@@ -1,5 +1,8 @@
 # UI audit: live click-through and element usefulness
 
+> **Historical:** written for the multi-flavour app (Windows app, browser extension, screenpipe, Ollama; tag
+> `archive/multi-flavour`). See [README.md](../README.md) for what Activity Log is today: one web container.
+
 **Scope.** Every visible screen, tab, button, menu, drawer, dialog and form of the shared UI (`viewer/`) as
 the **web container** serves it, driven with Playwright against the real `web/server.mjs`:
 

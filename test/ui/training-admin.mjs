@@ -10,7 +10,6 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -23,6 +22,8 @@ import { loadConfig } from '../../web/config.mjs';
 import { startServer } from '../../web/server.mjs';
 import { validateLook } from '../../web/vision.mjs';
 import { pseudonym } from '../../web/trajectory.mjs';
+import { freePort } from '../lib/server.mjs';
+import { installContrast } from '../lib/contrast.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'test', '.out', 'training-admin');
@@ -39,7 +40,6 @@ const iso = (ms) => new Date(ms).toISOString();
 const DAY = 864e5;
 const silent = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, () => {}]));
 silent.child = () => silent;
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const jpeg = (w, h, seed) => {
   const data = Buffer.alloc(w * h * 4);
   for (let i = 0; i < w * h; i++) { const x = i % w, y = Math.floor(i / w); data[i * 4] = (x * 3 + seed * 40) & 255; data[i * 4 + 1] = (y * 4 + seed * 25) & 255; data[i * 4 + 2] = 120; data[i * 4 + 3] = 255; }
@@ -237,12 +237,8 @@ try {
   // ---- contrast: the view and the preview in all 10 themes
   const THEMES = [['', 'dark'], ['', 'light'], ['black', 'dark'], ['black', 'light'], ['burgundy', 'dark'], ['burgundy', 'light'], ['ink', 'dark'], ['ink', 'light'], ['neon', 'dark'], ['neon', 'light']];
   await A.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important }' });   // settled colours
-  const contrast = (sel) => A.evaluate(([themes, sel]) => {
-    const rgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null; };
-    const over = (f, b) => [f[0] * f[3] + b[0] * (1 - f[3]), f[1] * f[3] + b[1] * (1 - f[3]), f[2] * f[3] + b[2] * (1 - f[3]), 1];
-    const bgOf = (el) => { const cs = []; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) cs.push(c); } return cs.reverse().reduce((a, c) => over(c, a), [0, 0, 0, 1]); };
-    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const contrast = async (sel) => { await installContrast(A); return A.evaluate(([themes, sel]) => {
+    const { rgb, bgOf, ratio } = WCAG;
     const out = {};
     for (const [pal, mode] of themes) {
       document.documentElement.dataset.theme = mode;
@@ -254,7 +250,7 @@ try {
       if (w[0] < 4.5) out[`${pal || 'teal'}-${mode}-worst`] = `${w[1].tagName}.${w[1].className} "${w[1].textContent.trim().slice(0, 30)}"`;
     }
     return { out, n: document.querySelectorAll(sel).length };
-  }, [THEMES, sel]);
+  }, [THEMES, sel]); };
   const cv = await contrast('#trainingView th, #trainingView td, #trainingView td *, #trainingView .actions-note, #trainingView .label, #trainingView dt, #trainingView dd, #trainingView label, #trainingView .tr-range, #trainingView .btn');
   const worstV = Math.min(...Object.values(cv.out).filter((v) => typeof v === 'number'));
   ok(worstV >= 4.5, `WCAG AA ≥ 4.5:1 on the Training data view in all 10 Patina themes (worst ${worstV}: ${JSON.stringify(cv.out)})`);
@@ -388,12 +384,9 @@ try {
     ok(bb.x >= 0 && bb.x + bb.width <= 390 && !(await rejects(A.locator(q).click({ trial: true, timeout: 3000 }))), `[U1] 390 px: ${q} is reachable (${Math.round(bb.x)}–${Math.round(bb.x + bb.width)})`);
   }
   const cm = await contrast('#trainingView td, #trainingView td *, #trainingView dt, #trainingView dd, #trainingView .btn');
+  await installContrast(A);
   const cl = await A.evaluate((themes) => {
-    const rgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null; };
-    const over = (f, b) => [f[0] * f[3] + b[0] * (1 - f[3]), f[1] * f[3] + b[1] * (1 - f[3]), f[2] * f[3] + b[2] * (1 - f[3]), 1];
-    const bgOf = (el) => { const cs = []; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) cs.push(c); } return cs.reverse().reduce((a, c) => over(c, a), [0, 0, 0, 1]); };
-    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const { rgb, bgOf, ratio } = WCAG;
     let worst = 99;
     for (const [pal, mode] of themes) {
       document.documentElement.dataset.theme = mode;

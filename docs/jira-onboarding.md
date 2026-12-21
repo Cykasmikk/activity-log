@@ -150,7 +150,7 @@ image's OS packages are fetched without public egress.
 - [ ] CI/CD variables set as listed at the top of `.gitlab-ci.yml` (`HARBOR_REGISTRY`, `HARBOR_ROBOT_USER`, `HARBOR_ROBOT_TOKEN`, `ARTIFACTORY_NPM_URL`, `ARTIFACTORY_NPM_TOKEN`, `ARTIFACTORY_APT_URL`, `ARTIFACTORY_APT_SECURITY_URL`, `CORP_CA_BUNDLE` as a file, `GITOPS_PUSH_TOKEN`); secrets masked and protected.
 - [ ] `main` is protected; `GITOPS_PUSH_TOKEN` (project access token, `write_repository`) may push the `deploy(<region>): … [skip ci]` commits, or the team switches the deploy jobs to merge requests.
 - [ ] `SECURE_ANALYZERS_PREFIX` resolves to the Harbor mirror; SAST and secret detection run on merge requests.
-- [ ] A merge request pipeline passes lint, test (including `test:parity`), security and build (image built and CVE-scanned, not pushed).
+- [ ] A merge request pipeline passes lint, test (including `test:ui`, the UI regression against its baselines), security and build (image built and CVE-scanned, not pushed).
 - [ ] A `main` pipeline pushes `activity-log-web:<short sha>`, records `IMAGE_DIGEST`, and `deploy:east` pins `<sha>@<digest>` in `deploy/k8s/overlays/east`; `deploy:central` and `deploy:west` are manual.
 - [ ] **Either** Argo CD: the three clusters are registered in `openshift-gitops`, `deploy/gitops/argocd/applicationset.yaml` applied, applications `activity-log-east|central|west` Synced/Healthy;
       **or** Flux: Secret `activity-log-gitlab` (deploy token + `ca.crt`) and `ocp-<region>-kubeconfig` exist in `flux-system`, `deploy/gitops/flux/*.yaml` applied, Kustomizations Ready. Never both for the same region.

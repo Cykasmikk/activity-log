@@ -23,7 +23,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import net from 'node:net';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -39,6 +38,7 @@ import { createS3Store } from '../../web/s3-store.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
 import { startServer, TRAINING_NOTICE, shareTitle, cleanOcr } from '../../web/server.mjs';
 import { startMockS3 } from '../lib/mock-s3.mjs';
+import { freePort } from '../lib/server.mjs';
 
 const req = createRequire(import.meta.url);
 const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
@@ -66,7 +66,6 @@ const jpeg = (w, h, seed = 0) => {
   for (let i = 0; i < w * h; i++) { data[i * 4] = (i * 7 + seed * 31) & 255; data[i * 4 + 1] = (i * 3 + seed * 17) & 255; data[i * 4 + 2] = seed * 50 & 255; data[i * 4 + 3] = 255; }
   return Buffer.from(encodeJpeg({ data, width: w, height: h }, 80).data);
 };
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const call = async (port, p, opts = {}) => {
   const r = await fetch(`http://127.0.0.1:${port}${p}`, opts);
   const text = await r.text();

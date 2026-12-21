@@ -15,7 +15,6 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -23,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { headlessShell } from '../lib/browser.mjs';
 import { loadConfig } from '../../web/config.mjs';
 import { startServer } from '../../web/server.mjs';
+import { freePort } from '../lib/server.mjs';
+import { installContrast } from '../lib/contrast.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = path.join(ROOT, 'test', '.out', 'segregation');
@@ -77,7 +78,6 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'al-seg-ui-'));
 cleanups.push(() => fs.rmSync(data, { recursive: true, force: true }));
 const silent = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, () => {}]));
 silent.child = () => silent;
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const cfg = loadConfig({
   AL_DATA: data, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'error', AI_VISION: '0',
   OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins',
@@ -150,12 +150,9 @@ try {
   await pA.getByRole('button', { name: 'Share Case Alpha Holding' }).click();
   await pA.waitForSelector('.share-panel');
   const THEMES = [['', 'dark'], ['', 'light'], ['black', 'dark'], ['black', 'light'], ['burgundy', 'dark'], ['burgundy', 'light'], ['ink', 'dark'], ['ink', 'light'], ['neon', 'dark'], ['neon', 'light']];
+  await installContrast(pA);
   const aa = await pA.evaluate((themes) => {
-    const rgb = (s) => { const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null; };
-    const over = (f, b) => [f[0] * f[3] + b[0] * (1 - f[3]), f[1] * f[3] + b[1] * (1 - f[3]), f[2] * f[3] + b[2] * (1 - f[3]), 1];
-    const bgOf = (el) => { const cs = []; for (let n = el; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c[3] > 0) cs.push(c); } return cs.reverse().reduce((a, c) => over(c, a), [0, 0, 0, 1]); };
-    const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const { rgb, bgOf, ratio } = WCAG;
     const out = {};
     for (const [pal, mode] of themes) {
       document.documentElement.dataset.theme = mode;

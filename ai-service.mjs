@@ -33,8 +33,9 @@ import { createAskAgent, sessionSource } from './ask-agent.mjs';
 import { createEngager, stateOf, mergePeople, splitPerson, dismissSuggestion, chooseAvatar, engagementLine, engagementView, PARTICIPANT_TYPES } from './engage.mjs';
 import { featuresFor } from './features.mjs';
 
-const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-const json = (code, body) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR } });
+// every /api answer's headers, and a JSON answer (shared with event-api.mjs; web/server.mjs re-uses event-api's json)
+export const HDR = Object.freeze({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+export const json = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR, ...headers } });
 export const LIVE_EVERY_MS = 2 * 60_000;
 
 // One chain per key: fn runs once everything queued before it under the same key is done (whether it failed or not).

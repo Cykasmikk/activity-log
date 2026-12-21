@@ -11,7 +11,7 @@
 // be tested without a model. The state lives in the session (format 2):
 //   { people, engagements, platforms, summary, engage: { cursor, keep_apart, dismissed } }
 import { appName, cleanUrl } from './actions.mjs';
-import { conversationLines, untrustedQuote, BACKGROUND_LABEL, OUT_KINDS, IN_KINDS, ENGAGEMENT_KINDS, PARTICIPANT_TYPES, directionOf, participantType } from './session-format.mjs';
+import { conversationLines, present, untrustedQuote, BACKGROUND_LABEL, OUT_KINDS, IN_KINDS, ENGAGEMENT_KINDS, PARTICIPANT_TYPES, directionOf, participantType } from './session-format.mjs';
 
 export const KINDS = ENGAGEMENT_KINDS;                  // what the user did (OUT_KINDS) and what was aimed at them (IN_KINDS)
 export { OUT_KINDS, IN_KINDS, PARTICIPANT_TYPES, directionOf, participantType };
@@ -138,7 +138,8 @@ export function applyExtraction(st, found, { source, platformOf, kindOf }) {
   st.engagements.sort((a, b) => (a.time < b.time ? -1 : 1));
   return added;
 }
-const str = (v, max) => (typeof v === 'string' && v.trim() && !/^(null|none|n\/a|unknown)$/i.test(v.trim()) ? v.trim().slice(0, max) : undefined);
+// (undefined, not null: a field with nothing in it is left out of the objects built from it)
+const str = (v, max) => present(v, max) ?? undefined;
 // Up to 20 distinct names (80 characters each), never the analyst themselves.
 export function cleanParticipants(...lists) {
   const out = new Map();
@@ -819,8 +820,8 @@ export function pickScreens(screens, keys = [], { max = 10, withTime = false, qu
 
 // a platform key from what the model saw: "https://www.facebook.com/messages" -> "facebook.com"
 function siteKey(v) {
-  const t = String(v ?? '').trim().toLowerCase();
-  if (!t || /^(null|none|unknown)$/.test(t)) return '';
+  const t = (present(String(v ?? ''), 2048) ?? '').toLowerCase();
+  if (!t) return '';
   if (t.startsWith('app:') || t.startsWith('title:')) return t.slice(0, 100);
   const host = t.replace(/^[a-z]+:\/\//, '').split(/[/?#\s]/)[0].replace(/^www\./, '');
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host.slice(0, 100) : `app:${t.slice(0, 60)}`;

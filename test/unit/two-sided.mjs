@@ -15,7 +15,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import { createRequire } from 'node:module';
 import { validateLook, createScreenReader, joinGrowth, INCOMING_CAPS, SEEN_CAPS } from '../../web/vision.mjs';
 import { loadConfig } from '../../web/config.mjs';
@@ -26,6 +25,7 @@ import { createAskAgent, sessionSource, timelineLines } from '../../ask-agent.mj
 import { createEngager, emptyState } from '../../engage.mjs';
 import { openDb } from '../../web/sqlite-db.mjs';
 import { createEventApi, STATE_DEFAULTS } from '../../event-api.mjs';
+import { freePort } from '../lib/server.mjs';
 
 const req = createRequire(import.meta.url);
 const encodeJpeg = req('../../vendor/jpeg-js/encoder.js');
@@ -35,7 +35,6 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'al-two-sided-'));
 const cleanups = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => null); if (v) return v; if (Date.now() > end) return null; await sleep(100); } };
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const call = async (port, p, opts = {}) => {
   const r = await fetch(`http://127.0.0.1:${port}${p}`, opts);
   const text = await r.text();

@@ -52,7 +52,9 @@ docker compose -f web/compose.yaml up -d --build
 
 Open http://localhost:3050, choose **Start recording › Share and record…**, and pick what to share. Without Docker:
 `node web/server.mjs` (Node 22.23 or later; `tesseract` on the PATH for screen text). With nothing configured it
-listens on `localhost` only, for you alone, and keeps everything in one SQLite file.
+listens on `localhost` only, for you alone, and keeps everything in one SQLite file. Without tesseract (a developer
+machine, say) the server logs a warning at start and records the shared pictures without their text; the container
+image includes it.
 
 ## Sign-in
 

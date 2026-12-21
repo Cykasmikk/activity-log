@@ -12,7 +12,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { Writable } from 'node:stream';
@@ -24,6 +23,7 @@ import { startMockS3 } from '../lib/mock-s3.mjs';
 import { openDb, canReadSession, canWriteSession, LOCAL_OWNER } from '../../web/sqlite-db.mjs';
 import { startServer } from '../../web/server.mjs';
 import { STATE_DEFAULTS } from '../../event-api.mjs';
+import { freePort } from '../lib/server.mjs';
 const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 let failed = 0;
@@ -380,8 +380,7 @@ try {
   {
     const mock2 = await startMockS3({ accessKey: ACCESS_KEY, secretKey: SECRET_KEY, bucket: BUCKET });
     cleanups.push(() => mock2.close());
-    const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
-    const data1 = fs.mkdtempSync(path.join(TMP, 'srv1-'));
+        const data1 = fs.mkdtempSync(path.join(TMP, 'srv1-'));
     const mkCfg = async (dir) => loadConfig({
       AL_DATA: dir, AL_PORT: String(await freePort()), AL_HOSTS: 'localhost', LOG_LEVEL: 'info', AI_VISION: '0',
       OIDC_MODE: 'proxy', OIDC_REQUIRED_GROUPS: 'al-users', SECURITY_GROUP_PREFIX: 'al-holding-', OIDC_ADMIN_GROUPS: 'al-admins',

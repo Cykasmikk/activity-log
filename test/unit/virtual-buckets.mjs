@@ -23,7 +23,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import http from 'node:http';
 import util from 'node:util';
 import crypto from 'node:crypto';
@@ -41,6 +40,7 @@ import { openDb } from '../../web/sqlite-db.mjs';
 import { createRetentionSweeper } from '../../web/retention.mjs';
 import { startServer, ocrEnv } from '../../web/server.mjs';
 import { STATE_DEFAULTS, createEventApi } from '../../event-api.mjs';
+import { freePort } from '../lib/server.mjs';
 const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 let failed = 0;
@@ -90,7 +90,6 @@ function openByHand(master, vbId, key, data) {
   d.setAuthTag(data.subarray(data.length - 16));
   return Buffer.concat([d.update(data.subarray(hdrLen, data.length - 16)), d.final()]);
 }
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const call = async (port, p, opts = {}) => {
   const r = await fetch(`http://127.0.0.1:${port}${p}`, opts);
   const text = await r.text();

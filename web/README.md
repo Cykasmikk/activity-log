@@ -26,7 +26,9 @@ Data lives in the `activity-log-data` volume (`/data`): one SQLite file with you
 screenshots, sessions and training data. Raw activity is kept 30 days (`AL_KEEP_DAYS`); sessions until you
 delete them (or `RETENTION_SESSIONS_DAYS`).
 
-Without Docker: `node web/server.mjs` (Node 22.23 or later; `tesseract` on the PATH for screen text).
+Without Docker: `node web/server.mjs` (Node 22.23 or later; `tesseract` on the PATH for screen text). Without
+tesseract the server logs a warning at start (`tesseract not found`) and records the shared pictures without their
+text; the container image (`web/Dockerfile`) includes it.
 
 ## Settings (environment)
 

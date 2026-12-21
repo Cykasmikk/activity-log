@@ -21,7 +21,7 @@
 // AI (Ask AI, Engagement, AI summary, settings) is ai-service.mjs.
 import { toActions } from './actions.mjs';
 import { FORMAT, idFor, validId, cleanName, toText, sanitize, fileBase, shareable, twoSidedOf } from './session-format.mjs';
-import { createAiService, withProcessing, createSessionShared, keyedChain } from './ai-service.mjs';
+import { createAiService, withProcessing, createSessionShared, keyedChain, HDR, json } from './ai-service.mjs';
 import { dbSource } from './ask-agent.mjs';
 import { platformKeys, isOwnScreen, isOwnFrame, OWN_PLATFORM } from './engage.mjs';
 
@@ -32,8 +32,7 @@ let seq = 0;
 // (what the screen reader saw the user do, then what came in, then what was seen)
 export const newEventId = () => `${Date.now().toString(36)}-${(seq++ % 1296).toString(36).padStart(2, '0')}-${Math.random().toString(36).slice(2, 6)}`;
 
-const HDR = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-export const json = (code, body, headers = {}) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json', ...HDR, ...headers } });
+export { json };                                         // (web/server.mjs imports it from here)
 const iso = (v, fb) => (v && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : fb);
 const attach = (name) => ({ 'Content-Disposition': `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}` });
 
@@ -571,7 +570,8 @@ export function createEventApi({ db, state, flavour, kv, recorder, crop = null, 
       const acc = db.access ? await accessOf(id) : null;
       return json(200, acc ? { ...s, ...acc } : s);
     }
-    if (p === '/api/ollama' || p === '/api/pick-folder') return json(501, { error: 'not available in this version' });
+    // the folder picker belongs to choose_folder (features.mjs: false here; the viewer's folder pane is its seam)
+    if (p === '/api/pick-folder') return json(501, { error: 'not available in this version' });
     return json(404, { error: 'not found' });
   }
 

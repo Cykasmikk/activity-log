@@ -36,6 +36,16 @@ export function verbatim(v, n, { tail = false } = {}) {
   if (t.length <= n) return t;
   return tail ? t.slice(-n) : t.slice(0, n);
 }
+// What a model or the analyst gave, or null when it says nothing (empty, "null", "none", "n/a", "unknown", any case):
+// cut first (before any regular expression), control and bidi characters out, trimmed, capped. Newlines are kept unless
+// { line: true } (whitespace runs then become one space). The one cleaner engage.mjs and web/vision.mjs use.
+export function present(v, max, { line = false } = {}) {
+  if (typeof v !== 'string') return null;
+  let t = (v.length <= max + SLACK ? v : v.slice(0, max + SLACK)).replace(CTRL, '');
+  if (line) t = t.replace(/\s+/g, ' ');
+  t = t.trim();
+  return !t || NULLISH.test(t) ? null : t.slice(0, max);
+}
 export const oneLine = (v, n) => { const t = verbatim(typeof v === 'string' ? v.slice(0, n * 2 + SLACK) : v, n * 2); return t ? t.replace(/\s+/g, ' ').trim().slice(0, n) || null : null; };
 // dedupe / growth key: lower case, whitespace runs as one space, no trailing dots, ellipsis, cursor blocks, bars or
 // underscores (a streaming answer's tail). Cut first; the trailing junk is stripped by a backwards loop, not a regex.

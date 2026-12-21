@@ -9,7 +9,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +19,7 @@ import { createLogger, requestContext, traceIdFrom, redact, REDACTED, LEVELS } f
 import { loadConfig, safeConfig, ConfigError, aiHostAllowed, isInternalHost, DEFAULTS } from '../../web/config.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
 import { createScreenReader, MAX_QUEUE, isTransition } from '../../web/vision.mjs';
+import { freePort } from '../lib/server.mjs';
 const TEST_TRAINING_KEY = crypto.randomBytes(32).toString('base64');   // production regions need it while training is on; throwaway, made at run time
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -29,7 +29,6 @@ const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${
 const throwsConfig = (env) => { try { loadConfig(env); return null; } catch (e) { return e instanceof ConfigError ? e : Object.assign(new ConfigError([`not a ConfigError: ${e.message}`]), { wrong: true }); } };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'al-web-enterprise-'));
 const cleanups = [];
-const freePortEarly = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 
 try {
   // ====================================================================== (a) characterization
@@ -191,8 +190,10 @@ try {
     ok(r.status === 200 && Array.isArray(r.j.windows), 'windows list');
     r = await call('/api/frame/123');
     ok(r.status === 404, 'unknown screenshot is 404');
+    r = await call('/api/pick-folder', { method: 'POST', body: {} });
+    ok(r.status === 501, 'folder picker is 501 in this flavour (choose_folder is off)');
     r = await call('/api/ollama');
-    ok(r.status === 501, 'ollama route is 501 in this flavour');
+    ok(r.status === 404, 'the old local-model route is gone (404): nothing calls it');
     r = await call('/api/nope');
     ok(r.status === 404 && r.j.error === 'not found', 'unknown API route is 404');
     r = await call('/api/engagement');
@@ -633,7 +634,7 @@ try {
     await new Promise((r) => ai.listen(0, '127.0.0.1', r));
     cleanups.push(() => ai.close());
     const data = path.join(TMP, 'dd11');
-    const cfg = loadConfig({ AL_DATA: data, AL_PORT: String(await freePortEarly()), AL_SHUTDOWN_GRACE_MS: '8000', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model' });
+    const cfg = loadConfig({ AL_DATA: data, AL_PORT: String(await freePort()), AL_SHUTDOWN_GRACE_MS: '8000', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model' });
     const logs = [];
     const lg = Object.fromEntries(['debug', 'info', 'warn', 'error'].map((k) => [k, (m, f) => logs.push([k, m, f])]));
     lg.child = () => lg;
@@ -675,7 +676,7 @@ try {
     await new Promise((r) => ai.listen(0, '127.0.0.1', r));
     cleanups.push(() => ai.close());
     const data = path.join(TMP, 'a103');
-    const cfg = loadConfig({ AL_DATA: data, AL_PORT: String(await freePortEarly()), AL_SHUTDOWN_GRACE_MS: '8000', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model' });
+    const cfg = loadConfig({ AL_DATA: data, AL_PORT: String(await freePort()), AL_SHUTDOWN_GRACE_MS: '8000', AI_BASE_URL: `http://127.0.0.1:${ai.address().port}/v1`, AI_MODEL: 'fake-model', AI_VISION_MODEL: 'fake-model' });
     const lg = Object.fromEntries(['debug', 'info', 'warn', 'error'].map((k) => [k, () => {}])); lg.child = () => lg;
     const app = await start(cfg, { log: lg, drainDelayMs: 0 });
     const H = { 'x-sp-viewer': '1', host: `localhost:${app.port}` };
@@ -829,8 +830,7 @@ try {
   }
 
   // ---------------------------------------------------------------- the real web/server.mjs over HTTP
-  const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
-  const baseEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', NODE_NO_WARNINGS: '1' });
+    const baseEnv = () => ({ PATH: process.env.PATH, HOME: process.env.HOME ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', NODE_NO_WARNINGS: '1' });
   async function startServer(extra, name) {
     const port = await freePort();
     const data = path.join(TMP, name);

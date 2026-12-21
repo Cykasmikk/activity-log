@@ -21,7 +21,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { openDb } from '../../web/sqlite-db.mjs';
 import { createLiveHub, liveActor, LOCAL_ACTOR } from '../../web/live.mjs';
@@ -31,6 +30,7 @@ import { loadConfig } from '../../web/config.mjs';
 import { startServer } from '../../web/server.mjs';
 import { sessionSource, createAskAgent } from '../../ask-agent.mjs';
 import { STATE_DEFAULTS, createEventApi } from '../../event-api.mjs';
+import { freePort } from '../lib/server.mjs';
 
 let failed = 0;
 const ok = (c, m) => { if (!c) failed++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
@@ -218,8 +218,7 @@ try {
   }
 
   // ======================================================================= (d) end to end
-  const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
-  const memLog = () => {
+    const memLog = () => {
     const lines = [];
     const lg = Object.fromEntries(['debug', 'info', 'warn', 'error', 'log'].map((k) => [k, (m, f) => lines.push({ level: k, msg: m, ...(f ?? {}) })]));
     lg.child = () => lg;

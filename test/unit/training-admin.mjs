@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import net from 'node:net';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -26,6 +25,7 @@ import { chatLines, rawLines, CHAT_TOOLS, CHAT_SYSTEM_PROMPT, frameRef, PREFIX }
 import { startMockS3 } from '../lib/mock-s3.mjs';
 import { startMockIdp } from '../lib/mock-idp.mjs';
 import { startFakeAi } from '../lib/fake-ai.mjs';
+import { freePort } from '../lib/server.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const req = createRequire(import.meta.url);
@@ -58,7 +58,6 @@ const jpeg = (w, h, seed = 0, noise = false) => {
   }
   return Buffer.from(encodeJpeg({ data, width: w, height: h }, 90).data);
 };
-const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 // as the viewer's own fetch: Sec-Fetch-Site same-origin unless a test says otherwise (null: no such header, a non-browser client)
 const call = async (port, p, opts = {}) => {
   const headers = { 'sec-fetch-site': 'same-origin', ...(opts.headers ?? {}) };
