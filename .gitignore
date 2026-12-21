@@ -16,3 +16,6 @@ web-data/
 .npmrc
 image.tar
 rendered/
+
+# planning notes (local only)
+TODO.md
