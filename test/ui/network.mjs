@@ -367,6 +367,23 @@ try {
     ok((await focused(p)).node, `H. when the focused person goes, focus stays on the map (${(await focused(p)).label})`);
     await p.evaluate(() => window.__mo.disconnect());
     await rewrite(p, null); await reload(p);
+    // a picture taken off somebody in the list (removed, or gone with a split) is off the map as well
+    const pics = () => p.evaluate(() => document.querySelectorAll('.net-svg image').length);
+    await p.waitForFunction(() => document.querySelectorAll('.net-svg image').length === 1);
+    await rewrite(p, (d) => { for (const x of d.people) for (const i of x.identities) i.avatar = null; });
+    await reload(p); await sleep(200);
+    ok(await pics() === 0, `H. a removed profile picture leaves the map (${await pics()} left)`);
+    await rewrite(p, null); await reload(p); await sleep(200);
+    ok(await pics() === 1, 'H. … and shows again once it is back');
+    // two people of one name on the group's platform: which of them the member is, nobody knows
+    await rewrite(p, (d) => {
+      const pl = d.engagements.find((e) => e.group === 'Payments Ops' || e.thread === 'Payments Ops').platform;
+      for (const [id, name] of [['n-a', 'Noor Haddad'], ['n-b', 'Noor H. Smith']]) d.people.push({ id, name, identities: [{ platform: pl, display_name: 'Noor Haddad', handle: `@${id}` }], suggested_matches: [], type: 'person' });
+    });
+    await reload(p); await sleep(200);
+    const two = await look(p), ops = byName(two, 'Payments Ops').id;
+    ok(two.nodes.some((n) => n.seenOnly && n.name === 'Noor Haddad') && !two.links.some((l) => l.a === ops && ['p|n-a', 'p|n-b'].includes(l.b)), 'H. a member two people could be stays a name, joined to neither');
+    await rewrite(p, null); await reload(p); await sleep(200);
   }
 
   // ======================================================================= I. states

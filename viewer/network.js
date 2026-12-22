@@ -388,7 +388,8 @@
         let n = nodes.get(s.id);
         if (!n) { n = { id: s.id }; nodes.set(s.id, n); build(n); }
         was.delete(s.id);
-        Object.assign(n, s, { at, fresh: false }); n.r = radius(n);
+        Object.assign(n, { picture: null, seenOnly: false, initials: '' }, s, { at, fresh: false });    // (what it no longer has must not linger)
+        n.r = radius(n);
         dress(n);
         // somebody first only seen in a group chat, now a person of their own: the same place on the map
         const home = homes.get(n.id) ?? homes.get(s.was);

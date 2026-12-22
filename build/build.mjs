@@ -71,7 +71,7 @@ if (/flavour\s*[!=]==?\s*['"`]|['"`]\s*[!=]==?\s*(S\.status\.features\.|f\.)?fla
 // picture, so nothing in it may be random (comments ignored)
 {
   const code = networkJs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
-  const bad = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser', 'createContextualFragment', 'Math.random', 'fetch(', 'XMLHttpRequest', 'eval('].filter((x) => code.includes(x));
+  const bad = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser', 'createContextualFragment', 'Math.random', 'setHTMLUnsafe', 'srcdoc', 'fetch(', 'import(', 'sendBeacon', 'new Image', 'XMLHttpRequest', 'eval('].filter((x) => code.includes(x));
   if (bad.length) problems.push(`viewer/network.js must build its elements itself, draw the same picture every time and load nothing: it uses ${bad.join(', ')}`);
 }
 // 5. shared modules stay free of Node-only APIs, so a browser flavour can load them again (comments are ignored)

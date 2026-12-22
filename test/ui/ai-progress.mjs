@@ -105,6 +105,22 @@ try {
   ok(await p.evaluate(() => [...S.events.values()].some((e) => e.action === 'click') && /New chat/.test($('#timeline').textContent)), 'recording: the click it found, older than the newest picture, is on the Timeline');
   ok(await p.evaluate(() => S.status.recording), 'setup: still recording');
   await p.screenshot({ path: path.join(SHOTS, 'apps-named-dark.png') });
+  ok(await p.evaluate(() => pageOf('Pay\u202eroll \u2066x\u2069 - Google Chrome')) === 'Payroll x', 'a page title can\'t turn the words after it round');
+
+  // reading further down while the next answer comes in: what is focused and selected stays, the pill says there is more
+  for (let i = 0; i < 40 && !held.length; i++) await sleep(250);
+  await p.setViewportSize({ width: 1360, height: 420 });
+  await p.evaluate(() => { window.scrollTo(0, 420); const b = [...document.querySelectorAll('#timeline button')].at(-1); b.focus({ preventScroll: true }); window.__kept = b; getSelection().selectAllChildren([...document.querySelectorAll('#timeline .s-title')].at(-1)); });
+  const low = await p.evaluate(() => ({ y: scrollY, sel: String(getSelection()), done: S.status.reader.done }));
+  ok(low.y > 250 && low.sel.length > 0 && held.length > 0, `setup: scrolled down, something focused and selected, an answer on its way (${JSON.stringify(low)})`);
+  held.shift()?.();
+  await p.waitForFunction((n) => S.status.reader?.done > n, low.done, { timeout: 15000 }); await sleep(800);
+  const kept = await p.evaluate(() => ({ focus: document.activeElement === window.__kept, sel: String(getSelection()), pill: !$('#newPill').hidden, n: +$('#newCount').textContent }));
+  ok(kept.focus && kept.sel === low.sel && kept.pill && kept.n > 0, `scrolled down: an answer leaves focus and selection alone and shows the pill (${JSON.stringify(kept)})`);
+  await p.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+  ok(await p.evaluate(() => $('#newPill').hidden && !$('#timeline').textContent.includes('Shared screen')), 'back at the top: it is all there, named');
+  await p.setViewportSize({ width: 1360, height: 900 });
+  await shot(5); await sleep(3600);
 
   await view('actions');
   await rec('stop'); await refresh(); await sleep(2300);

@@ -284,7 +284,7 @@ function ingest(list) {
 let feedGen = 0;
 function resetTimeline({ loading = false } = {}) {
   feedGen++;
-  S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0; S.sawTyping = false;
+  S.events.clear(); S.newest = S.oldest = S.cursor = null; S.canLoadMore = true; S.pending = 0; S.late = false; S.sawTyping = false;
   S.collapsed.clear(); S.more.clear(); S.openQuotes.clear(); S.grew.clear(); S.termScroll.clear(); $('#newPill').hidden = true;
   closeDetail();                     // its screenshot belongs to what was showing
   rulerReset();
@@ -355,6 +355,17 @@ async function loadEarlier() {
   btn.disabled = false; if (gen === feedGen) render();
 }
 
+// Further down the Timeline with something in it focused or selected: drawing it again would take that away
+function inHand() {
+  const t = $('#timeline'), sel = getSelection();
+  return S.view === 'timeline' && window.scrollY > 250 && (t.contains(document.activeElement) || (!!sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(t)));
+}
+// New rows wait behind the pill: drawn when it is pressed, or on the way back up
+function showLater(added) {
+  S.pending += added; S.late = true;
+  if (S.pending) { $('#newCount').textContent = S.pending; $('#newPill').hidden = false; }
+  rulerReload();
+}
 async function poll() {
   if (S.mode !== 'live' || S.loading || document.hidden) return;
   const gen = feedGen;
@@ -363,8 +374,7 @@ async function poll() {
     if (gen !== feedGen || S.mode !== 'live') return;
     const added = ingest(list);
     if (!added) return;
-    if (window.scrollY > 250) { S.pending += added; $('#newCount').textContent = S.pending; $('#newPill').hidden = false; rulerReload(); return; }
-    keepPlace(render);
+    if (window.scrollY > 250) showLater(added); else keepPlace(render);
   } catch { /* status pill reports connectivity */ }
 }
 
@@ -376,8 +386,8 @@ async function catchUp() {
   try {
     const { list } = await feedApi(`/api/feed?start=${S.rangeStart.toISOString()}&limit=${PAGE}`);
     if (gen !== feedGen || S.mode !== 'live') return;
-    const named = renameRows(list);
-    if (ingest(list) || named) keepPlace(render);
+    const named = renameRows(list), added = ingest(list);
+    if (added || named) { if (inHand()) showLater(added); else keepPlace(render); }
     return true;
   } catch { /* status pill reports connectivity */ }
 }
@@ -1346,7 +1356,8 @@ function emptyState() {
 // A browser is only where the work happened: its row in Applications also says on which page ("Chrome – Gemini").
 const BROWSER_APPS = new Set(['Chrome', 'Edge', 'Firefox', 'Brave', 'Opera', 'Vivaldi', 'Chromium', 'Safari', 'Arc']);
 const NO_PAGE = /^(browser tab|shared (window|screen|tab)|entire screen|screen \d+|window|new tab|untitled)?$/i;      // the share's own labels
-const pageOf = (w) => { const t = String(w ?? '').slice(0, 300).replace(/\s[-–—]\s(google chrome|chrome|microsoft\u200b? ?edge|mozilla firefox|firefox|brave|opera|vivaldi|chromium)$/i, '').trim(); return NO_PAGE.test(t) || BROWSER_APPS.has(t) ? '' : t; };
+const noTurn = (s) => s.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');      // text direction marks: they would turn the words around them round
+const pageOf = (w) => { const t = noTurn(String(w ?? '').slice(0, 300)).replace(/\s[-–—]\s(google chrome|chrome|microsoft\u200b? ?edge|mozilla firefox|firefox|brave|opera|vivaldi|chromium)$/i, '').trim(); return NO_PAGE.test(t) || BROWSER_APPS.has(t) ? '' : t; };
 function countPages(pages, s) {
   const app = appName(s.app);
   if (!BROWSER_APPS.has(app)) return;
@@ -1411,7 +1422,7 @@ function render() {
   rulerLoad(sessions, needle); rulerRendered();
   $('#moreBtn').hidden = !S.canLoadMore || !S.events.size;
   $('#moreBtn').textContent = 'Load earlier activity';
-  S.pending = 0; $('#newPill').hidden = true;
+  S.pending = 0; S.late = false; $('#newPill').hidden = true;
 
   // sidebar
   $('#rangeTitle').textContent = S.mode === 'live' ? `Since ${fmtTime(S.rangeStart)}`
@@ -2604,7 +2615,7 @@ $('#dayPick').max = new Date().toLocaleDateString('en-CA');
 $('#dayPick').addEventListener('change', (e) => goDay(e.target.value));
 $('#moreBtn').addEventListener('click', loadEarlier);
 $('#newPill').addEventListener('click', () => { window.scrollTo({ top: 0, behavior: motionOK() ? 'smooth' : 'auto' }); render(); $('#main').focus({ preventScroll: true }); });
-window.addEventListener('scroll', () => { if (S.pending && window.scrollY < 80) render(); }, { passive: true });
+window.addEventListener('scroll', () => { if (S.late && window.scrollY < 80) render(); }, { passive: true });
 $('#viewSeg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-view]'); if (!b) return;
   setView(b.dataset.view);
@@ -3124,7 +3135,7 @@ const NET = { mode: stored('sp.engView', ['list', 'network']) || 'list', as: 'ma
 const NET_MAX = 150;                                       // drawn at once, busiest first; the table always has everybody
 const NET_KIND = { you: 'The middle of the map', person: 'Person', agent: 'AI assistant', group: 'Group chat' };
 const netKind = (n) => (n.seenOnly ? 'Person seen in a group chat' : NET_KIND[n.kind]);
-const netName = (s) => String(s ?? '').slice(0, 160).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim() || 'Unknown';   // (a direction override would turn the words after it round)
+const netName = (s) => noTurn(String(s ?? '').slice(0, 160)).trim() || 'Unknown';   // (a direction override would turn the words after it round)
 const netLast = (t) => (t ? `${shortDay(t)}, ${fmtTime(t)}` : '–');
 function syncEngMode() { for (const b of $('#engMode').querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === NET.mode)); }
 function setEngMode(m) {
@@ -3165,7 +3176,7 @@ function netModel(d, { people, agents, groups }) {
   for (const g of groups) {
     const group = all.get(`g|${g.key}`);
     for (const m of g.participants) {
-      const key = groupKey(m), p = only(`${g.platform}|${key}`) ?? only(key) ?? all.get(`m|${key}`) ?? node(`m|${key}`, 'person', m, { seenOnly: true, list: group.list });
+      const key = groupKey(m), p = only(named.has(`${g.platform}|${key}`) ? `${g.platform}|${key}` : key) ?? all.get(`m|${key}`) ?? node(`m|${key}`, 'person', m, { seenOnly: true, list: group.list });
       link(group, p);
       if (p.seenOnly) { p.plats.add(g.platform); if (group.last > p.last) p.last = group.last; }
     }
@@ -4043,5 +4054,5 @@ setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !do
 setInterval(poll, 3000);
 setInterval(procTick, 1000);
 setInterval(() => refreshStatus({ poll: true }), 4000);
-setInterval(() => { if (S.mode === 'live' && !S.pending) document.querySelectorAll('.s-title .badge-live').length && render(); }, 30_000);
+setInterval(() => { if (S.mode === 'live' && !S.pending && !inHand()) document.querySelectorAll('.s-title .badge-live').length && render(); }, 30_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshStatus({ poll: true }); poll(); } });
