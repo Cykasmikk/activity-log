@@ -24,7 +24,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const SHOTS = path.resolve(process.argv[2] ?? path.join(ROOT, 'test', '.out', 'time-ruler'));
 fs.mkdirSync(SHOTS, { recursive: true });
 const FX = JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'two-sided-session.json'), 'utf8'));
-const BUDGET = { rulerMs: 150, elements: 400 };         // 20,000 events: see H for what was measured
+const BUDGET = { rulerMs: 150, elements: 400, seekMs: 700, renderMs: 900, rows: 1500, hugeMs: 60 };         // 20,000 events: see H for what was measured
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
@@ -103,7 +103,7 @@ try {
       const out = { steps: [], bad: [] };
       const from = at('2026-11-19T21:07:23.456Z');
       for (const [major, minor] of RULER_STEPS) for (const s of new Set([major, minor])) {
-        const ts = rulerTicks(from, from + Math.max(s * 6000, 864e5 / 4), s);
+        const ts = rulerTicks(from, Math.min(from + Math.max(s * 6000, 864e5 / 4), 8.64e15), s);
         for (const t of ts) {
           const d = new Date(t), sec = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
           if (d.getMilliseconds() || (s < 86400 ? sec % s : sec)) out.bad.push(`${s}s: ${wall(t)}`);
@@ -121,6 +121,19 @@ try {
       out.runs = B; out.shift = rulerBuckets([5500, 6500], [2, 2], 5321, 7000, 1000)[2];
       return out;
     });
+    // months, years and more; anything bounded, whatever the span
+    const L = await p.evaluate(() => {
+      const at = (s) => Date.parse(s), t0 = performance.now(), big = RULER_STEPS.map(([s]) => rulerTicks(at('2026-11-19T21:07:00Z'), at('9999-12-31T00:00:00Z'), s).length), took = Math.round(performance.now() - t0);
+      const step = (days) => RULER_STEPS.map(([s]) => s).find((s) => s >= days * 86400);
+      const parts = (t) => { const d = new Date(t); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()].join('-'); };
+      return { big: Math.max(...big), took, months: rulerTicks(at('2026-01-15T00:00:00Z'), at('2027-01-15T00:00:00Z'), step(30)).map(parts), years: rulerTicks(at('2026-06-01T00:00:00Z'), at('2031-06-01T00:00:00Z'), step(365)).map(parts),
+        weeks: rulerTicks(at('2026-03-15T00:00:00Z'), at('2026-05-01T00:00:00Z'), 7 * 86400).map((t) => `${new Date(t).getDay()}/${new Date(t).getHours()}`), old: rulerTicks(at('0050-06-01T00:00:00Z'), at('0053-06-01T00:00:00Z'), step(365)).map((t) => new Date(t).getFullYear()) };
+    });
+    ok(L.took < 100 && L.big <= 2000, `A. a span up to the year 9999 is bounded at every step (${L.took} ms, at most ${L.big} ticks)`);
+    ok(L.months.length === 12 && L.months.every((m) => /-1-0-0$/.test(m)) && new Set(L.months).size === 12, `A. month ticks: the 1st at local midnight, across both clock changes (${L.months})`);
+    ok(JSON.stringify(L.years) === JSON.stringify([2027, 2028, 2029, 2030, 2031].map((y) => `${y}-1-1-0-0`)), `A. year ticks: 1 January (${L.years})`);
+    ok(L.weeks.length === 7 && L.weeks.every((w) => w === '1/0'), `A. week ticks: Mondays at midnight across a clock change (${L.weeks})`);
+    ok(JSON.stringify(L.old) === '[51,52,53]', `A. early years aren't taken for 19xx (${L.old})`);
     ok(!T.bad.length, `A. every tick is a round local clock time at every step (${T.steps.map((s) => s[0]).join(', ')} s) ${T.bad.slice(0, 3)}`);
     ok(T.steps.every(([, n, up]) => n > 0 && up), 'A. ticks ascend, never twice the same');
     ok(JSON.stringify(T.fwd1) === '[0,1,3,4,5,6]', `A. clocks go forward: no 2 o'clock tick (${T.fwd1})`);
@@ -244,7 +257,7 @@ try {
     for (const t of spots) { await p.evaluate((t) => rulerSeek(t, { final: true }), t); await sleep(250); if (!(await onTop(p)) || (await look(p)).at !== t) off++; }
     ok(!off, `C. wherever it goes, that row ends up right below the ruler (${spots.length - off}/${spots.length})`);
     await p.evaluate((t) => rulerSeek(t, { final: true }), target); await sleep(150);
-    ok(await p.evaluate((id) => { render(); return !!document.querySelector('.show-more') && S.upTo.has(id); }, hid.id) && await p.evaluate((t) => [...document.querySelectorAll('#timeline .ev .t')].some((e) => e.textContent === fmtTimeS(t)), target), 'C. … and is still there after the next render');
+    ok(await p.evaluate((id) => { render(); return !!document.querySelector('.show-more') && S.more.has(id); }, hid.id) && await p.evaluate((t) => [...document.querySelectorAll('#timeline .ev .t')].some((e) => e.textContent === fmtTimeS(t)), target), 'C. … and is still there after the next render');
   }
 
   // nothing the keyboard reaches hides behind the ruler
@@ -323,6 +336,23 @@ try {
     await key('='); await key('='); const z = await key('0');
     ok(z.fit, 'E. 0 fits');
     ok(await p.evaluate(() => document.activeElement.id === 'rulerStrip'), 'E. focus stays on it throughout');
+    // from the ruler into the row that was gone to, and back
+    const there = () => p.evaluate(() => ({ on: document.activeElement === RULER.hold?.el || !!RULER.hold?.el.contains(document.activeElement), y: scrollY, ring: document.activeElement.matches(':focus-visible'), id: document.activeElement.id, what: document.activeElement.className }));
+    await key('Home'); const h0 = await look(p);
+    await p.keyboard.press('Tab'); await sleep(120);
+    const t1 = await there();
+    ok(h0.y > 0 && t1.on && t1.y === h0.y && t1.ring, `E. Tab after a seek goes into that row; the page doesn't move (${h0.y} → ${t1.y}, ${t1.what})`);
+    await p.keyboard.press('Shift+Tab'); await sleep(120);
+    const t2 = await there();
+    ok(t2.id === 'rulerStrip' && t2.y === h0.y && (await look(p)).at === h0.at, `E. Shift+Tab goes back to the ruler, still there (${t2.id || t2.what})`);
+    await p.keyboard.press('Enter'); await sleep(120);
+    const t3 = await there();
+    ok(t3.on && t3.y === h0.y && /Enter/.test(await p.locator('#rulerDesc').textContent()), 'E. Enter goes into the row too, and the description says so');
+    await s.focus(); await key('PageUp'); await key('PageUp'); await p.keyboard.press('Enter'); await p.keyboard.press('Tab'); await sleep(120);
+    ok(await p.evaluate(() => { const a = document.activeElement, e = RULER.hold?.el ?? RULER.anchors[RULER.top]; return a.id !== 'rulerStrip' && a !== document.body && !!(e.contains(a) || e.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'E. … Tab goes on from there, not from the top');
+    await s.focus(); await key('End'); await p.keyboard.press('Shift+Tab');
+    ok(await p.evaluate(() => document.activeElement.id === 'rulerFit'), 'E. Shift+Tab from the ruler goes to its buttons');
+    await s.focus();
     await s.screenshot({ path: path.join(SHOTS, 'focus-dark.png') });
   }
 
@@ -367,8 +397,8 @@ try {
   // ======================================================================= F. live
   {
     // the server's feed is stood in for from here, so what arrives and when is known; the recording is real
-    let next = [];
-    await p.route('**/api/feed**', (r) => { const list = r.request().url().includes('since=') ? next.splice(0) : []; r.fulfill({ json: list }); });
+    let next = [], late = [];
+    await p.route('**/api/feed**', (r) => { const list = r.request().url().includes('since=') ? next.splice(0) : late; r.fulfill({ json: list }); });
     await p.evaluate(() => {
       resetTimeline(); S.mode = 'live';
       window.__t0 = Date.now() - 30 * 60_000;
@@ -379,7 +409,7 @@ try {
     await sleep(200);
     const v = await look(p);
     ok(v.hi >= Date.now() - 5000 && v.fit, 'F. while recording, the ruler runs up to now');
-    const arrive = async (i, text) => { next = [{ id: `n${String(i).padStart(4, '0')}`, time: new Date().toISOString(), kind: 'input', action: 'text', app: 'slack.exe', text }]; await p.evaluate(() => poll()); await sleep(120); };
+    const arrive = async (i, text, app = 'slack.exe') => { next = [{ id: `n${String(i).padStart(4, '0')}`, time: new Date().toISOString(), kind: 'input', action: 'text', app, text }]; await p.evaluate(() => poll()); await sleep(120); };
     // looking at something earlier, zoomed in: nothing moves
     const mid = v.lo + (v.hi - v.lo) * 0.45;
     await p.evaluate((t) => { rulerSeek(t, { final: true }); rulerZoom(4, RULER.at); }, mid); await sleep(150);
@@ -392,20 +422,64 @@ try {
     await p.evaluate(() => rulerSeek(RULER.hi, { final: true })); await sleep(150);
     ok(await p.evaluate(() => document.querySelector('#timeline .ev .q')?.textContent.includes('new one')), 'F. going to the live end brings the new rows in');
     // near the top of the page the Timeline takes new rows at once: what was gone to stays where it is
-    await p.evaluate(() => { const r = [...document.querySelectorAll('#timeline .ev')][3]; rulerSeek(RULER.info.get(r).t, { final: true }); }); await sleep(100);
-    const p0 = await p.evaluate(() => ({ y: scrollY, top: RULER.hold.el.getBoundingClientRect().top, text: RULER.hold.el.textContent, at: RULER.at }));
-    await p.evaluate(() => {                                               // (what poll() does when the page is near its top)
-      ingest([{ id: 'n0001b', time: new Date().toISOString(), kind: 'input', action: 'text', app: 'slack.exe', text: 'in between' }]); keepPlace(render);
-    }); await sleep(100);
-    const p1 = await p.evaluate(() => ({ top: RULER.hold?.el.getBoundingClientRect().top, text: RULER.hold?.el.textContent, at: RULER.at, in: [...document.querySelectorAll('#timeline .q')].some((q) => q.textContent.includes('in between')) }));
-    ok(p1.in && p1.text === p0.text && Math.abs(p1.top - p0.top) <= 1 && p1.at === p0.at, `F. new rows above it don't move the row that was gone to (${p0.top.toFixed(0)} → ${p1.top?.toFixed(0)})`);
-    await p.evaluate(() => rulerSeek(RULER.hi, { final: true })); await sleep(150);
+    // (through what really calls it: the timer's poll(), which does so within 250 px of the top, and catchUp())
+    // the newest cards folded up, as someone reading further down leaves them
+    await p.evaluate(() => scrollTo(0, 0));
+    for (const i of [0, 1, 2]) await p.locator('#timeline .s-head').nth(i).click();
+    await p.evaluate(() => scrollTo(0, 250)); await sleep(150);          // (the first heading has just gone under the ruler)
+    const p0 = await p.evaluate(() => { const el = RULER.anchors[RULER.top]; window.__key = RULER.info.get(el).key; return { y: scrollY, i: RULER.top, top: el.getBoundingClientRect().top, at: RULER.at }; });
+    const place = (text) => p.evaluate((x) => ({ top: RULER.els.get(window.__key)?.getBoundingClientRect().top, at: RULER.at, y: scrollY, in: [...document.querySelectorAll('#timeline .q')].some((q) => q.textContent.includes(x)) }), text);
+    ok(p0.y > 0 && p0.y <= 250 && p0.i > 0, `F. setup: near the top of the page, not at it (${JSON.stringify(p0)})`);
+    const stays = (n) => n.in && n.y > p0.y && Math.abs(n.top - p0.top) <= 1 && n.at === p0.at;
+    await arrive(3, 'in between', 'notepad.exe');
+    const p1 = await place('in between');
+    ok(stays(p1), `F. poll(): new rows above it don't move the row being looked at (${p0.top.toFixed(0)} → ${p1.top?.toFixed(0)}, the page ${p0.y} → ${p1.y})`);
+    late = [{ id: 'n0004', time: new Date().toISOString(), kind: 'input', action: 'text', app: 'chrome.exe', text: 'read late' }];
+    await p.evaluate(() => catchUp()); await sleep(120); late = [];
+    const p2 = await place('read late');
+    ok(stays(p2) && p2.y > p1.y, `F. catchUp(): neither do rows that were read late (${p0.top.toFixed(0)} → ${p2.top?.toFixed(0)}, the page ${p1.y} → ${p2.y})`);
+    await p.evaluate(() => { S.collapsed.clear(); render(); rulerSeek(RULER.hi, { final: true }); }); await sleep(150);
     // at the live end, zoomed in: it follows
     const e0 = await look(p);
     await arrive(2, 'and another');
     const e1 = await look(p);
     ok(e1.b > e0.b && Math.abs(e1.b - e1.hi) < 1500 && Math.abs((e1.b - e1.a) - (e0.b - e0.a)) < 5 && e1.y === 0, 'F. at the live end, zoomed in: the strip follows');
     ok(await p.evaluate(() => document.querySelector('#timeline .ev .q')?.textContent.includes('and another')), 'F. … and so does the Timeline');
+    // the slider says nothing while only time goes by: at the live end it is simply “Now”
+    await p.locator('#rulerStrip').focus(); await p.keyboard.press('End'); await sleep(150);
+    const said = await p.evaluate(async () => {
+      const strip = $('#rulerStrip'), out = [], hi = RULER.hi;
+      const o = new MutationObserver((l) => { for (const m of l) out.push(`${m.attributeName}=${strip.getAttribute(m.attributeName)}`); });
+      o.observe(strip, { attributes: true, attributeFilter: ['aria-valuenow', 'aria-valuetext', 'aria-valuemin', 'aria-valuemax'] });
+      await new Promise((r) => setTimeout(r, 5200)); o.disconnect();
+      return { out, text: strip.getAttribute('aria-valuetext'), now: strip.getAttribute('aria-valuenow') === strip.getAttribute('aria-valuemax'), grew: RULER.hi > hi, readout: $('#rulerNow').textContent };
+    });
+    ok(said.grew && !said.out.length && said.text === 'Now' && said.now, `F. at the live end the slider says “Now”, once, while time goes by ${JSON.stringify(said)}`);
+    await p.keyboard.press('ArrowLeft'); await sleep(120);
+    ok(/\d/.test(await p.locator('#rulerStrip').getAttribute('aria-valuetext')), 'F. … and the time again when moved off it');
+
+    // one long card, gone into: a bounded part of it shows, whole on both sides through its buttons, and it stays put
+    await p.evaluate(() => {
+      resetTimeline(); S.mode = 'live';
+      ingest(Array.from({ length: 300 }, (_, i) => ({ id: `c${String(i).padStart(4, '0')}`, time: new Date(Date.now() - (300 - i) * 5000).toISOString(), kind: 'received', from: 'person', speaker: 'Bob Smith', channel: 'Bob Smith', app: 'slack.exe', window: 'Chat', text: `msg ${i}.` })));
+      S.loading = false; render(); scrollTo(0, 0);
+      rulerSeek(ms(S.events.get('c0150').time), { final: true });
+    }); await sleep(200);
+    const card = () => p.evaluate(() => { const c = document.querySelector('#timeline .session'), kids = [...c.querySelectorAll('.ev, .show-more')];
+      return { rows: c.querySelectorAll('.ev').length, buttons: [...c.querySelectorAll('.show-more')].map((b) => b.textContent), cut: kids.filter((k, i) => k.matches('.ev') && kids[i - 1]?.matches('.show-more')).map((k) => k.classList.contains('cont')),
+        cont: c.querySelectorAll('.ev.cont').length, first: c.querySelector('.ev').textContent, hold: RULER.hold?.el.textContent, top: RULER.hold?.el.getBoundingClientRect().top, held: !!RULER.hold?.el.isConnected }; });
+    const c0 = await card();
+    ok(c0.rows <= 80 && c0.buttons.length === 2 && /later/.test(c0.buttons[0]) && /earlier/.test(c0.buttons[1]) && /msg 150\./.test(c0.hold) && await onTop(p), `F. deep in one long card: a part of it, with a button on each side (${c0.rows} rows, ${c0.buttons.join(' | ')})`);
+    ok(/msg 299\./.test(c0.first) && c0.cut.length === 1 && c0.cut[0] === false && c0.cont === c0.rows - 2, `F. … who wrote is said again after the gap, and only there (${JSON.stringify([c0.cut, c0.cont, c0.rows])})`);
+    late = [{ id: 'n0009', time: new Date().toISOString(), kind: 'received', from: 'person', speaker: 'Bob Smith', channel: 'Bob Smith', app: 'slack.exe', window: 'Chat', text: 'brand new' }];
+    await p.evaluate(() => catchUp()); await sleep(150); late = [];
+    const c1 = await card();
+    ok(/brand new/.test(c1.first) && c1.hold === c0.hold && Math.abs(c1.top - c0.top) <= 1 && c1.rows === c0.rows, `F. … a new message shows at its top; the row gone to doesn't move (${c0.top.toFixed(0)} → ${c1.top?.toFixed(0)})`);
+    await p.evaluate(() => { S.filter = 'msg 29'; render(); });
+    const c2 = await card();
+    await p.evaluate(() => { S.filter = ''; render(); });
+    const c3 = await card();
+    ok(c2.rows === 11 && !c2.buttons.length && c3.rows === c1.rows, `F. … a search shows its matches, and clearing it brings the part back (${c2.rows}, ${c3.rows})`);
     await p.unroute('**/api/feed**');
     await p.click('#stopBtn'); await p.waitForFunction(() => S.status && !S.status.recording && !recAction, null, { timeout: 30000 });
   }
@@ -425,6 +499,47 @@ try {
     ok(m.load + m.draw + m.sync <= BUDGET.rulerMs, `H. ruler for 20,000 events: load ${m.load} ms, draw ${m.draw} ms, scroll sync ${m.sync} ms (budget ${BUDGET.rulerMs} ms together; the whole Timeline renders in ${m.full} ms)`);
     ok(clean(await look(p)), 'H. labels still clean');
     await p.screenshot({ path: path.join(SHOTS, 'long-20k-dark.png') });
+  }
+  {
+    // all in one card: going to its other end, and every render after that
+    const id = await imported(session('Ruler one card', '2026-11-18T22:00:00.000Z', 20_000, 2, { run: 20_000 }));
+    await show(p, id);
+    const time = (what) => p.evaluate((w) => { const t = performance.now(); w === 'home' ? rulerSeek(RULER.lo, { final: true }) : w === 'mid' ? rulerSeek((RULER.lo + RULER.hi) / 2, { final: true }) : render(); void document.body.offsetHeight; return Math.round(performance.now() - t); }, what);
+    const base = await time('render'), seek = await time('home'); await sleep(200);
+    const top = await p.evaluate(() => { const r = RULER.hold.el.getBoundingClientRect(); return r.top >= $('#ruler').getBoundingClientRect().bottom && r.bottom <= innerHeight; }), row = await p.evaluate(() => RULER.hold.el.textContent), again = await time('render'); await sleep(100);
+    const n = () => p.evaluate(() => ({ all: document.querySelectorAll('#timeline *').length, rows: document.querySelectorAll('#timeline .ev').length }));
+    const a = await n(), mid = await time('mid'); await sleep(200);
+    ok(top && /page 0\b|Page 0\b/.test(row) && await onTop(p), `H. one card of 20,000: its first row shows (the page ends below it: “${row.slice(0, 40)}”), then one in the middle, on top`);
+    ok(seek <= BUDGET.seekMs && mid <= BUDGET.seekMs, `H. … going there takes ${seek} ms and ${mid} ms (budget ${BUDGET.seekMs})`);
+    ok(again <= BUDGET.renderMs, `H. … a render after that takes ${again} ms (${base} ms before going there; budget ${BUDGET.renderMs})`);
+    ok(a.all <= BUDGET.rows && (await n()).all <= BUDGET.rows, `H. … ${a.rows} rows, ${a.all} elements (budget ${BUDGET.rows})`);
+    await p.screenshot({ path: path.join(SHOTS, 'one-card-dark.png') });
+    // its buttons, from the keyboard: more rows each time, a bounded number; the focus goes on into them
+    for (const [i, what] of [[0, 'later'], [1, 'earlier']]) {
+      const b = p.locator('#timeline .show-more').nth(i), before = await n();
+      const label = await b.textContent();
+      await b.focus();
+      await p.keyboard.press('Enter'); await sleep(200);
+      const after = await n(), f = await p.evaluate(() => ({ row: document.activeElement.matches('.ev'), seen: document.activeElement.getBoundingClientRect().top, h: innerHeight, below: $('#ruler').getBoundingClientRect().bottom }));
+      ok(label.includes(what) && after.rows === before.rows + 200 && f.row && f.seen >= f.below - 60 && f.seen < f.h, `H. “${label}” from the keyboard: ${after.rows - before.rows} more rows, the focus on the next one, in view ${JSON.stringify(f)}`);
+    }
+  }
+  {
+    // something dated far off: bounded, readable, still usable
+    const far = await p.evaluate(() => {
+      resetTimeline(); S.mode = 'day';
+      ingest([...Array.from({ length: 30 }, (_, i) => ({ id: `f${i}`, time: new Date(Date.UTC(2026, 10, 19, 23, i)).toISOString(), kind: 'input', action: 'text', app: 'Slack', text: `t${i}` })), { id: 'f99', time: '9999-12-30T01:00:00.000Z', kind: 'input', action: 'text', app: 'Slack', text: 'far off' }]);
+      render(); const t = performance.now(); rulerDraw(); return Math.round(performance.now() - t);
+    });
+    await sleep(150);
+    const v = await look(p);
+    ok(far <= BUDGET.hugeMs, `H. an action dated 9999: a draw takes ${far} ms (budget ${BUDGET.hugeMs})`);
+    ok(v.labels.length >= 4 && clean(v) && v.labels.every((l) => /^\d{4}$/.test(l.text)), `H. … labelled with years (${v.labels.map((l) => l.text).join(' | ')})`);
+    await p.locator('#rulerStrip').focus(); await p.keyboard.press('Home'); await sleep(100); await p.keyboard.press('PageUp'); await sleep(100);
+    const u = await look(p), y = await p.evaluate(() => [new Date(RULER.at).getMonth(), new Date(RULER.at).getDate(), $('#rulerDay').textContent, RULER.step[0]]);
+    ok(u.at > v.lo && y[0] === 0 && y[1] === 1 && /\d{4}/.test(y[2]), `H. … Page Up goes to a round year, and the readout names it (${y[2]})`);
+    await p.screenshot({ path: path.join(SHOTS, 'far-dark.png') });
+    await p.evaluate(() => goLive());
   }
 
   // ======================================================================= I. craft: contrast, 390 px, motion

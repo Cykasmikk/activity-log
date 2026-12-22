@@ -912,11 +912,13 @@ try {
       await sleep(300);
       const putsAt = [];
       mock.hooks.before = async (e) => { if (e.method === 'PUT') { await sleep(400); putsAt.push(e.path); } };
-      const t = Date.now();
-      await srv.shutdown('test');
-      const took = Date.now() - t;
+      const t = performance.now(), wall = Date.now, down = srv.shutdown('test');
+      Date.now = () => wall() - 3_000;                                              // the clock is set back once it has begun
+      await down;
+      Date.now = wall;
+      const took = Math.round(performance.now() - t);
       mock.hooks.before = null;
-      ok(took <= GRACE + 250, `shutdown: one build that never ends doesn't take it past the grace period (${took} of ${GRACE} ms)`);
+      ok(took <= GRACE + 250, `shutdown: one build that never ends doesn't take it past the grace period, also when the clock is changed meanwhile (${took} of ${GRACE} ms)`);
       ok((await savedOf(dir, ids.ben))?.actions?.some((a) => a.app === 'Shared screen') && putsAt.some((p) => p.includes(ids.ben)) && !lines.some((l) => /object storage sync did not finish/.test(l.msg)),
         `shutdown: the other person's recording is saved and in object storage (${putsAt.length} uploads finished)`);
       ok(lines.filter((l) => /build did not finish/.test(l.msg)).length === 1, 'shutdown: the builds are waited for once, and that is logged');

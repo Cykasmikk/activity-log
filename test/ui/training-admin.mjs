@@ -238,6 +238,71 @@ try {
     await A.waitForTimeout(200);
   }
 
+  // ---- [slice 9] a preview that is late never opens over what was opened, or gone to, meanwhile
+  {
+    const tid = await A.evaluate(() => document.querySelector('#trRows tr[data-tid]').dataset.tid);
+    const isDetail = (u) => u.pathname === `/api/admin/training/trajectories/${tid}`;
+    const late = async (then) => {
+      let release, held = false;
+      const gate = new Promise((r) => { release = r; });
+      const hold = async (route) => { held = true; await gate; await route.continue().catch(() => {}); };
+      await A.route(isDetail, hold);
+      await A.locator(`#trRows tr[data-tid="${tid}"]`).getByRole('button', { name: /^Preview/ }).click();
+      for (let i = 0; i < 50 && !held; i++) await A.waitForTimeout(50);
+      await then();
+      const answered = A.waitForResponse((r) => isDetail(new URL(r.url())));
+      release(); await answered; await A.waitForTimeout(400);
+      await A.unroute(isDetail, hold);
+      return A.evaluate(() => ({ held: true, open: TR.open, title: $('#trScrim').hidden ? null : $('#trDlgTitle').textContent, view: S.view }));
+    };
+    const x = await late(() => A.click('#trExport'));
+    ok(x.open === null && x.title === 'Export training data', `preview: late, with Export open: Export stays (${JSON.stringify(x)})`);
+    await A.keyboard.press('Escape');
+    const y = await late(() => A.click('#trPrivacy'));
+    ok(y.open === null && y.title === 'Privacy purge', `preview: late, with Privacy purge open: it stays (${JSON.stringify(y)})`);
+    await A.keyboard.press('Escape');
+    const u = await late(() => A.locator(`#trRows tr[data-tid="${tid}"]`).getByRole('button', { name: /^Purge/ }).click());
+    ok(u.open === null && u.title === 'Purge this trajectory?', `preview: late, with a purge being confirmed: the confirmation stays (${JSON.stringify(u)})`);
+    await A.keyboard.press('Escape');
+    const c = await late(async () => { await A.click('#trExport'); await A.keyboard.press('Escape'); });
+    ok(c.title === null, `preview: late, after another dialog was opened and closed: nothing opens (${JSON.stringify(c)})`);
+    const v = await late(() => A.click('#viewSeg [data-view="sessions"]'));
+    ok(v.title === null && v.view === 'sessions', `preview: late, after leaving Training data: nothing opens over the other view (${JSON.stringify(v)})`);
+    await A.click('#viewSeg [data-view="training"]');
+    await A.waitForSelector('#trRows tr[data-tid]');
+  }
+
+  // ---- [slice 9] reloading on Training data comes back to it, however slow the first status is (or if it fails)
+  for (const [what, first] of [['slower than the poll', async (r) => { await new Promise((z) => setTimeout(z, 5000)); await r.continue().catch(() => {}); }], ['failing', (r) => r.abort('connectionreset')]]) {
+    const t = await cA.newPage();
+    t.on('pageerror', (e) => pageErrors.push(`reload: ${e.message}`));
+    let n = 0;
+    await t.route('**/api/status', (r) => (n++ ? r.continue() : first(r)));
+    await t.goto(`${BASE}/?view=training`);
+    const back = await t.waitForFunction(() => S.view === 'training' && !$('#trainingView').hidden && !!document.querySelector('#trRows tr[data-tid]'), null, { timeout: 14000 }).then(() => true, () => false);
+    ok(back, `reload on Training data, the first status ${what}: it opens Training data (${JSON.stringify(await t.evaluate(() => ({ view: S.view, on: TR.on })))})`);
+    await t.close();
+  }
+
+  // ---- [slice 9] every button keeps its plate (fill, sheen, outline) under the pointer, in dark and light
+  {
+    await A.evaluate(() => document.body.append(h('div', { id: 'plates', style: 'position:fixed;left:300px;top:200px;z-index:999;display:flex;gap:12px' },
+      ['btn btn-primary', 'btn btn-sm btn-primary', 'btn btn-danger', 'btn btn-start', 'btn'].map((c) => h('button', { class: c, type: 'button' }, c)))));
+    await A.evaluate(() => { $('#askBtn').classList.remove('cap-off'); });          // (hidden here: this server has no AI)
+    const lost = [];
+    for (const m of ['dark', 'light']) {
+      await A.evaluate((v) => { document.documentElement.dataset.theme = v; }, m);
+      for (const q of ['#plates button:nth-child(1)', '#plates button:nth-child(2)', '#plates button:nth-child(3)', '#plates button:nth-child(4)', '#plates button:nth-child(5)', '#askBtn', '#startBtn']) {
+        const fill = () => A.evaluate(async (x) => { const e = document.querySelector(x); await new Promise((r) => setTimeout(r, 50)); await Promise.all(e.getAnimations().map((n) => n.finished.catch(() => {}))); const c = getComputedStyle(e); return [c.backgroundColor, c.backgroundImage.split('gradient(').length]; }, q);
+        await A.mouse.move(5, 300); const off = await fill();
+        await A.hover(q); const on = await fill();
+        if (String(on) !== String(off)) lost.push([m, q, off, on]);
+      }
+    }
+    await A.evaluate(() => { $('#plates').remove(); $('#askBtn').classList.add('cap-off'); document.documentElement.dataset.theme = 'dark'; }); await A.mouse.move(5, 300);
+    ok(!lost.length, `buttons: primary, danger, Ask AI, Record and plain ones keep their fill and lines under the pointer in dark and light ${JSON.stringify(lost)}`);
+  }
+
   // ---- contrast: the view and the preview in all 10 themes
   const THEMES = [['', 'dark'], ['', 'light'], ['black', 'dark'], ['black', 'light'], ['burgundy', 'dark'], ['burgundy', 'light'], ['ink', 'dark'], ['ink', 'light'], ['neon', 'dark'], ['neon', 'light']];
   await A.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important }' });   // settled colours

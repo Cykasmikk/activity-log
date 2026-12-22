@@ -335,6 +335,63 @@ try {
       await api(`/api/sessions/${st.id}`, { method: 'DELETE', headers: { 'X-SP-Viewer': '1' } });
     }
   }
+  // [slice 9] a slow or hanging server: every answer counts unless a newer one was applied, and polls don't pile up
+  {
+    const shown = () => p.evaluate(() => ({ known: !!S.status, down: !!S.status?.viewerDown, rec: !!S.status?.recording, text: $('#recText')?.textContent ?? $('#rec').textContent, start: !!$('#startBtn')?.getClientRects().length }));
+    let now = 0, most = 0, mode = 'slow';
+    const slow = async (route) => {
+      now++; most = Math.max(most, now);
+      await sleep(5000);
+      now--;
+      if (mode === 'fail') return route.abort('connectionreset').catch(() => {});
+      return route.continue().catch(() => {});
+    };
+    await p.route('**/api/status', slow);
+    await p.goto(BASE);
+    const seen = await until(async () => { const s = await shown(); return s.known && !s.down && s.start && s; }, 13000);
+    ok(!!seen, `E. every status slower than the poll: the first one is used and Record shows (${JSON.stringify(seen || await shown())})`);
+    ok(most === 1, `E. … and polls don't pile up (${most} at once)`);
+    mode = 'fail';
+    const down = await until(async () => { const s = await shown(); return s.down && s; }, 14000);
+    ok(!!down && /reach the server/.test(down.text), `E. requests that hang and then fail: it says the server can't be reached (${JSON.stringify(down || await shown())})`);
+    await p.unroute('**/api/status', slow);
+    ok(!!(await until(async () => { const s = await shown(); return !s.down && s.start; }, 12000)), 'E. … and it recovers when the server answers again');
+    // an older poll that lands first, while an action's own refresh is still on its way, isn't shown either
+    let n = 0, letPoll, letMine;
+    const g1 = new Promise((r) => { letPoll = r; }), g2 = new Promise((r) => { letMine = r; });
+    const two = async (route) => {
+      const i = ++n, resp = await route.fetch(), j = await resp.json();
+      await (i === 1 ? g1 : g2);
+      await route.fulfill({ response: resp, json: i === 1 ? { ...j, recording: true, session: { id: '2026-01-01_0000', name: 'Old', started_at: '2026-01-01T00:00:00.000Z' } } : j }).catch(() => {});
+    };
+    await until(() => p.evaluate(() => !S.statusBusy), 6000);
+    await p.route('**/api/status', two);
+    await until(async () => n === 1, 9000);                                // the timer's own poll
+    await p.evaluate(() => { window.__mine = refreshStatus(); });
+    await until(async () => n === 2, 3000);
+    letPoll(); await sleep(400);
+    const mid = await shown();
+    letMine(); await p.evaluate(() => window.__mine);
+    const end = await shown();
+    await p.unroute('**/api/status', two);
+    ok(n >= 2 && !mid.rec && !end.rec, `E. an action's refresh wins over a poll asked before it, whichever lands first (${JSON.stringify({ n, mid: mid.rec, end: end.rec })})`);
+  }
+  // [slice 9] Sessions: a load that fails late never replaces the list a newer one brought
+  {
+    await view(p, 'sessions');
+    let release, n = 0;
+    const gate = new Promise((r) => { release = r; });
+    const isList = (u) => u.pathname === '/api/sessions';
+    const late = async (route) => { if (n++) return route.continue(); await gate; await route.fulfill({ status: 500, json: { error: 'internal server error' } }).catch(() => {}); };
+    await p.route(isList, late);
+    await p.evaluate(() => { window.__stale = loadSessions(); });
+    await until(async () => n === 1, 3000);
+    await p.evaluate(() => loadSessions());
+    release(); await p.evaluate(() => window.__stale); await sleep(150);
+    await p.unroute(isList, late);
+    ok(n >= 2 && !(await p.locator('#sessionList').innerText()).includes('load sessions'), 'E. a Sessions load that fails late leaves the newer list shown');
+    ok(await p.locator('#sessionList').getAttribute('aria-busy') === 'false', 'E. … and the list isn\'t left busy');
+  }
   for (let i = errors.length - 1; i >= e0; i--) if (induced(errors[i])) errors.splice(i, 1);
 
   ok(!errors.length, `no page or console errors (${errors.join(' | ')})`);

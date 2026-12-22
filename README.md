@@ -2,7 +2,8 @@
 
 A record of what an analyst does on screen, written as plain steps: *opened the supplier portal, searched
 "invoice 4471", copied the total, switched to Excel, typed it into the ledger*. Open it as a Timeline, a list of
-Actions, or saved Sessions you can reopen, download and share.
+Actions, or saved Sessions you can reopen, download and share. A **time ruler** above the Timeline marks clock times by
+itself, shows when things happened, and takes you to any moment (click, drag or keyboard; zoom from days to seconds).
 
 It runs as one **web container** (`web/server.mjs`, Node 22, SQLite, zero runtime npm dependencies) that you open in
 any browser. It records what you **share** from the page (a screen, a window or a tab, picked in the browser's own

@@ -59,7 +59,7 @@
   --border: var(--line); --border-2: color-mix(in oklab, var(--line) 55%, var(--line-strong)); --border-3: var(--line-strong);
   --text: var(--ink); --text-2: var(--ink-muted); --text-3: var(--ink-muted);
   --link-ink: var(--seaglass-ink); --accent-strong: var(--seaglass-ink); --accent-soft: var(--seaglass-wash);
-  --accent-solid: var(--primary); --accent-solid-hover: color-mix(in oklab, var(--primary) 90%, var(--ink-muted));
+  --accent-solid: var(--primary);
   --focus: var(--focus-ring); --focus-soft: color-mix(in oklab, var(--focus-ring) 28%, transparent);
   --rec: var(--danger-ink); --rec-soft: var(--danger-wash); --ok: var(--seaglass-ink); --warn: var(--warning-ink); --warn-soft: var(--warning-wash);
   --rim: var(--sheen-hi); --rim-soft: transparent; --sheen: inset 0 1px 0 var(--sheen-hi);
@@ -94,7 +94,6 @@ input, textarea { caret-color: var(--link-ink) }
 
 /* ---------- buttons */
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--border-2); border-radius: var(--r); background: var(--surface); color: var(--text); font-weight: 500; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow-1), var(--sheen); transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), transform var(--t-fast) var(--ease) }
-.btn:hover { background: var(--surface-3); border-color: color-mix(in srgb, var(--border-2) 70%, var(--text-3)) }
 .btn:active:not(:disabled) { transform: translateY(.5px); box-shadow: none }
 .btn:disabled { opacity: .5; cursor: not-allowed }
 a.btn, label.btn { text-decoration: none }
@@ -102,7 +101,6 @@ a.btn, label.btn { text-decoration: none }
 .btn-sm { height: 26px; padding: 0 9px; font-size: 12px }
 .btn-sm .ic { width: 14px; height: 14px }
 .btn-primary { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-primary) }
-.btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover) }
 .btn-primary .ic { color: currentColor }
 .btn.btn-stop .ic { color: var(--rec) }
 .btn.btn-stop:hover { border-color: var(--rec); color: var(--rec) }
@@ -282,6 +280,7 @@ input[type=date].seg-btn:invalid, input[type=date].seg-btn:placeholder-shown { c
 .ev.clickable:hover .v { color: var(--link-ink) }
 .show-more { margin: 4px 0 0 116px; border: 0; background: none; padding: 2px 0; color: var(--link-ink); font-size: 12px; font-weight: 500; cursor: pointer }
 .show-more:hover { text-decoration: underline }
+.show-more + .ev { margin-top: 8px }
 mark { background: color-mix(in srgb, var(--warn) 32%, transparent); color: inherit; border-radius: 2px; padding: 0 1px }
 
 .more { text-align: center; padding: 16px 0 56px }
@@ -715,13 +714,14 @@ kbd { min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: v
 .btn-primary, .btn.btn-start { --_fill: var(--primary); --_sheen: var(--primary-sheen); color: var(--on-primary) }
 #askBtn { --_fill: var(--secondary); color: var(--on-secondary) }
 .btn-danger { --_fill: var(--danger); color: var(--on-danger) }
-.btn-primary:hover:not(:disabled), #askBtn:hover:not(:disabled), .btn.btn-start:hover:not(:disabled) { background-color: transparent }
 #askBtn .ic { color: currentColor }
 .btn-primary:active:not(:disabled), #askBtn:active:not(:disabled), .btn.btn-start:active:not(:disabled) { --sheen-hi: rgba(0, 10, 10, .35); --plate-lo: rgba(255, 255, 255, .08); filter: none }
 @supports (corner-shape: bevel) {
   .btn-primary, #askBtn, .btn-danger, .btn.btn-start {
     border-radius: var(--radius-sm) var(--radius-sm) var(--_cut) var(--radius-sm); corner-shape: round round bevel round;
     background: linear-gradient(var(--sheen-hi), var(--sheen-hi)) 0 0 / 100% 1px no-repeat, linear-gradient(118deg, var(--_sheen), transparent 42%), var(--_fill) }
+  /* (here the fill is the background colour, which .btn:hover clears) */
+  .btn-primary:hover:not(:disabled), #askBtn:hover:not(:disabled), .btn-danger:hover:not(:disabled), .btn.btn-start:hover:not(:disabled) { background-color: var(--_fill) }
   .btn-primary::before, #askBtn::before, .btn-danger::before, .btn.btn-start::before { -webkit-mask: none; mask: none; corner-shape: inherit }
 }
 /* quiet: no plate, no line; the hover layer only */
@@ -1491,8 +1491,6 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
 .tr-lab-form .field-hint { margin: 0 }
 .tr-dialog .field textarea[aria-invalid="true"] { --_edge: var(--danger-ink); --_rule: 2px }
 .tr-lab-err:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px }
-/* (where corner-shape is supported the plate's fill is the background colour, which the shared hover rule clears) */
-@supports (corner-shape: bevel) { .tr-dialog .btn-primary:hover:not(:disabled), #trainingView .btn-primary:hover:not(:disabled) { background-color: var(--_fill) } }
 .tr-dialog .btn[aria-disabled="true"] { opacity: var(--state-disabled); cursor: default }
 .tr-steps { display: grid; gap: 14px; margin: 0 0 12px; padding: 0; list-style: none }
 .tr-step { padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2) }

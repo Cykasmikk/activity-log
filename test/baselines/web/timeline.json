@@ -388,7 +388,7 @@
    "tag": "p",
    "id": "rulerDesc",
    "cls": "sr-only",
-   "text": "Activity shown: 1 received, 1 speech, 4 typed, 3 windows opened, 2 clicks and scrolls. Left and Right move by one small tick, Page Up and Page Down by one labelled tick, Home and End to either end; plus and minus zoom, 0 fits.",
+   "text": "Activity shown: 1 received, 1 speech, 4 typed, 3 windows opened, 2 clicks and scrolls. Left and Right move by one small tick, Page Up and Page Down by one labelled tick, Home and End to either end; plus and minus zoom, 0 fits. Enter or Tab goes to the row it shows in the Timeline.",
    "box": "47,330,1,1",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },

@@ -706,15 +706,16 @@ export async function startServer(cfg, {
   //   every person's screen reader and recording, at once    until `readUntil`, then each recording is saved
   //   refreshes and builds after Stop, waited for once       until `tailFrom`
   //   trajectories, the retention sweep, object storage      until `deadline`
+  // Timed with performance.now(): a clock correction (NTP, a resumed VM) can't cut the time for saving short or stretch it.
   let stopping = null;
   function shutdown(signal = 'shutdown') {
     stopping ??= (async () => {
       draining = true;
       hub.closeAll();                     // live streams would otherwise hold the drain open for the whole grace period
       trainingAdmin.abortAll();           // so would exports (resumable from their last next_cursor)
-      const grace = cfg.shutdownGraceMs, deadline = Date.now() + grace;
+      const grace = cfg.shutdownGraceMs, deadline = performance.now() + grace;
       const tailFrom = deadline - Math.min(5_000, grace / 4), readUntil = tailFrom - Math.min(1_000, grace / 10), saveFrom = tailFrom - Math.min(5_000, grace / 4);
-      const left = (until) => Math.max(0, until - Date.now());
+      const left = (until) => Math.max(0, until - performance.now());
       const within = (p, until) => Promise.race([p.then(() => true, () => true), sleep(left(until)).then(() => false)]);   // false: not in time
       log.info('shutting down: draining', { signal, inflight, grace_ms: grace });
       for (const t of timers) clearInterval(t);
@@ -722,10 +723,10 @@ export async function startServer(cfg, {
       if (drainDelayMs > 0) await sleep(Math.min(drainDelayMs, grace));
       const closed = new Promise((r) => server.close(() => r()));
       server.closeIdleConnections();
-      while (inflight > 0 && Date.now() < saveFrom) await sleep(25);
+      while (inflight > 0 && performance.now() < saveFrom) await sleep(25);
       if (inflight > 0) log.warn('shutdown: the time for requests is over: closing open connections', { inflight });
       server.closeAllConnections();
-      await within(closed, Math.min(Date.now() + 1000, readUntil));
+      await within(closed, Math.min(performance.now() + 1000, readUntil));
       auth.close();
       if (!started && !(await within(startup, saveFrom))) log.warn('shutdown: object storage start-up did not finish in time (it runs again at the next start)');
       const rts = activeRuntimes();

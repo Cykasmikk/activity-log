@@ -6,6 +6,57 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+A time ruler for the Timeline, a quick check of the AI-suggested training labels, and a hardening pass over security,
+blocking work and race conditions. Still zero runtime npm dependencies and zero public egress; no new settings.
+
+### Added
+
+- **Time ruler** above the Timeline: clock times marked automatically (right across midnight and daylight-saving
+  changes), a lane per kind of activity, a playhead that follows scrolling, click / drag / keyboard seeking, zoom and
+  Fit. Nobody adds or stores markers; it empties with the Timeline.
+- **Label check** in the Training data view: the AI's suggested task and its parts, with **Looks good**, **Edit** and
+  **Next unchecked**; a Labels column, filter and count. `PUT /api/admin/training/trajectories/<ts-id>/labels`
+  (version-checked: 409 when it changed meanwhile; redacted; audited without text) and `checked=yes|no` on list,
+  summary and export. Additive header fields in `al-trajectory/1`: `labels_checked`, `labels_checked_at`,
+  `labels_edited`, `labels_original`. Data exported before a correction must be exported again to pick it up.
+- `test/unit/sanitizer-budget.mjs` times every text sanitizer on 1 MB of hostile input; new suites for `present()` and
+  the ruler. CI runs every suite in `test/run.mjs`, and a guard fails when one is left out.
+
+### Changed
+
+- With sign-in, only admins (`OIDC_ADMIN_GROUPS`) can change, test or probe the AI model; with no admin group, nobody can.
+- Ask AI: at most two questions at once per person (429 beyond); closing it stops the model call.
+- Shutdown shares the grace period out: requests in flight get about half, so a long answer can be cut sooner, and time
+  is kept to save every user's work.
+- Retention deletes in batches that yield, and autosave reads only what is new, within a memory cap.
+- Failed renames, deletes and builds now say so.
+
+### Security
+
+- The request path is read once: a crafted request target or another HTTP method can't get round the admin check on
+  the AI settings. The AI service checks the right itself as well.
+- AI endpoints that redirect are refused, and the OIDC token exchange never follows a redirect.
+- Production regions refuse AI endpoints on the pod itself, however written, unless `AI_ALLOWED_HOSTS` names them.
+- AI errors reach the browser as fixed texts; the detail goes to the log.
+- Text from screens and messages, window titles included, is marked as quoted data in AI prompts. This lowers the risk
+  of injected instructions; it can't remove it.
+- Two text cleaners that never finished on long crafted input are cut to size first (AGENTS.md rule 14).
+
+### Fixed
+
+- Starts and stops of a recording run one at a time; an admin's edit and the owner's build can't overwrite each other.
+- An admin can't start a summary of a session its owner is still recording.
+- Late answers no longer flip the Record button, reopen a preview or replace newer lists.
+- Persian and Indic joiners and combined emoji are kept in names and messages.
+
+### Upgrading from 0.3.0
+
+- Production regions with `oidc` or `proxy` sign-in **don't start without `OIDC_ADMIN_GROUPS`** (the overlays set it).
+- An AI endpoint that answers with a redirect must be configured by its final address.
+- The database gains one column (`labels_checked`) at first start; existing trajectories count as not checked.
+
 ## [0.3.0] - 2026-12-18
 
 Two-sided capture: the record now holds the other side of the conversation (what people, AI assistants and the

@@ -45,7 +45,7 @@ import { groupVbId } from './vb-crypto.mjs';
 
 export const SCHEMA = 'al-trajectory/1';
 export const SOURCE = 'vision-inferred';
-export const APP_VERSION = '0.3.0';                       // kept equal to package.json "version" (the trajectory header's app_version)
+export const APP_VERSION = '0.4.0';                       // kept equal to package.json "version" (the trajectory header's app_version)
 export const IDLE_GAP_MS = 10_000;
 export const OUTCOMES = Object.freeze(['done', 'partial', 'abandoned', 'unknown']);
 export const MAX_LOOKS = 6_000;                           // validated looks kept per recording

@@ -223,10 +223,11 @@ sequenceDiagram
   S->>S: draining = true, /readyz → 503
   S->>S: wait min(5 s, AL_SHUTDOWN_GRACE_MS / 3)
   S->>S: server.close(), close idle keep-alive sockets
-  S->>S: wait for in-flight requests until AL_SHUTDOWN_GRACE_MS
+  S->>S: wait for in-flight requests (about half the grace period)
   S->>S: close remaining sockets, stop OIDC key refresh and timers
-  S->>D: snapshot every user's active recording session
-  S->>S: wait for pending Object Storage copies (db.flushS3, within the grace period)
+  S->>D: snapshot every user's active recording session, all at once
+  S->>S: wait once for summaries still being written
+  S->>S: training trajectories, retention sweep, Object Storage copies (db.flushS3): the last quarter, at most 5 s
   S->>D: close (WAL checkpointed)
   S-->>K: exit 0, within terminationGracePeriodSeconds 30
 ```
@@ -363,8 +364,8 @@ flowchart TB
   admin; a non-admin can only share with holding groups they are in; `[]` makes it private again. The
   change is logged as `session_sharing_updated`. Peers get read-only access; screenshots of a shared
   session are readable through that session only.
-- **Admins** (`OIDC_ADMIN_GROUPS`) read and manage every session, and when it is set only they may change
-  Settings › AI model (`POST /api/ai`).
+- **Admins** (`OIDC_ADMIN_GROUPS`) read and manage every session, and only they may change
+  Settings › AI model (`/api/ai`; with no admin group set, nobody can). A production region needs the group set.
 - **Exports never carry access data**: the downloaded `.json` and `.txt` files have no owner, sharing or vb.
 - **Training data is its own, audited duty.** Only `TRAINING_ADMIN_GROUPS` members reach `/api/admin/training`. The
   overlays list the global admin group there as well as in `OIDC_ADMIN_GROUPS` (global admins see all training data to

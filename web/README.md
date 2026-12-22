@@ -45,7 +45,7 @@ and exits with code 1. [`.env.example`](../.env.example) has every variable with
 | `AL_HOSTS` | *(empty)* | Other host names the page may be opened as, comma-separated, e.g. `activity-east.corp.internal`. Any other `Host` is refused (DNS-rebinding guard). Needs a sign-in mode other than `none`. |
 | `AL_DATA` | `/data` in the image | Folder for the SQLite database |
 | `AL_KEEP_DAYS` | `30` | Days of raw activity to keep (1–3650) |
-| `AL_SHUTDOWN_GRACE_MS` | `10000` | How long to let in-flight requests finish after SIGTERM (0–300000; the overlays use `15000`) |
+| `AL_SHUTDOWN_GRACE_MS` | `10000` | How long a shutdown may take after SIGTERM, shared between in-flight requests and saving everyone's work (0–300000; the overlays use `15000`) |
 | `REGION` | `local` | `east`, `central`, `west` or `local`. Any region other than `local` is **production**: sign-in is required and the AI egress policy is enforced. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -329,9 +329,11 @@ Every response carries `X-Request-Id` (the caller's, or a new one).
 the details are only in the log line with that request id.
 
 **Shutdown.** On SIGTERM or SIGINT: `/readyz` turns `503`, new connections stop after a short
-delay (a third of `AL_SHUTDOWN_GRACE_MS`, at most 5 s), in-flight requests finish until
-`AL_SHUTDOWN_GRACE_MS`, every user's active recording is saved, pending Object Storage copies are given
-the rest of the grace period, and SQLite is closed with its WAL checkpointed.
+delay (a third of `AL_SHUTDOWN_GRACE_MS`, at most 5 s), and in-flight requests get about half of the grace
+period (a long Ask AI answer can be cut short). Then every user's active recording is saved, all at once; summaries
+still being written are waited for once; and the last quarter (at most 5 s) is kept for training trajectories, the
+retention sweep and pending Object Storage copies, so one slow model call can't take everyone's time. SQLite is closed
+with its WAL checkpointed.
 Keep `AL_SHUTDOWN_GRACE_MS` plus the pod's preStop sleep under `terminationGracePeriodSeconds`.
 
 **Opening it to other machines** (outside Kubernetes): set `AL_HOSTS` and a sign-in mode, change
