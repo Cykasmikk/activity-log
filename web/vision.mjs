@@ -294,7 +294,7 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
   let gen = 0;                        // bumped by reset(): answers that arrive for an earlier session are thrown away
   let sessionId = null;               // the recording what was heard belongs to
   const heard = createHeard();
-  let queue = [], working = false, draining = false, waiters = [];
+  let queue = [], working = false, draining = false, waiters = [], lookAt = 0;     // lookAt: when the look under way began
   const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0, committed: 0, received: 0, joined: 0 };
 
   const dataUrl = (buf) => `data:image/jpeg;base64,${buf.toString('base64')}`;
@@ -403,6 +403,7 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
   async function work() {
     while (queue.length) {
       const g = gen, after = queue.shift(), before = settled;
+      lookAt = performance.now();
       try {
         const d = validateLook(await look(before, after));
         if (g !== gen) continue;                       // the session was reset meanwhile: not ours any more
@@ -484,7 +485,8 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
     },
     // a session was deleted (or is finished with): what was heard in it is dropped, so nothing of it is joined into later
     forget(id) { if (id && id === sessionId) heard.clear(); },
-    stats: () => ({ ...stats, waiting: queue.length > 0 || !!pending, queued: queue.length + (pending ? 1 : 0), draining }),
+    stats: () => ({ ...stats, waiting: queue.length > 0 || !!pending, queued: queue.length + (pending ? 1 : 0), draining,
+      looking: working, look_ms: working ? Math.round(performance.now() - lookAt) : 0 }),       // (the page shows that it is busy, and about how long is left)
     idle: () => (working ? new Promise((r) => waiters.push(r)) : Promise.resolve()),
   };
 }

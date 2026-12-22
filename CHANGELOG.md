@@ -21,6 +21,9 @@ blocking work and race conditions. Still zero runtime npm dependencies and zero 
   (version-checked: 409 when it changed meanwhile; redacted; audited without text) and `checked=yes|no` on list,
   summary and export. Additive header fields in `al-trajectory/1`: `labels_checked`, `labels_checked_at`,
   `labels_edited`, `labels_original`. Data exported before a correction must be exported again to pick it up.
+- **AI progress** on Timeline, Actions, Engagement and AI summary: a spinner while the AI reads the screen, how many
+  pictures are left and about how long, a note when it has caught up, and a plain warning when no model can be reached.
+  Empty pages that are still waiting say so instead of "No actions".
 - `test/unit/sanitizer-budget.mjs` times every text sanitizer on 1 MB of hostile input; new suites for `present()` and
   the ruler. CI runs every suite in `test/run.mjs`, and a guard fails when one is left out.
 
@@ -49,6 +52,7 @@ blocking work and race conditions. Still zero runtime npm dependencies and zero 
 - Starts and stops of a recording run one at a time; an admin's edit and the owner's build can't overwrite each other.
 - An admin can't start a summary of a session its owner is still recording.
 - Late answers no longer flip the Record button, reopen a preview or replace newer lists.
+- On a phone, a long recording label no longer pushes Stop off the screen.
 - Persian and Indic joiners and combined emoji are kept in names and messages.
 
 ### Upgrading from 0.3.0

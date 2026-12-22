@@ -169,6 +169,7 @@ test/lib/               browser launcher, mock IdP (mock-idp.mjs), mock S3 (mock
 test/unit/two-sided.mjs two-sided capture: received + seen, dedupe/joins, verbatim, format, Ask AI, two-way engagements
 test/ui/two-sided.mjs   two-sided Timeline + Engagement UI: click-through, keyboard, contrast, 390 px
 test/ui/time-ruler.mjs  the Timeline's time ruler: clock ticks (DST), seeking, zoom, keyboard, live, reset, 20,000 events, 390 px
+test/ui/ai-progress.mjs AI progress on the pages that wait for it: spinner, pictures left, caught up, unreachable, after Stop
 test/ui/timeline-reset.mjs  Timeline flush: session deleted (here / elsewhere), new recording, late answers dropped
 docs/jira-onboarding.md onboarding epic + stories         .env.example / .npmrc.example  templates (no secrets)
 docs/architecture.md    Mermaid diagrams (runtime, OIDC, egress, CI/GitOps, regions, security-group
@@ -197,6 +198,7 @@ node test/ui/training-admin.mjs               # Training data view: access, expo
 node test/ui/timeline-reset.mjs               # Timeline flush on delete (here / other tab) and new recording (needs Chromium)
 node test/ui/two-sided.mjs                    # two-sided Timeline + Engagement: controls, keyboard, contrast, 390 px (needs Chromium)
 node test/ui/time-ruler.mjs                   # time ruler: ticks, DST, seeking, zoom, keyboard, live, reset, 20,000 events, contrast, 390 px (needs Chromium)
+node test/ui/ai-progress.mjs                  # what the pages say while the AI works: recording, caught up, unreachable, after Stop (needs Chromium)
 kustomize build deploy/k8s/overlays/east   > /dev/null
 kustomize build deploy/k8s/overlays/central > /dev/null
 kustomize build deploy/k8s/overlays/west   > /dev/null

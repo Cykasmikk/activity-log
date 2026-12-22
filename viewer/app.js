@@ -276,7 +276,7 @@ function resetTimeline({ loading = false } = {}) {
   closeDetail();                     // its screenshot belongs to what was showing
   rulerReset();
   S.captures = []; S.detailIdx = -1;
-  S.loading = loading;
+  S.loading = loading; renderProcessing();
   if (loading) renderSkeleton(); else { $('#timeline').setAttribute('aria-busy', 'false'); render(); }
   return feedGen;
 }
@@ -436,9 +436,36 @@ function procMessage(x) {
   if (x.stage === 'saving') return `Saving final actions for ${n} — updating Timeline and Sessions…`;
   return `Building engagements and AI summary for ${n} — new items will appear automatically when ready.`;
 }
+// While recording, on the views that show what the AI finds: is it reading, how much is left, or why nothing comes.
+// { state: 'busy' | 'idle' | 'off', msg, side } or null when there is nothing to say.
+function readerWork() {
+  const st = S.status, r = st?.reader;
+  if (!st?.recording || st.viewerDown || st.signedOut || !r || S.openSession || S.mode !== 'live' || !['timeline', 'actions', 'engagement', 'summary'].includes(S.view)) return null;
+  if (!st.ai) return { state: 'off', msg: 'No AI model is connected, so what you do can’t be turned into actions or engagements. Connect one in Settings › AI model.', side: '' };
+  if (!r.looking && !r.waiting) return st.ai.up === false
+    ? { state: 'off', msg: 'Can’t reach the AI model, so no new actions or engagements can be found right now.', side: '' }
+    : { state: 'idle', msg: 'The AI has read everything so far. New actions appear here a little after you do something.', side: '' };
+  const n = r.queued + (r.looking ? 1 : 0), left = r.looks ? (r.busyMs / r.looks) * n - (r.look_ms ?? 0) : null;
+  return { state: 'busy', msg: 'The AI is reading your screen. New actions and engagements appear here as it goes.',
+    side: `${plural(n, 'picture')} left${left === null ? '' : left < 50_000 ? ' · under a minute' : ` · about ${Math.round(left / 60_000) || 1} min`}` };
+}
+const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const procSince = { key: null, at: 0 };              // the step after Stop that shows, and when this page first saw it
+function procTick() { if (procSince.key && !$('#procBanner').hidden) $('#procSide').textContent = clock(performance.now() - procSince.at); }
 function renderProcessing() {
-  const list = procList(), box = $('#procBanner'), text = $('#procText');
-  if (!list.length) { if (!box.hidden) { box.hidden = true; text.textContent = ''; delete box.dataset.stage; } return; }
+  const list = procList(), box = $('#procBanner'), text = $('#procText'), work = list.length ? null : readerWork();
+  box.setAttribute('aria-live', work && work.state !== 'off' ? 'off' : 'polite');        // busy and idle take turns all the time: not read out each time
+  if (work) {
+    procSince.key = null;
+    if (text.textContent !== work.msg) text.textContent = work.msg;
+    $('#procSide').textContent = work.side;
+    box.dataset.stage = work.state; box.hidden = false;
+    return;
+  }
+  if (!list.length) { procSince.key = null; if (!box.hidden) { box.hidden = true; text.textContent = $('#procSide').textContent = ''; delete box.dataset.stage; } return; }
+  const key = `${list[0].id} ${list[0].stage}`;
+  if (procSince.key !== key) Object.assign(procSince, { key, at: performance.now() });
+  procTick();
   const msg = procMessage(list[0]) + (list.length > 1 ? ` Also finishing ${plural(list.length - 1, 'other session')}.` : '');
   if (text.textContent !== msg) text.textContent = msg;              // unchanged: nothing re-announced
   box.dataset.stage = list[0].stage;
@@ -1902,6 +1929,8 @@ function visibleActions() {
     (!S.app || x.app === S.app) && S.kinds.has(ACTION_KIND[x.action] ?? 'act') &&
     (!needle || [x.summary, x.url, x.app, x.text].some((v) => v && v.toLowerCase().includes(needle))));
 }
+// An empty view that something is still on its way to: a spinner, and what is being waited for.
+const workNotice = (title, text, tag = 'div') => h(tag, { class: 'empty-state', 'data-work': title }, h('div', { class: 'empty-ic' }, h('span', { class: 'spin-ring', 'aria-hidden': 'true' })), h('h3', {}, title), h('p', {}, text));
 function actionJson() {
   const list = visibleActions();
   const { generated_at, start, end, scope, sessions } = S.actions ?? {};
@@ -1916,6 +1945,11 @@ function renderActions() {
   $('#actionCount').textContent = S.actions.error ? '' : `${list.length} action${list.length === 1 ? '' : 's'}`;
   if (S.jsonView) { pre.textContent = actionJson(); }
   if (S.actions.error) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('alert')), h('h3', {}, 'Couldn’t load actions'), h('p', {}, S.actions.error))); return; }
+  if (!S.actions.actions.length && (readerWork()?.state === 'busy' || (S.mode === 'live' && !S.openSession && procList().some((x) => x.stage !== 'building')))) {
+    const title = 'Reading your screen…';               // (the same notice stays: its spinner doesn't start over at every poll)
+    if (box.firstElementChild?.dataset.work !== title) box.replaceChildren(workNotice(title, 'The AI is working out what you did, picture by picture. The first actions can take a minute or two.', 'li'));
+    showJump(); return;
+  }
   if (!list.length) { box.replaceChildren(h('li', { class: 'empty-state' }, h('div', { class: 'empty-ic' }, icon('inbox')), h('h3', {}, 'No actions in this range'), h('p', {}, S.actions.actions.length ? 'Your filters hide everything — try clearing them.' : 'Nothing you did has been recorded here yet.'))); showJump(); return; }
   let lastDay = null;
   const rows = [];
@@ -1959,6 +1993,7 @@ function setView(v, { load = true } = {}) {
   if (v !== 'training' && !trDialogOpen()) TR.previewSeq++;      // a preview still on its way has nowhere to open
   document.querySelectorAll('#viewSeg [data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
   $('#viewTitle').textContent = document.querySelector(`#viewSeg [data-view="${v}"] .nav-label`)?.textContent ?? 'Timeline';
+  renderProcessing();
   $('#main').classList.toggle('view-actions', v === 'actions');
   $('#main').classList.toggle('view-sessions', v === 'sessions');
   $('#main').classList.toggle('view-engagement', v === 'engagement');
@@ -2980,7 +3015,7 @@ function renderEngagement() {
   }
   if (!people.length && !agents.length && !posts.length && !groups.length) {
     body.replaceChildren(roNotice(d), d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, ro ? '' : buildBtn())
-      : d.building ? engNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
+      : d.building ? workNotice('Finding engagements…', 'The AI is reading the session. This takes a minute or two.')
       : d.recording ? engNotice('Nothing yet', 'Engagements appear here every couple of minutes while you record.')
       : built ? engNotice('No engagements in this session', 'The AI found no messages, posts, follows or profile views.')
       : engNotice('Not built yet', ro ? 'This shared session has no engagements built yet.' : 'This session was recorded or imported before engagements existed, or the AI hasn’t looked at it yet.', ro ? '' : d.ai ? buildBtn() : settingsBtn()));
@@ -3000,7 +3035,7 @@ function renderEngagement() {
   body.replaceChildren(
     roNotice(d),
     d.building?.error ? h('p', { class: 'sum-meta' }, `The AI couldn’t finish: ${d.building.error}`)
-      : d.building ? h('p', { class: 'proc-inline' }, h('span', { class: 'proc-dot', 'aria-hidden': 'true' }),
+      : d.building ? h('p', { class: 'proc-inline' }, h('span', { class: 'spin-ring', 'aria-hidden': 'true' }),
         d.building.waiting ? 'Reading the final screenshots of this session — more engagements will appear once its actions are saved.'
           : 'Building engagements and the AI summary from the whole session — new people and posts appear here automatically.') : '',
     sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
@@ -3045,7 +3080,7 @@ function renderSummary() {
   if (!d.ai && !d.summary) { body.replaceChildren(engNotice('Connect an AI model', T('no_ai', 'The AI writes a short account of each session when recording stops. Connect a model in Settings › AI model.'), settingsBtn())); return; }
   if (!d.session) { body.replaceChildren(engNotice('No sessions yet', 'Record a session. Its summary appears here when you stop.')); return; }
   if (d.recording) { body.replaceChildren(engNotice('Still recording', 'The summary is written when recording stops.')); return; }
-  if (d.building && !d.building.error) { body.replaceChildren(engNotice('Writing the summary…', 'The AI is reading the session. This takes a minute or two.')); return; }
+  if (d.building && !d.building.error) { body.replaceChildren(workNotice('Writing the summary…', 'The AI is reading the session. This takes a minute or two.')); return; }
   const sm = d.summary, ro = d.access === 'shared';
   if (!sm) { body.replaceChildren(roNotice(d), d.building?.error ? engNotice('The AI couldn’t finish', d.building.error, ro ? '' : buildBtn()) : engNotice('No summary yet', ro ? 'No summary has been written for this shared session yet.' : 'This session has no summary yet.', ro ? '' : d.ai ? buildBtn() : settingsBtn())); return; }
   $('#sumBuild').hidden = !d.ai || ro;
@@ -3797,6 +3832,7 @@ setInterval(() => {
 }, 3500);
 setInterval(() => { if ((S.view === 'engagement' || S.view === 'summary') && !document.hidden && (EG.data?.building || EG.data?.recording)) loadEngagement(); }, 5000);
 setInterval(poll, 3000);
+setInterval(procTick, 1000);
 setInterval(() => refreshStatus({ poll: true }), 4000);
 setInterval(() => { if (S.mode === 'live' && !S.pending) document.querySelectorAll('.s-title .badge-live').length && render(); }, 30_000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshStatus({ poll: true }); poll(); } });

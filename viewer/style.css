@@ -833,7 +833,19 @@ input[type=date].seg-btn { background: none }
 .rec.proc .rec-text { color: var(--ink) }
 .proc-banner { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 8px 14px; margin-bottom: 12px; border-radius: var(--radius-lg);
   background: var(--seaglass-wash); box-shadow: inset 3px 0 0 var(--seaglass-ink); color: var(--ink); font: 500 13px/1.45 var(--sans) }
-.proc-dot { width: 8px; height: 8px; border-radius: 1px; background: var(--seaglass-ink); flex: none }
+.proc-banner .proc-text { flex: 1 1 auto; min-width: 0 }
+.proc-side { flex: none; color: var(--ink); font: 500 12px/1.45 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap }
+.proc-side:empty, .proc-banner .proc-ic { display: none }
+/* waiting for the AI: a ring that turns (with reduced motion it stands still; the words and the time say the rest) */
+.spin-ring { display: inline-block; box-sizing: border-box; flex: none; width: 15px; height: 15px; border: 2px solid var(--line); border-top-color: var(--seaglass-ink); border-right-color: var(--seaglass-ink); border-radius: 50% }
+.empty-ic .spin-ring { width: 24px; height: 24px; border: 2.5px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; border-right-color: currentColor }
+@keyframes al-turn { to { transform: rotate(360deg) } }
+.proc-banner:is([data-stage="idle"], [data-stage="off"]) .spin-ring { display: none }
+.proc-banner[data-stage="idle"] .proc-ic { display: block; color: var(--seaglass-ink) }
+.proc-banner[data-stage="off"] { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line) }
+/* a long recording label is cut short, never the Stop button beside it */
+@media (max-width: 560px) { .rec { min-width: 0; max-width: 100% } .rec .rec-text { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .rec .rec-ctl { flex: none }
+  .proc-banner:not(.saved-banner) { flex-wrap: wrap } .proc-banner:not(.saved-banner) .proc-text { flex-basis: calc(100% - 25px) } .proc-side { margin-left: 25px } }
 /* after Stop: the operator's own file at once (Download JSON), until dismissed or the next recording */
 .saved-banner .proc-text { flex: 1 1 auto; min-width: 0 }
 .saved-banner .btn, .saved-banner .icon-btn { flex: none }
@@ -845,7 +857,8 @@ input[type=date].seg-btn { background: none }
   color: var(--seaglass-ink); background: linear-gradient(315deg, transparent 4.2px, var(--seaglass-wash) 4.2px); font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none }
 .badge-proc::before { content: ""; width: 5px; height: 5px; border-radius: 1px; background: currentColor }
 @media (prefers-reduced-motion: no-preference) {
-  .rec.proc .rec-dot, .proc-dot, .badge-proc::before { animation: pt-breathe-dot 1.4s var(--ease) infinite alternate }
+  .rec.proc .rec-dot, .badge-proc::before { animation: pt-breathe-dot 1.4s var(--ease) infinite alternate }
+  .spin-ring { animation: al-turn .9s linear infinite }
 }
 .vr { background: var(--line) }
 
