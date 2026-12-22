@@ -1,0 +1,1085 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "id": "engageView",
+   "cls": "actions-view eng-view",
+   "attrs": "aria-label=Engagement",
+   "box": "0,0,1056,748",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "actions-bar",
+   "box": "0,0,1056,74",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "engCount",
+   "cls": "label",
+   "text": "5 people · 1 AI assistant · 1 group chat · 12 engagements",
+   "box": "16,29,303,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "engNote",
+   "cls": "actions-note",
+   "text": "People you messaged and who messaged you, what you posted, followed or looked up, grouped by person. Found by the AI: check before relying on it.",
+   "box": "331,11,366,52",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "actions-tools",
+   "box": "709,19,335,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engMode",
+   "cls": "eng-mode seg",
+   "attrs": "aria-label=Show engagement as",
+   "box": "709,19,116,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "List",
+   "box": "712,22,40,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Network",
+   "box": "754,22,69,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engType",
+   "cls": "eng-type seg",
+   "attrs": "aria-label=Show",
+   "box": "831,19,213,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "All",
+   "box": "834,22,35,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "People",
+   "box": "871,22,58,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "AI assistants",
+   "box": "931,22,110,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "941,31,13,13",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "943,32,9,10",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "id": "engBody",
+   "cls": "eng-body",
+   "box": "0,74,1056,674",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "net",
+   "box": "16,90,1024,642",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "net-bar",
+   "box": "16,90,1024,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "net-as seg",
+   "attrs": "aria-label=Show the network as",
+   "box": "16,90,105,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Map",
+   "box": "19,93,46,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Table",
+   "box": "67,93,51,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "net-zoom",
+   "attrs": "aria-label=Zoom",
+   "box": "938,92,102,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "id": "netOut",
+   "cls": "icon-btn",
+   "attrs": "title=Zoom out (−) aria-label=Zoom out",
+   "box": "938,92,32,32",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "946,100,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-minus",
+   "box": "950,108,9,0",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "id": "netIn",
+   "cls": "icon-btn",
+   "attrs": "title=Zoom in (+) aria-label=Zoom in",
+   "box": "972,92,32,32",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|1px 6px|4px"
+  },
+  {
+   "d": 6,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "980,100,16,16",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "attrs": "href=#i-plus",
+   "box": "984,104,9,9",
+   "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "id": "netFit",
+   "cls": "net-fit",
+   "text": "Fit",
+   "attrs": "title=Fit the whole network (0) aria-label=Fit the whole network",
+   "box": "1006,92,34,32",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "net-view",
+   "box": "16,136,1024,540",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "svg",
+   "cls": "net-svg",
+   "attrs": "aria-label=Network map of this session",
+   "box": "16,136,1024,540",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "defs",
+   "box": "-268,-282,0,0",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "clippath",
+   "id": "net-clip",
+   "box": "-268,-282,0,0",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "g",
+   "box": "145,177,767,454",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "g",
+   "box": "207,250,656,295",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "492,358,230,39",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "500,364,215,27",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "492,358,230,39",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "777,367,86,34",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "783,371,79,29",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "777,367,10,10",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "773,275,84,66",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "778,275,79,62",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "773,333,9,9",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "722,387,24,84",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "722,393,20,78",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "737,387,10,9",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "207,395,221,34",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "214,401,208,24",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "207,395,221,34",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "379,250,66,118",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "383,256,58,106",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "379,250,66,118",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "net-link",
+   "box": "424,427,32,119",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-line",
+   "box": "424,434,27,112",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "path",
+   "cls": "net-heads",
+   "box": "445,427,10,10",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "g",
+   "box": "145,177,767,454",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-you net-node tone-3",
+   "attrs": "aria-label=You, the middle of the map, 8 in, 3 out, Slack, Microsoft Teams, ChatGPT, LinkedIn",
+   "box": "425,361,70,70",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "428,364,64,64",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "425,367,70,58",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "431,367,58,58",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "425,376,70,43",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "text",
+   "cls": "net-ini",
+   "text": "You",
+   "box": "445,386,29,23",
+   "style": "12.5px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-group net-node tone-3",
+   "attrs": "aria-label=Ops Team (5), group chat, 4 in, 1 out, Slack, 3 members",
+   "box": "715,286,70,105",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "722,331,57,57",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "724,336,53,47",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-shape",
+   "box": "724,336,53,47",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "cls": "net-glyph",
+   "attrs": "href=#i-users",
+   "box": "738,349,24,20",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "Ops Team (5)",
+   "box": "715,286,70,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-app",
+   "text": "Slack",
+   "box": "737,301,27,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "4 in · 1 out",
+   "box": "726,315,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-person net-node tone-3",
+   "attrs": "aria-label=Alice Nguyen, person, 2 in, 0 out, LinkedIn",
+   "box": "384,542,69,89",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "396,545,46,46",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "395,548,48,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "399,548,40,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "395,550,48,35",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "text",
+   "cls": "net-ini",
+   "text": "AN",
+   "box": "409,560,19,17",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "Alice Nguyen",
+   "box": "384,589,69,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-app",
+   "text": "LinkedIn",
+   "box": "398,604,41,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "2 in · 0 out",
+   "box": "394,618,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-agent net-node tone-0",
+   "attrs": "aria-label=ChatGPT, AI assistant, 1 in, 1 out, ChatGPT",
+   "box": "343,177,52,80",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "346,208,46,46",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "351,213,36,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-shape",
+   "box": "351,213,36,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "use",
+   "cls": "net-glyph",
+   "attrs": "href=#i-sparkle",
+   "box": "361,221,17,18",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "ChatGPT",
+   "box": "346,177,46,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "1 in · 1 out",
+   "box": "345,192,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-person net-node tone-2",
+   "attrs": "aria-label=Bob Smith, person, 1 in, 1 out, Microsoft Teams",
+   "box": "145,402,79,89",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "162,405,46,46",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "161,408,48,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "164,408,40,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "161,410,48,29",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "text",
+   "cls": "net-ini",
+   "text": "BS",
+   "box": "176,420,17,17",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "Bob Smith",
+   "box": "157,449,54,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-app",
+   "text": "Microsoft Teams",
+   "box": "145,464,79,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "1 in · 1 out",
+   "box": "160,478,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-person net-node tone-2",
+   "attrs": "aria-label=Carol King, person, 2 in, 0 out, Slack, in Ops Team (5)",
+   "box": "857,382,55,89",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "861,385,46,46",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "860,388,48,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "864,388,40,40",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "860,393,48,31",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "text",
+   "cls": "net-ini",
+   "text": "CK",
+   "box": "875,401,17,17",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "Carol King",
+   "box": "857,429,55,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-app",
+   "text": "Slack",
+   "box": "871,444,27,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "2 in · 0 out",
+   "box": "860,458,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-person net-node tone-3",
+   "attrs": "aria-label=Priya Shah, person, 1 in, 0 out, Slack, in Ops Team (5)",
+   "box": "689,467,57,86",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "696,470,43,43",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "695,473,44,37",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "699,473,37,37",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "695,475,44,27",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "text",
+   "cls": "net-ini",
+   "text": "PS",
+   "box": "709,484,16,16",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "Priya Shah",
+   "box": "689,511,57,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-app",
+   "text": "Slack",
+   "box": "704,526,27,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "1 in · 0 out",
+   "box": "693,540,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "g",
+   "cls": "k-person net-node tone-3",
+   "attrs": "aria-label=Dan Wu, person, 1 in, 0 out, Slack, in Ops Team (5)",
+   "box": "849,196,49,91",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "circle",
+   "cls": "net-hit",
+   "box": "852,241,43,43",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "g",
+   "cls": "net-body",
+   "box": "851,244,44,37",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "855,244,37,37",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "851,246,44,32",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 9,
+   "tag": "text",
+   "cls": "net-ini",
+   "text": "DW",
+   "box": "863,255,20,16",
+   "style": "14px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-name",
+   "text": "Dan Wu",
+   "box": "853,196,42,15",
+   "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-app",
+   "text": "Slack",
+   "box": "860,211,27,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 8,
+   "tag": "text",
+   "cls": "net-sub",
+   "text": "1 in · 0 out",
+   "box": "850,225,49,13",
+   "style": "11px|500|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "cls": "net-key",
+   "box": "16,688,1024,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Person",
+   "box": "16,688,62,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "net-mark",
+   "box": "16,689,18,18",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "g",
+   "cls": "k-person",
+   "box": "15,690,20,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "17,690,16,16",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "path",
+   "cls": "net-waves",
+   "box": "15,691,20,12",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Seen in a group chat",
+   "box": "96,688,133,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "net-mark",
+   "box": "96,689,18,18",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "g",
+   "cls": "is-seen k-person",
+   "box": "99,692,11,11",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "circle",
+   "cls": "net-shape",
+   "box": "99,692,11,11",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "AI assistant",
+   "box": "247,688,86,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "net-mark",
+   "box": "247,689,18,18",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "g",
+   "cls": "k-agent",
+   "box": "248,691,15,15",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "path",
+   "cls": "net-shape",
+   "box": "248,691,15,15",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "cls": "net-glyph",
+   "attrs": "href=#i-sparkle",
+   "box": "253,694,7,8",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Group chat",
+   "box": "350,688,84,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "net-mark",
+   "box": "350,689,18,18",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "g",
+   "cls": "k-group",
+   "box": "351,691,17,15",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "path",
+   "cls": "net-shape",
+   "box": "351,691,17,15",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "use",
+   "cls": "net-glyph",
+   "attrs": "href=#i-users",
+   "box": "355,695,8,7",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "span",
+   "text": "Arrow towards You or a group: came in. Arrow away: went out. Thicker line: more.",
+   "box": "452,688,426,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "cls": "net-note",
+   "text": "1 post or comment is only in the list. Drag to move someone. Ctrl + wheel zooms.",
+   "box": "16,712,638,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "id": "netHelp",
+   "cls": "sr-only",
+   "text": "Arrow keys move between people, assistants and groups; Page Up and Page Down step through all of them. Enter opens the details, Escape closes them. Shift and an arrow key moves the one you are on. Plus and minus zoom, 0 fits everything. The Table button shows the same as a table.",
+   "box": "15,731,1,1",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  }
+ ],
+ "needs": []
+}

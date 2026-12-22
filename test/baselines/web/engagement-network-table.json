@@ -1,0 +1,656 @@
+{
+ "nodes": [
+  {
+   "d": 0,
+   "tag": "section",
+   "id": "engageView",
+   "cls": "actions-view eng-view",
+   "attrs": "aria-label=Engagement",
+   "box": "0,0,1056,450",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "cls": "actions-bar",
+   "box": "0,0,1056,74",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "engCount",
+   "cls": "label",
+   "text": "5 people · 1 AI assistant · 1 group chat · 12 engagements",
+   "box": "16,29,303,16",
+   "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "span",
+   "id": "engNote",
+   "cls": "actions-note",
+   "text": "People you messaged and who messaged you, what you posted, followed or looked up, grouped by person. Found by the AI: check before relying on it.",
+   "box": "331,11,366,52",
+   "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "actions-tools",
+   "box": "709,19,335,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engMode",
+   "cls": "eng-mode seg",
+   "attrs": "aria-label=Show engagement as",
+   "box": "709,19,116,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "List",
+   "box": "712,22,40,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Network",
+   "box": "754,22,69,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engType",
+   "cls": "eng-type seg",
+   "attrs": "aria-label=Show",
+   "box": "831,19,213,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "All",
+   "box": "834,22,35,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "People",
+   "box": "871,22,58,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "AI assistants",
+   "box": "931,22,110,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "svg",
+   "cls": "ic",
+   "box": "941,31,13,13",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "use",
+   "attrs": "href=#i-sparkle",
+   "box": "943,32,9,10",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 1,
+   "tag": "div",
+   "id": "engBody",
+   "cls": "eng-body",
+   "box": "0,74,1056,376",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|16px|0px"
+  },
+  {
+   "d": 2,
+   "tag": "div",
+   "cls": "net",
+   "box": "16,90,1024,344",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "net-bar",
+   "box": "16,90,1024,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 4,
+   "tag": "div",
+   "cls": "net-as seg",
+   "attrs": "aria-label=Show the network as",
+   "box": "16,90,105,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Map",
+   "box": "19,93,46,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 5,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Table",
+   "box": "67,93,51,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "cls": "net-table-wrap",
+   "attrs": "aria-label=The network as a table",
+   "box": "16,136,1024,274",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(102, 138, 138)|0px|10px"
+  },
+  {
+   "d": 4,
+   "tag": "table",
+   "cls": "net-table",
+   "box": "17,137,1022,272",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "caption",
+   "cls": "sr-only",
+   "text": "Everyone in this session's network, busiest first",
+   "box": "16,170,1,1",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "thead",
+   "box": "17,137,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,137,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Name",
+   "box": "17,137,164,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Kind",
+   "box": "181,137,208,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "In",
+   "box": "388,137,46,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Out",
+   "box": "435,137,58,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Apps",
+   "box": "493,137,177,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Group chats",
+   "box": "670,137,177,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Last",
+   "box": "848,137,191,34",
+   "style": "12px|600|rgb(216, 235, 233)|rgb(3, 55, 55)|rgb(216, 235, 233)|8px 12px|0px"
+  },
+  {
+   "d": 5,
+   "tag": "tbody",
+   "box": "17,171,1022,238",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,171,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Ops Team (5)",
+   "box": "17,171,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Group chat, 3 members",
+   "box": "181,171,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "4",
+   "box": "388,171,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "435,171,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Slack",
+   "box": "493,171,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "–",
+   "box": "670,171,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:02 am",
+   "box": "848,171,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,205,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Alice Nguyen",
+   "box": "17,205,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Person",
+   "box": "181,205,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "2",
+   "box": "388,205,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "0",
+   "box": "435,205,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "LinkedIn",
+   "box": "493,205,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "–",
+   "box": "670,205,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:09 am",
+   "box": "848,205,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,239,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "ChatGPT",
+   "box": "17,239,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "AI assistant",
+   "box": "181,239,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "388,239,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "435,239,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "ChatGPT",
+   "box": "493,239,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "–",
+   "box": "670,239,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:05 am",
+   "box": "848,239,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,273,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Bob Smith",
+   "box": "17,273,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Person",
+   "box": "181,273,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "388,273,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "435,273,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Microsoft Teams",
+   "box": "493,273,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "–",
+   "box": "670,273,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:03 am",
+   "box": "848,273,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,307,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Carol King",
+   "box": "17,307,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Person",
+   "box": "181,307,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "2",
+   "box": "388,307,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "0",
+   "box": "435,307,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Slack",
+   "box": "493,307,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Ops Team (5)",
+   "box": "670,307,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:00 am",
+   "box": "848,307,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,341,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Priya Shah",
+   "box": "17,341,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Person",
+   "box": "181,341,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "388,341,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "0",
+   "box": "435,341,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Slack",
+   "box": "493,341,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Ops Team (5)",
+   "box": "670,341,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:01 am",
+   "box": "848,341,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "tr",
+   "box": "17,375,1022,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "th",
+   "text": "Dan Wu",
+   "box": "17,375,164,34",
+   "style": "13px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Person",
+   "box": "181,375,208,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "1",
+   "box": "388,375,46,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "0",
+   "box": "435,375,58,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Slack",
+   "box": "493,375,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Ops Team (5)",
+   "box": "670,375,177,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 7,
+   "tag": "td",
+   "text": "Fri, 20 Nov, 10:01 am",
+   "box": "848,375,191,34",
+   "style": "13px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|8px 12px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "cls": "net-note",
+   "text": "1 post or comment is only in the list.",
+   "box": "16,414,638,20",
+   "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "p",
+   "id": "netHelp",
+   "cls": "sr-only",
+   "text": "Arrow keys move between people, assistants and groups; Page Up and Page Down step through all of them. Enter opens the details, Escape closes them. Shift and an arrow key moves the one you are on. Plus and minus zoom, 0 fits everything. The Table button shows the same as a table.",
+   "box": "15,433,1,1",
+   "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  }
+ ],
+ "needs": []
+}

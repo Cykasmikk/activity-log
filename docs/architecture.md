@@ -25,7 +25,7 @@ last code is at git tag `archive/multi-flavour`); the seams that let a flavour c
 
 ```mermaid
 flowchart TB
-  subgraph UI["viewer/ (the only UI): index.html, app.js, style.css"]
+  subgraph UI["viewer/ (the only UI): index.html, app.js, network.js, style.css"]
     APP["app.js<br/>reads status.features, never the flavour name<br/>data-needs + can() hide what the flavour lacks"]
   end
 
@@ -75,7 +75,8 @@ Rules that keep this true (enforced by the build and the UI regression suite):
 | Rule | Enforced by |
 |---|---|
 | All UI in `viewer/`; `web/` holds only its allow-listed server files | `WEB_ALLOWED` / `WEB_MODULES` in `build/build.mjs` (in sync with `web/Dockerfile` and `.dockerignore`) |
-| `app.js` never compares the flavour by name | build check |
+| `app.js` and `network.js` never compare the flavour by name | build check |
+| `network.js` builds its elements itself (no HTML strings), uses nothing random and loads nothing | build check |
 | Every `/api/...` route `app.js` calls is answered by `event-api.mjs` (AI routes by `ai-service.mjs`) | build check |
 | Shared modules stay browser-safe | build check |
 | Every screen and dialog keeps its DOM, styles and pixels | `test/ui/web-regression.mjs` vs `test/baselines/web/` |
@@ -573,7 +574,7 @@ flowchart LR
   SOC --> ST
   AG --> ST
   ST --> VIEW["GET /api/engagement?type=person|ai_agent<br/>direction, in/out counts, threads"]
-  VIEW --> UI["viewer: Engagement view<br/>in/out glyphs · Agent plate · All / People / AI assistants"]
+  VIEW --> UI["viewer: Engagement view<br/>in/out glyphs · Agent plate · All / People / AI assistants<br/>as a list, or a network map and table (network.js)"]
 ```
 
 Related: [web/README.md](../web/README.md) (settings, running it, the training admin API),

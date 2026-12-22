@@ -8,14 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.4.0] - 2026-12-22
 
-A time ruler for the Timeline, a quick check of the AI-suggested training labels, and a hardening pass over security,
-blocking work and race conditions. Still zero runtime npm dependencies and zero public egress; no new settings.
+A time ruler for the Timeline, Engagement as a network map, a quick check of the AI-suggested training labels, and a
+hardening pass over security, blocking work and race conditions. Still zero runtime npm dependencies and zero public egress; no new settings.
 
 ### Added
 
 - **Time ruler** above the Timeline: clock times marked automatically (right across midnight and daylight-saving
   changes), a lane per kind of activity, a playhead that follows scrolling, click / drag / keyboard seeking, zoom and
   Fit. Nobody adds or stores markers; it empties with the Timeline.
+- **Network** in Engagement (switch **List | Network**): You in the middle, the people, AI assistants and group chats of
+  the open session around you, with what came in and went out. Details with **Show in list**, drag, zoom, fold a group,
+  full keyboard control, and the same as a **Table**. While recording, new people appear without moving the others. At
+  most 150 are drawn, busiest first; the table has everybody. Drawn by `viewer/network.js`, an adapted copy of the
+  owner's Patina design system component.
 - **Label check** in the Training data view: the AI's suggested task and its parts, with **Looks good**, **Edit** and
   **Next unchecked**; a Labels column, filter and count. `PUT /api/admin/training/trajectories/<ts-id>/labels`
   (version-checked: 409 when it changed meanwhile; redacted; audited without text) and `checked=yes|no` on list,

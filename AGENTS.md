@@ -21,7 +21,7 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 ## 2. Hard rules (MUST / MUST NOT)
 
 ### One UI, one feature list (from PARITY.md — `node build/build.mjs` enforces most of it)
-1. **One UI.** All UI lives in `viewer/` (`index.html`, `app.js`, `style.css`). MUST NOT add UI files to `web/`
+1. **One UI.** All UI lives in `viewer/` (`index.html`, `app.js`, `network.js`, `style.css`). MUST NOT add UI files to `web/`
    (the build fails: `WEB_ALLOWED` in `build/build.mjs`; git-ignored local files such as `web/.env` don't count).
    New non-UI files in `web/` must be added to `WEB_MODULES` in `build/build.mjs`, the `COPY` line in
    `web/Dockerfile` **and** `.dockerignore` (`!web/<file>`); the build checks the three stay in sync.
@@ -44,6 +44,8 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 8. **Zero runtime npm dependencies.** Pure Node.js 22 ESM, built-ins only (`node:crypto`, `node:sqlite`,
    `node:http`, ...). `package.json` may only have `devDependencies` (the test driver `playwright-core`).
    MUST NOT add `dependencies`, bundlers, transpilers or vendored libraries (except the existing `vendor/jpeg-js`).
+   Owner-approved exception: adapted copies of components of the owner's own Patina design system may live in `viewer/`
+   (today only `viewer/network.js`), each with its source and version in its header comment. No other library.
 9. `ai-client.mjs`, `ai-service.mjs`, `event-api.mjs`, `engage.mjs`, `ask-agent.mjs`, `actions.mjs`,
    `session-format.mjs`, `features.mjs` stay loadable outside Node (a future browser extension reuses them):
    no `node:` imports, no `process`, no `Buffer` there (the build checks). `ai-client.mjs` has no imports at all.
@@ -147,6 +149,7 @@ Enterprise deployment = the web container on OpenShift (restricted-v2 SCC) or VK
 
 ```
 viewer/                 the UI                            features.mjs     capabilities + flavour wording (TEXT)
+viewer/network.js       the network map of Engagement (adapted from the owner's Patina design system; no HTML strings, no randomness)
 event-api.mjs           the /api (shared module)          ai-service.mjs   AI routes (shared module)
 ai-client.mjs           OpenAI-compatible client (retry, trace headers, egress validateUrl)
 session-format.mjs      session file format               crop.mjs         profile-picture crops (vendor/jpeg-js)
@@ -168,6 +171,7 @@ test/baselines/web/     UI regression baselines (DOM, styles, pixels; regenerate
 test/lib/               browser launcher, mock IdP (mock-idp.mjs), mock S3 (mock-s3.mjs), image diff, fake AI
 test/unit/two-sided.mjs two-sided capture: received + seen, dedupe/joins, verbatim, format, Ask AI, two-way engagements
 test/ui/two-sided.mjs   two-sided Timeline + Engagement UI: click-through, keyboard, contrast, 390 px
+test/ui/network.mjs     Engagement as a network: map = list = table, details, drag, fold, zoom, keyboard, hostile names, live, 390 px touch, 200 people
 test/ui/time-ruler.mjs  the Timeline's time ruler: clock ticks (DST), seeking, zoom, keyboard, live, reset, 20,000 events, 390 px
 test/ui/ai-progress.mjs AI progress on the pages that wait for it: spinner, pictures left, caught up, unreachable, after Stop
 test/ui/timeline-reset.mjs  Timeline flush: session deleted (here / elsewhere), new recording, late answers dropped
@@ -197,6 +201,7 @@ node test/ui/segregation.mjs                  # Alice/Bob/Charlie sharing in a r
 node test/ui/training-admin.mjs               # Training data view: access, export download, purges, live, keyboard, contrast
 node test/ui/timeline-reset.mjs               # Timeline flush on delete (here / other tab) and new recording (needs Chromium)
 node test/ui/two-sided.mjs                    # two-sided Timeline + Engagement: controls, keyboard, contrast, 390 px (needs Chromium)
+node test/ui/network.mjs                      # Engagement network: truth vs list, keyboard, pointer, hostile names, live, states, ten themes, 390 px, size (needs Chromium)
 node test/ui/time-ruler.mjs                   # time ruler: ticks, DST, seeking, zoom, keyboard, live, reset, 20,000 events, contrast, 390 px (needs Chromium)
 node test/ui/ai-progress.mjs                  # what the pages say while the AI works: recording, caught up, unreachable, after Stop (needs Chromium)
 kustomize build deploy/k8s/overlays/east   > /dev/null

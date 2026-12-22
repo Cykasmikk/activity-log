@@ -300,6 +300,7 @@ function clearAppFilter() { S.app = null; localStorage.removeItem('sp.app'); }
 function flushViews({ actions = true, reload = true } = {}) {
   if (actions) { S.actions = null; S.jumpTo = null; S.openDetails.clear(); actionsReq++; if (S.view === 'actions') renderActions(); }
   EG.data = null; EG.id = null; EG.pick = null; EG.said = null; EG.sig = null; EG.type = ''; EG.req++;   // another session: All again
+  netClear();
   if (S.view === 'engagement' || S.view === 'summary') { renderEngagement(); renderSummary(); if (reload) loadEngagement(); }
 }
 // Live shows the recording going on, from its start (Load earlier activity reaches back); with none, the last hour.
@@ -2039,6 +2040,7 @@ function setView(v, { load = true } = {}) {
   $('#actionsView').hidden = v !== 'actions';
   $('#sessionsView').hidden = v !== 'sessions';
   $('#engageView').hidden = v !== 'engagement';
+  if (v !== 'engagement') NET.map?.rest();
   $('#summaryView').hidden = v !== 'summary';
   $('#main').classList.toggle('view-training', v === 'training');
   if ($('#trainingView')) $('#trainingView').hidden = v !== 'training';
@@ -2875,7 +2877,7 @@ function renderCapabilities() {
 // ------------------------------------------------------------------ Engagement + AI summary
 // Both read /api/engagement for one session: the one open (first, if several), else the one
 // recording, else the newest. Everything in them is found by the AI, so it's marked as such.
-const EG = { data: null, id: null, req: 0, pick: null, sig: null, type: '' };   // type: the All / People / AI assistants filter ('' | person | ai_agent)
+const EG = { data: null, id: null, req: 0, pick: null, sig: null, type: '', cards: new Map() };   // type: the All / People / AI assistants filter ('' | person | ai_agent)
 const KIND_LABEL = { message_sent: 'Message', post: 'Post', comment: 'Comment', reply: 'Reply', reaction: 'Reaction', follow: 'Followed',
   connect: 'Connection request', profile_view: 'Viewed profile', message_received: 'Received message', reply_received: 'Replied to you',
   comment_received: 'Commented on your post', mention: 'Mentioned you', reaction_received: 'Reacted to your post' };
@@ -3032,6 +3034,8 @@ function groupCard(d, g) {
 function renderEngagement() {
   if (S.view !== 'engagement') return;
   const d = EG.data, body = $('#engBody');
+  const at = [...EG.cards].find(([, c]) => c === document.activeElement)?.[0];       // focus came to this card from the network
+  EG.cards.clear(); syncEngMode();
   $('#engBuild').hidden = true; $('#engCount').textContent = '';
   body.setAttribute('aria-busy', String(!d));
   if (!d) { body.replaceChildren(...skeletons(3)); return; }
@@ -3059,7 +3063,8 @@ function renderEngagement() {
       : engNotice('Not built yet', ro ? 'This shared session has no engagements built yet.' : 'This session was recorded or imported before engagements existed, or the AI hasn’t looked at it yet.', ro ? '' : d.ai ? buildBtn() : settingsBtn()));
     return;
   }
-  const sugg = [];
+  if (NET.mode === 'network') { renderNetwork(d, { people, agents, posts, groups }); return; }
+  const sugg = [], card = (id, el) => { EG.cards.set(id, el); return el; };      // (the network's “Show in list” goes to one)
   if (!ro) for (const p of people) for (const m of p.suggested_matches ?? []) {
     const q = people.find((x) => x.id === m.person);
     if (q) sugg.push(h('div', { class: 'suggestion' }, avatarEl(p.name, p.identities.find((i) => i.avatar)?.avatar, { sm: true }), avatarEl(q.name, q.identities.find((i) => i.avatar)?.avatar, { sm: true }),
@@ -3072,19 +3077,23 @@ function renderEngagement() {
   for (const e of posts) { if (!byPlat.has(e.platform)) byPlat.set(e.platform, []); byPlat.get(e.platform).push(e); }
   body.replaceChildren(
     roNotice(d),
-    d.building?.error ? h('p', { class: 'sum-meta' }, `The AI couldn’t finish: ${d.building.error}`)
-      : d.building ? h('p', { class: 'proc-inline' }, h('span', { class: 'spin-ring', 'aria-hidden': 'true' }),
-        d.building.waiting ? 'Reading the final screenshots of this session — more engagements will appear once its actions are saved.'
-          : 'Building engagements and the AI summary from the whole session — new people and posts appear here automatically.') : '',
+    engProgress(d),
     sugg.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Suggested matches'), h('div', { class: 'eng-people' }, ...sugg)) : '',
     people.length ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'People'),
-      h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p, ro)))) : '',
+      h('div', { class: 'eng-people' }, ...[...people].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => card(`p|${p.id}`, personCard(d, p, ro))))) : '',
     agents.length ? h('section', { class: 'eng-sec', 'aria-label': 'AI assistants' }, h('span', { class: 'label' }, 'AI assistants'),
-      h('div', { class: 'eng-people' }, ...[...agents].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => personCard(d, p, ro)))) : '',
+      h('div', { class: 'eng-people' }, ...[...agents].sort((a, b) => (lastEng(d, b) < lastEng(d, a) ? -1 : 1)).map((p) => card(`p|${p.id}`, personCard(d, p, ro))))) : '',
     groups.length ? h('section', { class: 'eng-sec', 'aria-label': 'Group chats' }, h('span', { class: 'label' }, 'Group chats'),
-      h('div', { class: 'eng-people' }, ...groups.map((g) => groupCard(d, g)))) : '',
+      h('div', { class: 'eng-people' }, ...groups.map((g) => card(`g|${g.key}`, groupCard(d, g))))) : '',
     byPlat.size ? h('section', { class: 'eng-sec' }, h('span', { class: 'label' }, 'Your posts and comments'),
       ...[...byPlat].map(([pl, list]) => h('article', { class: 'person' }, h('div', { class: 'person-name' }, platName(d, pl)), h('ol', { class: 'eng-list' }, ...list.map((e) => engRow(d, e, false)))))) : '');
+  const kept = EG.cards.get(at); if (kept) { kept.tabIndex = -1; kept.classList.add('is-target'); kept.focus({ preventScroll: true }); }
+}
+function engProgress(d) {
+  if (d.building?.error) return h('p', { class: 'sum-meta' }, `The AI couldn’t finish: ${d.building.error}`);
+  return d.building ? h('p', { class: 'proc-inline' }, h('span', { class: 'spin-ring', 'aria-hidden': 'true' }),
+    d.building.waiting ? 'Reading the final screenshots of this session — more engagements will appear once its actions are saved.'
+      : 'Building engagements and the AI summary from the whole session — new people and posts appear here automatically.') : '';
 }
 // All / People / AI assistants: shown once the session has an AI assistant (or a filter is on); kept while the view refreshes
 function syncEngType(d) {
@@ -3099,14 +3108,176 @@ function setEngType(t) {
   renderEngagement(); loadEngagement();
 }
 $('#engType').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (b) setEngType(b.dataset.type); });
-$('#engType').addEventListener('keydown', (e) => {         // arrow keys move along the choices (and choose), like a segmented control
+// arrow keys move along the choices (and choose), like a segmented control
+const segKeys = (seg, choose) => seg.addEventListener('keydown', (e) => {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-  const bs = [...$('#engType').querySelectorAll('[data-type]')], i = bs.indexOf(document.activeElement);
+  const bs = [...seg.querySelectorAll('.seg-btn')], i = bs.indexOf(document.activeElement);
   if (i < 0) return;
   e.preventDefault();
   const j = e.key === 'Home' ? 0 : e.key === 'End' ? bs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + bs.length) % bs.length;
-  bs[j].focus(); setEngType(bs[j].dataset.type);
+  bs[j].focus(); choose(bs[j]);
 });
+segKeys($('#engType'), (b) => setEngType(b.dataset.type));
+// ---- Engagement as a network (viewer/network.js draws it): this session only, from the same answer as the list. You in
+// the middle, a line to everyone you dealt with directly, each group chat with the members seen in it.
+const NET = { mode: stored('sp.engView', ['list', 'network']) || 'list', as: 'map', map: null, el: null, id: null, type: null, model: null, top: '', said: '', rows: null };
+const NET_MAX = 150;                                       // drawn at once, busiest first; the table always has everybody
+const NET_KIND = { you: 'The middle of the map', person: 'Person', agent: 'AI assistant', group: 'Group chat' };
+const netKind = (n) => (n.seenOnly ? 'Person seen in a group chat' : NET_KIND[n.kind]);
+const netName = (s) => String(s ?? '').slice(0, 160).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim() || 'Unknown';   // (a direction override would turn the words after it round)
+const netLast = (t) => (t ? `${shortDay(t)}, ${fmtTime(t)}` : '–');
+function syncEngMode() { for (const b of $('#engMode').querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === NET.mode)); }
+function setEngMode(m) {
+  if (!['list', 'network'].includes(m) || m === NET.mode) return;
+  NET.mode = m; try { localStorage.setItem('sp.engView', m); } catch {}
+  NET.map?.rest();
+  renderEngagement();
+}
+$('#engMode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setEngMode(b.dataset.mode); });
+segKeys($('#engMode'), (b) => setEngMode(b.dataset.mode));
+// Another session, a deleted one or a new recording: nothing of the old map may stay
+function netClear() { NET.map?.destroy(); NET.el?.remove(); NET.map = NET.el = NET.id = NET.type = NET.model = NET.rows = null; NET.top = ''; }
+
+function netModel(d, { people, agents, groups }) {
+  const all = new Map(), links = new Map();
+  const node = (id, kind, name, more = {}) => { const n = { id, kind, name: netName(name), in: 0, out: 0, last: '', plats: new Set(), groups: [], members: 0, ...more }; all.set(id, n); return n; };
+  const link = (a, b) => { const k = `${a.id}\n${b.id}`; if (!links.has(k)) links.set(k, { a: a.id, b: b.id, in: 0, out: 0 }); return links.get(k); };
+  const count = (n, e) => { n[dirOf(e)]++; if (e.time > n.last) n.last = e.time; n.plats.add(e.platform); };
+  const mine = !d.access || d.access === 'owner', you = node('you', 'you', mine ? 'You' : d.owner_name || 'The owner');
+  for (const p of [...people, ...agents]) {
+    const n = node(`p|${p.id}`, isAgent(p) ? 'agent' : 'person', p.name, { list: `p|${p.id}`, initials: initials(p.name) });
+    const a = p.identities.find((i) => i.avatar)?.avatar;
+    if (a) n.picture = `data:image/jpeg;base64,${a.jpeg_base64}`;
+    for (const i of p.identities) n.plats.add(i.platform);
+  }
+  for (const g of groups) node(`g|${g.key}`, 'group', g.name, { list: `g|${g.key}` });
+  for (const e of d.engagements) {
+    const group = isGroupChat(e) ? all.get(`g|${e.platform}|${groupKey(e.group || e.thread || 'Group chat')}`) : null, p = e.person ? all.get(`p|${e.person}`) : null;
+    if (group || p) count(you, e);
+    if (group) { count(group, e); link(you, group)[dirOf(e)]++; }
+    if (p) { count(p, e); link(group ?? you, p)[dirOf(e)]++; }
+  }
+  // Who a member is: a person with that name on the group's platform, else the one person with that name (as the server
+  // joins people). Two people of one name, kept apart by the analyst: not guessed, the member stays a name.
+  const named = new Map(), add = (k, p) => { if (!named.has(k)) named.set(k, new Set()); named.get(k).add(p.id); };
+  for (const p of people) { add(groupKey(p.name), p); for (const i of p.identities) add(`${i.platform}|${groupKey(i.display_name)}`, p); }
+  const only = (k) => { const s = named.get(k); return s?.size === 1 ? all.get(`p|${[...s][0]}`) : null; };
+  for (const g of groups) {
+    const group = all.get(`g|${g.key}`);
+    for (const m of g.participants) {
+      const key = groupKey(m), p = only(`${g.platform}|${key}`) ?? only(key) ?? all.get(`m|${key}`) ?? node(`m|${key}`, 'person', m, { seenOnly: true, list: group.list });
+      link(group, p);
+      if (p.seenOnly) { p.plats.add(g.platform); if (group.last > p.last) p.last = group.last; }
+    }
+  }
+  for (const n of all.values()) if (n.kind === 'person' && !n.seenOnly) { const k = `m|${groupKey(n.name)}`; if (!all.has(k)) n.was = k; }   // (seen first, met later: one place on the map)
+  for (const l of links.values()) if (l.a !== 'you') { const g = all.get(l.a); g.members++; all.get(l.b).groups.push(g.name); }
+  for (const n of all.values()) {
+    n.total = n.in + n.out; n.apps = [...new Set([...n.plats].map((k) => netName(platName(d, k))))];
+    if (n.kind !== 'you' && n.kind !== 'group' && !n.groups.length && !links.has(`you\n${n.id}`)) link(you, n);    // found, but nothing counted yet
+    const io = `${n.in} in, ${n.out} out`, one = n.apps.length === 1 && groupKey(n.apps[0]) === groupKey(n.name);
+    n.sub = n.seenOnly || (n.kind === 'you' && mine) ? [] : [...(one || n.kind === 'you' ? [] : [n.apps.join(', ')]), `${n.in} in · ${n.out} out`];
+    n.aria = [n.name, n.kind === 'you' ? 'the middle of the map' : n.kind === 'agent' ? 'AI assistant' : netKind(n).toLowerCase(), n.seenOnly ? '' : io, n.apps.join(', '),
+      n.kind === 'group' ? plural(n.members, 'member') : n.groups.length ? `in ${n.groups.slice(0, 3).join(', ')}${n.groups.length > 3 ? ` and ${n.groups.length - 3} more` : ''}` : ''].filter(Boolean).join(', ');
+  }
+  if (mine) you.initials = 'You'; else you.initials = initials(you.name);
+  const rest = [...all.values()].filter((n) => n !== you).sort((a, b) => b.total - a.total || (b.kind === 'group') - (a.kind === 'group') || (a.last < b.last ? 1 : a.last > b.last ? -1 : 0) || (a.id < b.id ? -1 : 1));
+  // the busiest that fit, each with something to hang on: a member brings its group along
+  const drawn = new Set([you]), from = new Map();
+  for (const l of links.values()) { if (!from.has(l.b)) from.set(l.b, []); from.get(l.b).push(all.get(l.a)); }
+  for (const n of rest) {
+    if (drawn.size > NET_MAX) break;
+    if (drawn.has(n)) continue;
+    const by = from.get(n.id) ?? [];
+    if (!by.some((a) => drawn.has(a))) { if (drawn.size + 2 > NET_MAX + 1 || !by.length) continue; drawn.add(by[0]); }
+    drawn.add(n);
+  }
+  return { rest, nodes: [you, ...rest.filter((n) => drawn.has(n))], links: [...links.values()].filter((l) => drawn.has(all.get(l.a)) && drawn.has(all.get(l.b))) };
+}
+
+function netBuild() {
+  const btn = (id, ic, label, key, go) => h('button', { class: 'icon-btn', id, type: 'button', 'aria-label': label, title: `${label} (${key})`, onclick: go }, icon(ic));
+  const as = h('div', { class: 'seg net-as', role: 'group', 'aria-label': 'Show the network as' },
+    ...[['map', 'Map'], ['table', 'Table']].map(([k, t]) => h('button', { class: 'seg-btn', type: 'button', 'data-as': k, onclick: () => netAs(k) }, t)));
+  segKeys(as, (b) => netAs(b.dataset.as));
+  const zoom = h('div', { class: 'net-zoom', role: 'group', 'aria-label': 'Zoom' }, btn('netOut', 'minus', 'Zoom out', '−', () => NET.map.zoom(1 / 1.3)), btn('netIn', 'plus', 'Zoom in', '+', () => NET.map.zoom(1.3)),
+    h('button', { class: 'net-fit', id: 'netFit', type: 'button', 'aria-label': 'Fit the whole network', title: 'Fit the whole network (0)', onclick: () => NET.map.fit() }, 'Fit'));
+  const row = (k) => h('div', { 'data-fact': k }, h('dt', {}, k), h('dd', {}));
+  const card = h('div', { class: 'net-card', id: 'netCard', role: 'group', 'aria-labelledby': 'netCardName', hidden: true },
+    h('div', { class: 'net-card-head' }, h('div', {}, h('span', { class: 'net-card-name', id: 'netCardName' }), h('span', { class: 'net-card-kind' })),
+      h('button', { class: 'icon-btn', type: 'button', 'data-act': 'close', 'aria-label': 'Close details', title: 'Close (Esc)', onclick: () => NET.map.close({ back: true }) }, icon('x'))),
+    h('dl', {}, ...['In', 'Out', 'Apps', 'Group chats', 'Members', 'Last'].map(row)),
+    h('div', { class: 'net-card-acts' }, h('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'list', onclick: () => netToList(NET.map.card()) }, 'Show in list'),
+      h('button', { class: 'btn btn-sm', type: 'button', 'data-act': 'fold', onclick: () => NET.map.fold(NET.map.card()) })));
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const view = h('div', { class: 'net-view' }), key = (kind, words, seen) => h('span', {}, PatinaNetwork.mark(kind, seen), words);
+  NET.el = h('div', { class: 'net' },
+    h('div', { class: 'net-bar' }, as, zoom), view,
+    h('div', { class: 'net-table-wrap', role: 'region', tabindex: '0', 'aria-label': 'The network as a table', hidden: true }),
+    h('p', { class: 'net-key' }, key('person', 'Person'), key('person', 'Seen in a group chat', true), key('agent', 'AI assistant'), key('group', 'Group chat'),
+      h('span', {}, 'Arrow towards You or a group: came in. Arrow away: went out. Thicker line: more.')),
+    h('p', { class: 'net-note' }),
+    h('p', { class: 'sr-only', id: 'netHelp' }, 'Arrow keys move between people, assistants and groups; Page Up and Page Down step through all of them. Enter opens the details, Escape closes them. Shift and an arrow key moves the one you are on. Plus and minus zoom, 0 fits everything. The Table button shows the same as a table.'));
+  NET.el.dataset.hint = touch ? 'Tap someone for details, then drag to move them. Two fingers zoom.' : 'Drag to move someone. Ctrl + wheel zooms.';
+  NET.map = PatinaNetwork(view, { label: 'Network map of this session', describedBy: 'netHelp', card, fill: netFill, say: announce });
+  view.append(card);
+}
+const setText = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+const setHidden = (e, v) => { if (e.hidden !== v) e.hidden = v; };
+function netFill(n) {
+  const c = $('#netCard') ?? NET.el.querySelector('.net-card'), f = NET.map.foldable(n.id), mem = n.kind === 'group' ? NET.model.links.filter((l) => l.a === n.id).map((l) => NET.model.nodes.find((x) => x.id === l.b).name) : [];
+  setText(c.querySelector('.net-card-name'), n.name); setText(c.querySelector('.net-card-kind'), netKind(n));
+  const facts = { In: n.seenOnly ? '' : String(n.in), Out: n.seenOnly ? '' : String(n.out), Apps: n.apps.join(', '), 'Group chats': n.groups.join(', '), Last: netLast(n.last),
+    Members: mem.length ? `${n.members}: ${mem.slice(0, 8).join(', ')}${n.members > 8 ? ` and ${n.members - Math.min(8, mem.length)} more` : ''}` : n.kind === 'group' && n.members ? String(n.members) : '' };
+  for (const r of c.querySelectorAll('[data-fact]')) { const v = facts[r.dataset.fact]; setHidden(r, !v); setText(r.querySelector('dd'), v); }
+  setHidden(c.querySelector('[data-act="list"]'), n.kind === 'you');
+  const b = c.querySelector('[data-act="fold"]'); setHidden(b, !f.n); setText(b, `${f.folded ? 'Show' : 'Fold'} ${plural(f.n, 'member')}`);
+}
+function netAs(k) { if (NET.as === k) return; NET.as = k; NET.map.rest(); netShow(); }
+function netShow() {
+  const el = NET.el, table = NET.as === 'table', m = NET.model;
+  for (const b of el.querySelectorAll('[data-as]')) { const v = String(b.dataset.as === NET.as); if (b.getAttribute('aria-pressed') !== v) b.setAttribute('aria-pressed', v); }
+  for (const q of ['.net-view', '.net-zoom', '.net-key']) setHidden(el.querySelector(q), table);
+  const wrap = el.querySelector('.net-table-wrap'), note = el.querySelector('.net-note'); setHidden(wrap, !table);
+  setText(note, `${NET.said} ${table ? '' : el.dataset.hint}`.trim()); setHidden(note, !note.textContent);
+  if (!table) { NET.map.update(m); return; }
+  const rows = m.rest.map((n) => [n.name, n.kind === 'group' ? `Group chat, ${plural(n.members, 'member')}` : netKind(n), String(n.in), String(n.out), n.apps.join(', '), n.groups.join(', ') || '–', netLast(n.last)]);
+  const sig = JSON.stringify(rows); if (NET.rows === sig) return;      // nothing new: a text selection and the scroll place stay
+  NET.rows = sig;
+  const th = (t) => h('th', { scope: 'col' }, t);
+  wrap.replaceChildren(h('table', { class: 'net-table' }, h('caption', { class: 'sr-only' }, 'Everyone in this session\'s network, busiest first'),
+    h('thead', {}, h('tr', {}, ...['Name', 'Kind', 'In', 'Out', 'Apps', 'Group chats', 'Last'].map(th))),
+    h('tbody', {}, ...rows.map(([name, ...more]) => h('tr', {}, h('th', { scope: 'row' }, name), ...more.map((t) => h('td', {}, t)))))));
+}
+function renderNetwork(d, { people, agents, posts, groups }) {
+  const body = $('#engBody');
+  if (NET.id !== EG.id) netClear();
+  if (!people.length && !agents.length && !groups.length) {
+    body.replaceChildren(roNotice(d), engProgress(d), engNotice('Nobody to draw yet', 'This session has only posts and comments so far. The list shows them.', h('button', { class: 'btn', type: 'button', onclick: () => { setEngMode('list'); $('#engMode [data-mode="list"]').focus(); } }, 'Show the list')));
+    NET.top = null;
+    return;
+  }
+  NET.id = EG.id; NET.model = netModel(d, { people, agents, groups });
+  if (!NET.el) netBuild();
+  // the notices above change now and then; the map under them stays the same element, so focus and places survive
+  const top = [roNotice(d), engProgress(d)].filter(Boolean), said = top.map((x) => x.className + x.textContent).join('\n');
+  if (NET.el.parentNode !== body || NET.top !== said) {
+    if (NET.el.parentNode !== body) body.replaceChildren(NET.el); else while (body.firstChild !== NET.el) body.firstChild.remove();
+    body.prepend(...top); NET.top = said;
+  }
+  const m = NET.model, left = m.rest.length - (m.nodes.length - 1), sugg = d.access === 'shared' ? 0 : people.reduce((n, p) => n + (p.suggested_matches ?? []).filter((x) => people.some((q) => q.id === x.person)).length, 0);
+  NET.said = [left ? `The ${m.nodes.length - 1} busiest are drawn; the other ${left.toLocaleString()} are only in the table.` : '',
+    posts.length ? `${posts.length} ${posts.length === 1 ? 'post or comment is' : 'posts and comments are'} only in the list.` : '', sugg ? `${plural(sugg, 'suggested match').replace('matchs', 'matches')} to check in the list.` : ''].filter(Boolean).join(' ');
+  netShow();
+  if (NET.type !== d.type) { if (NET.type != null) NET.map.refit(); NET.type = d.type; }
+}
+// from the details to that person's or group's full card in the list (someone only seen in a group: the group's)
+function netToList(id) {
+  const to = NET.model.nodes.find((n) => n.id === id)?.list;
+  NET.map.close(); setEngMode('list');
+  const c = EG.cards.get(to); if (!c) return;
+  c.tabIndex = -1; c.classList.add('is-target'); c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'center' });
+}
 const lastEng = (d, p) => d.engagements.filter((e) => e.person === p.id).at(-1)?.time ?? '';
 function renderSummary() {
   if (S.view !== 'summary') return;

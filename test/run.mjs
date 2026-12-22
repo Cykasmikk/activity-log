@@ -89,6 +89,7 @@ if (!only || only === 'browser') {
   await suite('ui: day-to-day journeys (reload, delete, rename, round trip, AI, jump)', 'test/ui/day-to-day.mjs', []);
   await suite('ui: Timeline flush (delete here / elsewhere / open session, new recording, late answers ignored)', 'test/ui/timeline-reset.mjs', []);
   await suite('ui: two-sided capture (received people/groups/AI/system/terminal, seen, two-way engagements, filter, keyboard, contrast, 390 px)', 'test/ui/two-sided.mjs', []);
+  await suite('ui: engagement network (switch, map = list = table, details, drag, fold, zoom, keyboard, hostile names, live, states, contrast, 390 px touch, 200 people)', 'test/ui/network.mjs', [path.join(OUT, 'shots')]);
   await suite('ui: time ruler (clock ticks, day + DST change, seeking, scroll sync, zoom, keyboard, live, reset, 20,000 events, contrast, 390 px touch)', 'test/ui/time-ruler.mjs', [path.join(OUT, 'shots')]);
   await suite('ui: AI progress (reading while recording, pictures left, caught up, unreachable, after Stop, contrast, 390 px)', 'test/ui/ai-progress.mjs', [path.join(OUT, 'shots')]);
   await suite('ui: multi-user segregation & Ping security-group sharing', 'test/ui/segregation.mjs', []);

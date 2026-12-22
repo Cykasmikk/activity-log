@@ -1,0 +1,836 @@
+{
+ "format": "activity-log-session",
+ "version": 2,
+ "name": "Network fixture",
+ "started_at": "2026-11-24T22:00:00.000Z",
+ "ended_at": "2026-11-24T22:37:00.000Z",
+ "scope": "all apps",
+ "typing": true,
+ "actions": [
+  {
+   "time": "2026-11-24T22:01:10.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:02:20.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:03:30.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Payments Ops"
+  },
+  {
+   "time": "2026-11-24T22:04:40.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Payments Ops"
+  },
+  {
+   "time": "2026-11-24T22:05:50.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Payments Ops"
+  },
+  {
+   "time": "2026-11-24T22:07:00.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Payments Ops"
+  },
+  {
+   "time": "2026-11-24T22:08:10.000Z",
+   "app": "Gemini.google.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:09:20.000Z",
+   "app": "Gemini.google.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:10:30.000Z",
+   "app": "Gemini.google.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:11:40.000Z",
+   "app": "Gemini.google.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:12:50.000Z",
+   "app": "Chatgpt.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:14:00.000Z",
+   "app": "Chatgpt.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:15:10.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Payments Ops"
+  },
+  {
+   "time": "2026-11-24T22:16:20.000Z",
+   "app": "Slack",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Payments Ops"
+  },
+  {
+   "time": "2026-11-24T22:17:30.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:18:40.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:19:50.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:21:00.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:22:10.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:23:20.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:24:30.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:25:40.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Release Crew"
+  },
+  {
+   "time": "2026-11-24T22:26:50.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Release Crew"
+  },
+  {
+   "time": "2026-11-24T22:28:00.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Release Crew"
+  },
+  {
+   "time": "2026-11-24T22:29:10.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:30:20.000Z",
+   "app": "Teams",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:31:30.000Z",
+   "app": "Linkedin.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:32:40.000Z",
+   "app": "Linkedin.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:33:50.000Z",
+   "app": "Linkedin.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  },
+  {
+   "time": "2026-11-24T22:35:00.000Z",
+   "app": "Linkedin.com",
+   "action": "viewed",
+   "summary": "Viewed a conversation",
+   "target": "Conversation"
+  }
+ ],
+ "platforms": [
+  {
+   "key": "app:slack",
+   "name": "Slack",
+   "social": true,
+   "source": "ai"
+  },
+  {
+   "key": "app:teams",
+   "name": "Microsoft Teams",
+   "social": true,
+   "source": "ai"
+  },
+  {
+   "key": "linkedin.com",
+   "name": "LinkedIn",
+   "social": true,
+   "source": "ai"
+  },
+  {
+   "key": "gemini.google.com",
+   "name": "Gemini",
+   "social": false,
+   "source": "ai"
+  },
+  {
+   "key": "chatgpt.com",
+   "name": "ChatGPT",
+   "social": false,
+   "source": "ai"
+  }
+ ],
+ "people": [
+  {
+   "id": "n-mara",
+   "name": "Mara Quill",
+   "identities": [
+    {
+     "platform": "app:slack",
+     "display_name": "Mara Quill"
+    },
+    {
+     "platform": "app:teams",
+     "display_name": "Mara Quill"
+    }
+   ],
+   "merged_by": "name",
+   "suggested_matches": []
+  },
+  {
+   "id": "n-theo",
+   "name": "Theo Brandt",
+   "identities": [
+    {
+     "platform": "app:slack",
+     "display_name": "Theo Brandt"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "n-ines",
+   "name": "Ines Okafor",
+   "identities": [
+    {
+     "platform": "app:slack",
+     "display_name": "Ines Okafor"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "n-ravi",
+   "name": "Ravi Menon",
+   "identities": [
+    {
+     "platform": "app:teams",
+     "display_name": "Ravi Menon",
+     "avatar": {
+      "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSgBBwcHCggKEwoKEygaFhooKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKP/AABEIABgAGAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AMCvvT5o7i0+GPiC50xLvbaxOyFxbSuVl9gRjAJ9CRjPOOa8eed4WFTk1fmtvz/T0PQjltaUebT06nFTRSQyvFMjRyoxV0cYKkcEEdjXrRkpJNO6ZwNNOzLehXcen63p95MGaK3uI5nCDJIVgTj34rPEU3VpTprdpr70XSmoVIyfRo+mrTUrO70xNRt7mJrJkMnnbsKFHUknpjBznpg5r8+nRqQqeykve2sfWRqRlHnT0Pnbx3qltrPizUL6xLNbSMoRmXBYKirnHocZGecelfdZdQnh8NGnPdfq7nzGLqxq1pTjsdh8FdMsNR/tn+0LK1uvL8nZ58Svtz5mcZHHQflXl59XqUvZ+zk1e+zt2O3K6cJ8/Ok9v1PTv+Ea0L/oC6Z/4CR/4V899dxP/PyX3s9b6tR/kX3I4T4xaRpun+GbWWw0+ztpTeKpeGBUJGxzjIHTgflXsZHiKtXENVJtq3Vt9UefmVKnCknGKWvbyZ//2Q==",
+      "time": "2026-11-19T23:12:00.000Z",
+      "source": "ai"
+     }
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "n-lena",
+   "name": "Lena Duarte",
+   "identities": [
+    {
+     "platform": "app:teams",
+     "display_name": "Lena Duarte"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "n-otto",
+   "name": "Otto Lind",
+   "identities": [
+    {
+     "platform": "linkedin.com",
+     "display_name": "Otto Lind"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "n-yuki",
+   "name": "Yuki Arden",
+   "identities": [
+    {
+     "platform": "linkedin.com",
+     "display_name": "Yuki Arden"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": []
+  },
+  {
+   "id": "n-gem",
+   "name": "Gemini",
+   "identities": [
+    {
+     "platform": "gemini.google.com",
+     "display_name": "Gemini"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": [],
+   "type": "ai_agent"
+  },
+  {
+   "id": "n-gpt",
+   "name": "ChatGPT",
+   "identities": [
+    {
+     "platform": "chatgpt.com",
+     "display_name": "ChatGPT"
+    }
+   ],
+   "merged_by": null,
+   "suggested_matches": [],
+   "type": "ai_agent"
+  }
+ ],
+ "engagements": [
+  {
+   "id": "n1",
+   "time": "2026-11-24T22:01:10.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-mara",
+   "text": "Morning! Is the ledger job still failing?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n2",
+   "time": "2026-11-24T22:02:20.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-mara",
+   "text": "Looking at it now.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n3",
+   "time": "2026-11-24T22:03:30.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-theo",
+   "text": "Retries doubled since 21:40.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Payments Ops",
+   "thread": "Payments Ops",
+   "participants": [
+    "Mara Quill",
+    "Theo Brandt",
+    "Ines Okafor",
+    "Noor Haddad"
+   ]
+  },
+  {
+   "id": "n4",
+   "time": "2026-11-24T22:04:40.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-ines",
+   "text": "I can pause the queue if that helps.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Payments Ops",
+   "thread": "Payments Ops",
+   "participants": [
+    "Mara Quill",
+    "Theo Brandt",
+    "Ines Okafor",
+    "Noor Haddad"
+   ]
+  },
+  {
+   "id": "n5",
+   "time": "2026-11-24T22:05:50.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "text": "Please pause it, I will restart the worker.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Payments Ops",
+   "thread": "Payments Ops",
+   "participants": [
+    "Mara Quill",
+    "Theo Brandt",
+    "Ines Okafor",
+    "Noor Haddad"
+   ]
+  },
+  {
+   "id": "n6",
+   "time": "2026-11-24T22:07:00.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-theo",
+   "text": "Queue is paused.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Payments Ops",
+   "thread": "Payments Ops",
+   "participants": [
+    "Mara Quill",
+    "Theo Brandt",
+    "Ines Okafor",
+    "Noor Haddad"
+   ]
+  },
+  {
+   "id": "n7",
+   "time": "2026-11-24T22:08:10.000Z",
+   "platform": "gemini.google.com",
+   "platform_kind": "other",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-gem",
+   "text": "Why would a worker retry a job twice?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n8",
+   "time": "2026-11-24T22:09:20.000Z",
+   "platform": "gemini.google.com",
+   "platform_kind": "other",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-gem",
+   "text": "Usually the acknowledgement times out before the job finishes.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n9",
+   "time": "2026-11-24T22:10:30.000Z",
+   "platform": "gemini.google.com",
+   "platform_kind": "other",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-gem",
+   "text": "How do I raise that timeout safely?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n10",
+   "time": "2026-11-24T22:11:40.000Z",
+   "platform": "gemini.google.com",
+   "platform_kind": "other",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-gem",
+   "text": "Raise it above the slowest job, then watch the queue depth.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n11",
+   "time": "2026-11-24T22:12:50.000Z",
+   "platform": "chatgpt.com",
+   "platform_kind": "other",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-gpt",
+   "text": "Write a two line status update.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n12",
+   "time": "2026-11-24T22:14:00.000Z",
+   "platform": "chatgpt.com",
+   "platform_kind": "other",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-gpt",
+   "text": "Payments are delayed. A fix is being rolled out.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n13",
+   "time": "2026-11-24T22:15:10.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "text": "Timeout raised, restarting now.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Payments Ops",
+   "thread": "Payments Ops",
+   "participants": [
+    "Mara Quill",
+    "Theo Brandt",
+    "Ines Okafor",
+    "Noor Haddad"
+   ]
+  },
+  {
+   "id": "n14",
+   "time": "2026-11-24T22:16:20.000Z",
+   "platform": "app:slack",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-mara",
+   "text": "Thanks, I see payments clearing.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Payments Ops",
+   "thread": "Payments Ops",
+   "participants": [
+    "Mara Quill",
+    "Theo Brandt",
+    "Ines Okafor",
+    "Noor Haddad"
+   ]
+  },
+  {
+   "id": "n15",
+   "time": "2026-11-24T22:17:30.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-ravi",
+   "text": "Can you join the release call?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n16",
+   "time": "2026-11-24T22:18:40.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-ravi",
+   "text": "Yes, two minutes.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n17",
+   "time": "2026-11-24T22:19:50.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-ravi",
+   "text": "Great, link is in the invite.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n18",
+   "time": "2026-11-24T22:21:00.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-ravi",
+   "text": "I am in.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n19",
+   "time": "2026-11-24T22:22:10.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-ravi",
+   "text": "Could you share the timeline after?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n20",
+   "time": "2026-11-24T22:23:20.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-ravi",
+   "text": "Will do.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n21",
+   "time": "2026-11-24T22:24:30.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-ravi",
+   "text": "Perfect.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n22",
+   "time": "2026-11-24T22:25:40.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-lena",
+   "text": "Release notes are ready for review.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Release Crew",
+   "thread": "Release Crew",
+   "participants": [
+    "Mara Quill",
+    "Lena Duarte",
+    "Ravi Menon",
+    "Sol Ferreira"
+   ]
+  },
+  {
+   "id": "n23",
+   "time": "2026-11-24T22:26:50.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-mara",
+   "text": "Approved from my side.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Release Crew",
+   "thread": "Release Crew",
+   "participants": [
+    "Mara Quill",
+    "Lena Duarte",
+    "Ravi Menon",
+    "Sol Ferreira"
+   ]
+  },
+  {
+   "id": "n24",
+   "time": "2026-11-24T22:28:00.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "text": "Reviewed, good to go.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "group",
+   "group": "Release Crew",
+   "thread": "Release Crew",
+   "participants": [
+    "Mara Quill",
+    "Lena Duarte",
+    "Ravi Menon",
+    "Sol Ferreira"
+   ]
+  },
+  {
+   "id": "n25",
+   "time": "2026-11-24T22:29:10.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-mara",
+   "text": "Can you cover the hand-over tonight?",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n26",
+   "time": "2026-11-24T22:30:20.000Z",
+   "platform": "app:teams",
+   "platform_kind": "work_chat",
+   "kind": "message_sent",
+   "direction": "out",
+   "person": "n-lena",
+   "text": "Thanks for the quick notes.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n27",
+   "time": "2026-11-24T22:31:30.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "profile_view",
+   "direction": "out",
+   "person": "n-otto",
+   "source": "ai_final",
+   "confidence": 0.9
+  },
+  {
+   "id": "n28",
+   "time": "2026-11-24T22:32:40.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "connect",
+   "direction": "out",
+   "person": "n-otto",
+   "source": "ai_final",
+   "confidence": 0.9
+  },
+  {
+   "id": "n29",
+   "time": "2026-11-24T22:33:50.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "message_received",
+   "direction": "in",
+   "person": "n-yuki",
+   "text": "Loved your talk on queue design.",
+   "source": "ai_final",
+   "confidence": 0.9,
+   "chat_type": "direct"
+  },
+  {
+   "id": "n30",
+   "time": "2026-11-24T22:35:00.000Z",
+   "platform": "linkedin.com",
+   "platform_kind": "social",
+   "kind": "post",
+   "direction": "out",
+   "text": "Lessons from a noisy night on call.",
+   "source": "ai_final",
+   "confidence": 0.9
+  }
+ ],
+ "summary": {
+  "text": "A night on call: a payment queue was fixed and a release went out.",
+  "bullets": [],
+  "engagements": "Seven people, two AI assistants and two group chats.",
+  "model": "fixture",
+  "generated_at": "2026-11-24T22:37:00.000Z"
+ }
+}

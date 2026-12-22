@@ -213,7 +213,7 @@
       <div class="actions-bar">
         <span class="label" id="engCount"></span>
         <span class="actions-note" id="engNote">People you messaged and who messaged you, what you posted, followed or looked up, grouped by person. Found by the AI: check before relying on it.</span>
-        <div class="actions-tools"><div class="seg eng-type" id="engType" role="group" aria-label="Show" hidden><button class="seg-btn" type="button" data-type="" aria-pressed="true">All</button><button class="seg-btn" type="button" data-type="person" aria-pressed="false">People</button><button class="seg-btn" type="button" data-type="ai_agent" aria-pressed="false"><svg class="ic"><use href="#i-sparkle"/></svg>AI assistants</button></div><button class="btn btn-sm" id="engBuild" type="button" hidden><svg class="ic"><use href="#i-sparkle"/></svg>Build summary and engagements</button></div>
+        <div class="actions-tools"><div class="seg eng-mode" id="engMode" role="group" aria-label="Show engagement as"><button class="seg-btn" type="button" data-mode="list" aria-pressed="true">List</button><button class="seg-btn" type="button" data-mode="network" aria-pressed="false">Network</button></div><div class="seg eng-type" id="engType" role="group" aria-label="Show" hidden><button class="seg-btn" type="button" data-type="" aria-pressed="true">All</button><button class="seg-btn" type="button" data-type="person" aria-pressed="false">People</button><button class="seg-btn" type="button" data-type="ai_agent" aria-pressed="false"><svg class="ic"><use href="#i-sparkle"/></svg>AI assistants</button></div><button class="btn btn-sm" id="engBuild" type="button" hidden><svg class="ic"><use href="#i-sparkle"/></svg>Build summary and engagements</button></div>
       </div>
       <div class="eng-body" id="engBody"></div>
     </section>
@@ -517,6 +517,7 @@
   <button class="btn btn-sm btn-primary" id="authSignIn" type="button">Sign in again</button>
 </div>
 <div class="sr-only" id="announcer" role="status" aria-live="polite" aria-atomic="true"></div>
+<script src="/network.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

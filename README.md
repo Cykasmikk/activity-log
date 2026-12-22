@@ -29,7 +29,7 @@ With an AI model connected (any OpenAI-compatible endpoint: LiteLLM with vLLM be
 testing) it also shows:
 
 - **Engagement**: who you messaged and who messaged you, what you posted, followed or looked up, grouped by person
-  across platforms (AI assistants apart from people).
+  across platforms (AI assistants apart from people), as a list or as a network map.
 - **AI summary**: a short account of each session, written when recording stops.
 - **Ask AI**: questions about your activity, or about the one session you have open.
 

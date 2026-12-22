@@ -1727,3 +1727,89 @@ mark { background: var(--seaglass-wash); color: var(--ink); border-radius: 1px }
   .ruler-lane { fill: CanvasText }
   .ruler-head, .ruler-head::before, .ruler-thumb::before { background: Highlight; forced-color-adjust: none }
 }
+
+/* ---- Engagement as a network (viewer/network.js). Adapted from the Patina design system's Network, version
+   1797823149-966a. Kinds differ by shape first, colour second; directions by arrowheads and by numbers in words. */
+.net { min-width: 0 }
+.net-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin-bottom: 10px }
+.net-zoom { display: flex; align-items: center; gap: 2px }
+.net-zoom button { height: 32px; color: var(--ink-muted) }
+.net-zoom .icon-btn { width: 32px }
+.net-fit { padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; font: 600 12.5px var(--sans); cursor: pointer }
+.net-zoom button:hover { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink) }
+.net-view { position: relative; height: clamp(440px, calc(100vh - 360px), 720px); overflow: hidden; border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--shadow-deboss) }
+.net-svg { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none }
+.net-svg.is-dragging, .net-svg.is-dragging .net-node { cursor: grabbing }
+.net-node { cursor: pointer; outline: none }
+.net-node:focus-visible { outline: none }
+.net-hit { fill: transparent }
+.net-focus { fill: none; stroke: var(--focus-ring); stroke-width: 2.5; visibility: hidden }
+.net-node:focus-visible .net-focus { visibility: visible }
+.net-shape { fill: var(--surface-3); stroke: var(--line-strong); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round }
+.net-glyph { fill: none; stroke: var(--seaglass-ink); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round }
+.net-waves { fill: none; stroke: rgba(2, 40, 40, .16); stroke-width: 2 }
+.net-ini { font: 700 14px/1 var(--sans); fill: #022828 }
+.net-rim { fill: none; stroke: var(--line-strong); stroke-width: 1.5; vector-effect: non-scaling-stroke }
+.tone-0 .net-shape { fill: var(--bone-100) } .tone-1 .net-shape { fill: var(--teal-200) } .tone-2 .net-shape { fill: #d9d2c2 } .tone-3 .net-shape { fill: #e6c8a8 } .tone-4 .net-shape { fill: #c9dcd2 }
+.k-you .net-shape { fill: var(--accent); stroke: var(--accent) } .k-you .net-ini { fill: var(--on-accent); font-size: 12.5px } .k-you .net-waves { stroke: none }
+.k-agent .net-shape { fill: var(--seaglass-ink); stroke: var(--seaglass-ink) } .k-agent .net-glyph { stroke: var(--surface-1) }
+.k-group .net-shape { fill: var(--surface-3); stroke: var(--seaglass-ink); stroke-width: 2 }
+.is-seen .net-shape { fill: var(--surface-1); stroke: var(--line-strong); stroke-dasharray: 3 2.5 }
+.net-node:hover .net-shape, .net-node:hover .net-rim { stroke: var(--ink); stroke-width: 2.5 }
+.net-node.is-open .net-shape, .net-node.is-open .net-rim { stroke: var(--ink); stroke-width: 3; stroke-dasharray: none }
+.net-node text { pointer-events: none }
+.net-name, .net-sub, .net-app { paint-order: stroke; stroke: var(--surface-1); stroke-width: 4px; stroke-linejoin: round }
+.net-name { font: 600 12px var(--sans); fill: var(--ink) }
+.net-app { font: 500 11px var(--sans); fill: var(--ink-muted) }
+.net-sub { font: 500 11px var(--sans); fill: var(--ink-muted); font-variant-numeric: tabular-nums }
+.net-line { fill: none; stroke: var(--line-strong); stroke-linecap: butt }
+.net-heads { fill: var(--line-strong) }
+.net-link.is-quiet .net-line { stroke-dasharray: 3 4 }
+.net-link.is-hot .net-line { stroke: var(--ink) } .net-link.is-hot .net-heads { fill: var(--ink) }
+.net-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 12px 0 0; color: var(--ink-muted); font-size: 12.5px; line-height: 20px }
+.net-key > span { display: inline-flex; align-items: center; gap: 7px }
+.net-mark { width: 18px; height: 18px; flex: none; overflow: visible }
+.net-mark .is-seen { transform: scale(.7) }
+.net-note { margin: 4px 0 0; color: var(--ink-muted); font-size: 12.5px; line-height: 20px; max-width: 90ch }
+.net-card { position: absolute; z-index: 1; left: 8px; top: 8px; width: min(290px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow-y: auto; padding: 12px 14px 14px; border-radius: var(--radius-lg); background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-float) }
+.net-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px }
+.net-card-head > div { min-width: 0 }
+.net-card-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--ink) }
+.net-card-kind { color: var(--ink-muted); font-size: 12.5px; line-height: 18px }
+.net-card-head .icon-btn { flex: none; margin: -4px -6px 0 0 }
+.net-card dl { margin: 10px 0 12px; display: grid; gap: 3px; font-size: 12.5px; line-height: 18px }
+.net-card dl > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px }
+.net-card dt { color: var(--ink-muted) }
+.net-card dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+.net-card-acts { display: flex; flex-wrap: wrap; gap: 8px }
+.net-table-wrap { position: relative; max-height: 72vh; overflow: auto; border-radius: var(--radius-lg); background: var(--surface-1); border: 1px solid var(--line) }
+.net-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 18px }
+.net-table th, .net-table td { padding: 8px 12px; text-align: left; vertical-align: top; color: var(--ink); max-width: 260px; overflow-wrap: anywhere }
+.net-table thead th { position: sticky; top: 0; background: var(--surface-2); color: var(--ink-muted); font-size: 12px; font-weight: 600; white-space: nowrap }
+.net-table tbody th { font-weight: 600; min-width: 120px }
+.net-table tbody tr + tr > * { box-shadow: inset 0 1px 0 color-mix(in oklab, var(--line) 40%, transparent) }
+.net-table :is(th, td):is(:nth-child(3), :nth-child(4)) { text-align: right; font-variant-numeric: tabular-nums }
+.net-table :is(td:nth-child(7), td:nth-child(2)) { white-space: nowrap }
+.net-table :is(td:nth-child(5), td:nth-child(6)) { min-width: 130px }
+.person.is-target:focus { outline: 2px solid var(--focus); outline-offset: 2px }
+.eng-mode { flex: none }
+@media (prefers-reduced-motion: no-preference) {
+  .net-node.is-new .net-body { animation: al-net-new .28s var(--ease) both }
+  @keyframes al-net-new { from { opacity: 0 } }
+}
+@media (max-width: 720px) {
+  .eng-mode { flex: 1 1 100% }
+  .eng-mode .seg-btn { flex: 1; justify-content: center }
+  .net-view { height: min(66vh, 560px) }
+}
+@media (pointer: coarse) {
+  .eng-mode, .net-as { height: 50px }
+  .net-as .seg-btn { min-width: 64px; justify-content: center }
+  .net-zoom .icon-btn, .net-zoom .net-fit, .net-card .icon-btn { width: 44px; height: 44px; padding: 0 }
+  .net-card .btn { height: 44px }
+}
+@media (forced-colors: active) {
+  .net-view, .net-card, .net-table-wrap { border: 1px solid CanvasText }
+  .net-shape, .net-rim, .net-line { stroke: CanvasText } .net-heads, .net-name, .net-sub, .net-app { fill: CanvasText }
+  .net-node .net-shape { fill: Canvas } .net-node :is(.net-ini) { fill: CanvasText } .net-node .net-glyph { stroke: CanvasText } .net-focus { stroke: Highlight }
+}

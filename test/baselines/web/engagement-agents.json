@@ -31,15 +31,40 @@
    "id": "engNote",
    "cls": "actions-note",
    "text": "People you messaged and who messaged you, what you posted, followed or looked up, grouped by person. Found by the AI: check before relying on it.",
-   "box": "192,12,627,35",
+   "box": "192,12,504,35",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 2,
    "tag": "div",
    "cls": "actions-tools",
-   "box": "831,11,213,36",
+   "box": "709,11,335,36",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engMode",
+   "cls": "eng-mode seg",
+   "attrs": "aria-label=Show engagement as",
+   "box": "709,11,116,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "List",
+   "box": "712,14,40,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Network",
+   "box": "754,14,69,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
   },
   {
    "d": 3,

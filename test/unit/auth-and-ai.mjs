@@ -412,6 +412,10 @@ try {
     ok(new URL(r.headers.location).searchParams.get('prompt') === 'login', 'login: "Try another account" asks the IdP for a fresh sign-in (prompt=login)');
     r = await req(port, '/', { headers: { ...html, authorization: `Bearer ${idp.sign(idp.claims({ groups: [] }), 'rsa1')}` } });
     ok(r.status === 403 && /^text\/html/.test(r.headers['content-type']) && /Access restricted/.test(r.text), 'oidc: a browser outside the required group sees the "Access restricted" page, not JSON');
+    for (const f of ['/app.js', '/network.js']) {
+      r = await req(port, f);
+      ok(r.status === 401 && !/PatinaNetwork|function/.test(r.text), `oidc: ${f} is not public (401 without sign-in)`);
+    }
     r = await req(port, '/manifest.webmanifest');
     ok(r.status === 200, 'oidc: the web app manifest stays public (browsers fetch it without cookies)');
     const tok = idp.sign(idp.claims(), 'rsa1');
@@ -1034,7 +1038,7 @@ try {
     await go('https://al.example/', { reply: () => Object.defineProperty(resp('THE APP', { headers: { 'Cache-Control': 'no-cache' } }), 'type', { value: 'basic' }) });
     const offline = await go('https://al.example/sessions', {});
     ok(store.get('/') === 'THE APP' && (await offline.text()) === 'THE APP', 'A2-07: the app itself is kept, and an offline navigation gets it');
-    ok(/activity-log-shell-v9/.test(src) && basicType.type === 'basic', 'A2-07: the shell cache is versioned v9 (old copies are dropped on activate)');
+    ok(/activity-log-shell-v10/.test(src) && basicType.type === 'basic', 'A2-07: the shell cache is versioned v10 (old copies are dropped on activate)');
     const srvSrc = fs.readFileSync(path.join(ROOT, 'web', 'server.mjs'), 'utf8');
     ok(/st\[1\], 'no-cache'\)/.test(srvSrc), 'A2-07: the server sends the app shell no-cache (cacheable offline), API answers stay no-store');
   }

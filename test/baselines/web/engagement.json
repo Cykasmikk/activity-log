@@ -6,14 +6,14 @@
    "id": "engageView",
    "cls": "actions-view eng-view",
    "attrs": "aria-label=Engagement",
-   "box": "0,0,1056,833",
+   "box": "0,0,1056,852",
    "style": "14px|400|rgb(251, 246, 237)|rgb(0, 45, 45)|rgb(251, 246, 237)|0px|10px"
   },
   {
    "d": 1,
    "tag": "div",
    "cls": "actions-bar",
-   "box": "0,0,1056,39",
+   "box": "0,0,1056,58",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|11px 12px 11px 16px|0px"
   },
   {
@@ -22,7 +22,7 @@
    "id": "engCount",
    "cls": "label",
    "text": "3 people · 6 engagements",
-   "box": "16,12,138,16",
+   "box": "16,21,138,16",
    "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -31,29 +31,54 @@
    "id": "engNote",
    "cls": "actions-note",
    "text": "People you messaged and who messaged you, what you posted, followed or looked up, grouped by person. Found by the AI: check before relying on it.",
-   "box": "166,11,866,17",
+   "box": "166,12,749,35",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 2,
    "tag": "div",
    "cls": "actions-tools",
-   "box": "1044,20,0,0",
+   "box": "928,11,116,36",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 3,
+   "tag": "div",
+   "id": "engMode",
+   "cls": "eng-mode seg",
+   "attrs": "aria-label=Show engagement as",
+   "box": "928,11,116,36",
+   "style": "14px|400|rgb(251, 246, 237)|rgb(1, 25, 25)|rgb(251, 246, 237)|3px|6px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "List",
+   "box": "931,14,40,30",
+   "style": "12.5px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
+  },
+  {
+   "d": 4,
+   "tag": "button",
+   "cls": "seg-btn",
+   "text": "Network",
+   "box": "972,14,69,30",
+   "style": "12.5px|600|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 10px|4px 4px 0px"
   },
   {
    "d": 1,
    "tag": "div",
    "id": "engBody",
    "cls": "eng-body",
-   "box": "0,39,1056,794",
+   "box": "0,58,1056,794",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|16px|0px"
   },
   {
    "d": 2,
    "tag": "section",
    "cls": "eng-sec",
-   "box": "16,55,1024,80",
+   "box": "16,74,1024,80",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -61,21 +86,21 @@
    "tag": "span",
    "cls": "label",
    "text": "Suggested matches",
-   "box": "16,55,1024,16",
+   "box": "16,74,1024,16",
    "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "div",
    "cls": "eng-people",
-   "box": "16,79,1024,56",
+   "box": "16,98,1024,56",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 4,
    "tag": "div",
    "cls": "suggestion",
-   "box": "16,79,1024,56",
+   "box": "16,98,1024,56",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|10px 30px 10px 12px|10px"
   },
   {
@@ -84,7 +109,7 @@
    "cls": "avatar sm",
    "text": "A",
    "attrs": "title=Alice aria-label=Alice: profile picture",
-   "box": "28,97,20,20",
+   "box": "28,116,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgb(119, 178, 52)|rgb(251, 246, 237)|0px|2px"
   },
   {
@@ -92,41 +117,41 @@
    "tag": "span",
    "cls": "avatar sm",
    "attrs": "title=Profile picture found by the AI: click to change aria-label=Alice Nguyen: profile picture",
-   "box": "58,97,20,20",
+   "box": "58,116,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 6,
    "tag": "img",
    "attrs": "src=data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSgBBwcHCggKEwoKEygaFhooKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKP/AABEIABgAGAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AKFM+7Oztfhxrtxpy3WLaN2QuLeRysvsCMYBPoTxnnHNZOtFOxwyzGjGXLr69Dj5Y3hleKZGjkRirIwwVI6gjsa1O5NNXRa0W6Sx1mwu5gxjt7iOVgvUhWBOPfilJXTRFWLnCUV1R9GWuoWl1py38FxG1myGTzs4UKOpOemMHOemDmuFpp2PmJU5RlyNangXjbUrfV/FF9e2RY28jKEZhgsFQLnHocZ/wrsppxikz6PC05UqShLc6z4PadZX/wDa/wBus7a52eTs86JX2535xkcdB+VZ1m1axxZlUnDl5W1v+h6P/wAI7on/AEB9O/8AAVP8Kw55dzy/rFX+Z/ezifizpWnWPhy2lsrC0tpDdqpeGFUJGx+MgdOBWtGTctWd+XVZzqtSk3p/kf/Z",
-   "box": "58,97,20,20",
+   "box": "58,116,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 5,
    "tag": "div",
-   "box": "88,89,725,36",
+   "box": "88,108,725,36",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "text": "may be the same person as",
-   "box": "88,89,725,19",
+   "box": "88,108,725,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "b",
    "text": "Alice",
-   "box": "88,90,27,16",
+   "box": "88,109,27,16",
    "style": "12.5px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "b",
    "text": "Alice Nguyen",
-   "box": "264,90,73,16",
+   "box": "264,109,73,16",
    "style": "12.5px|700|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -134,14 +159,14 @@
    "tag": "div",
    "cls": "why",
    "text": "Same first name; the email is about the same case · 60% sure",
-   "box": "88,108,725,17",
+   "box": "88,127,725,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "person-tools",
-   "box": "823,93,187,28",
+   "box": "823,112,187,28",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -149,7 +174,7 @@
    "tag": "button",
    "cls": "btn btn-sm",
    "text": "Same person",
-   "box": "823,93,90,28",
+   "box": "823,112,90,28",
    "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
   },
   {
@@ -157,14 +182,14 @@
    "tag": "button",
    "cls": "btn btn-sm",
    "text": "Not the same",
-   "box": "919,93,91,28",
+   "box": "919,112,91,28",
    "style": "12px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 10px|4px 4px 0px"
   },
   {
    "d": 2,
    "tag": "section",
    "cls": "eng-sec",
-   "box": "16,155,1024,529",
+   "box": "16,174,1024,529",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -172,28 +197,28 @@
    "tag": "span",
    "cls": "label",
    "text": "People",
-   "box": "16,155,1024,16",
+   "box": "16,174,1024,16",
    "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "div",
    "cls": "eng-people",
-   "box": "16,179,1024,505",
+   "box": "16,198,1024,505",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 4,
    "tag": "article",
    "cls": "person",
-   "box": "16,179,1024,141",
+   "box": "16,198,1024,141",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|14px 16px|10px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "person-head",
-   "box": "32,193,992,41",
+   "box": "32,212,992,41",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -202,13 +227,13 @@
    "cls": "avatar",
    "text": "A",
    "attrs": "title=Alice aria-label=Alice: profile picture",
-   "box": "32,194,40,40",
+   "box": "32,212,40,40",
    "style": "14px|600|rgb(251, 246, 237)|rgb(119, 178, 52)|rgb(251, 246, 237)|0px|4px"
   },
   {
    "d": 6,
    "tag": "div",
-   "box": "84,193,120,41",
+   "box": "84,212,120,41",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -216,7 +241,7 @@
    "tag": "div",
    "cls": "person-name",
    "text": "Alice",
-   "box": "84,193,120,23",
+   "box": "84,212,120,23",
    "style": "15px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -224,28 +249,28 @@
    "tag": "div",
    "cls": "person-sub",
    "text": "1 engagement · Outlook",
-   "box": "84,216,120,18",
+   "box": "84,235,120,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "person-tools",
-   "box": "903,201,121,26",
+   "box": "903,219,121,26",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "select",
    "attrs": "aria-label=Join Alice with another person",
-   "box": "903,201,121,26",
+   "box": "903,219,121,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 6px|0px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "chips",
-   "box": "32,242,992,26",
+   "box": "32,261,992,26",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -253,7 +278,7 @@
    "tag": "span",
    "cls": "chip",
    "text": "Outlook",
-   "box": "32,242,78,26",
+   "box": "32,261,78,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|3px 10px 3px 3px|2px 2px 0px"
   },
   {
@@ -262,21 +287,21 @@
    "cls": "avatar sm",
    "text": "A",
    "attrs": "title=Alice aria-label=Alice: profile picture",
-   "box": "35,245,20,20",
+   "box": "35,264,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgb(119, 178, 52)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 5,
    "tag": "ol",
    "cls": "eng-list",
-   "box": "32,278,992,29",
+   "box": "32,297,992,29",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "li",
    "cls": "eng-out",
-   "box": "32,278,992,29",
+   "box": "32,297,992,29",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
   },
   {
@@ -285,7 +310,7 @@
    "cls": "t",
    "text": "10:31 am",
    "attrs": "title=Show in Actions",
-   "box": "32,287,64,14",
+   "box": "32,305,64,14",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -293,7 +318,7 @@
    "tag": "span",
    "cls": "k",
    "text": "Message",
-   "box": "106,283,164,19",
+   "box": "106,302,164,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -301,21 +326,21 @@
    "tag": "span",
    "cls": "eng-dir out",
    "attrs": "title=You did this",
-   "box": "106,284,16,16",
+   "box": "106,303,16,16",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
   },
   {
    "d": 9,
    "tag": "svg",
    "cls": "ic",
-   "box": "109,287,11,11",
+   "box": "109,305,11,11",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 10,
    "tag": "use",
    "attrs": "href=#i-outgoing",
-   "box": "111,290,5,5",
+   "box": "111,309,5,5",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -323,7 +348,7 @@
    "tag": "span",
    "cls": "x",
    "text": "“Hi Alice, closing the case as benign.”",
-   "box": "280,284,696,19",
+   "box": "280,302,696,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -331,21 +356,21 @@
    "tag": "span",
    "cls": "p",
    "text": "Outlook",
-   "box": "986,285,38,17",
+   "box": "986,303,38,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "article",
    "cls": "person",
-   "box": "16,331,1024,141",
+   "box": "16,349,1024,141",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|14px 16px|10px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "person-head",
-   "box": "32,345,992,41",
+   "box": "32,363,992,41",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -353,20 +378,20 @@
    "tag": "button",
    "cls": "avatar",
    "attrs": "title=Profile picture found by the AI: click to change aria-label=Alice Nguyen: profile picture",
-   "box": "32,345,40,40",
+   "box": "32,363,40,40",
    "style": "14px|600|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|0px|4px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSgBBwcHCggKEwoKEygaFhooKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKP/AABEIABgAGAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AKFM+7Oztfhxrtxpy3WLaN2QuLeRysvsCMYBPoTxnnHNZOtFOxwyzGjGXLr69Dj5Y3hleKZGjkRirIwwVI6gjsa1O5NNXRa0W6Sx1mwu5gxjt7iOVgvUhWBOPfilJXTRFWLnCUV1R9GWuoWl1py38FxG1myGTzs4UKOpOemMHOemDmuFpp2PmJU5RlyNangXjbUrfV/FF9e2RY28jKEZhgsFQLnHocZ/wrsppxikz6PC05UqShLc6z4PadZX/wDa/wBus7a52eTs86JX2535xkcdB+VZ1m1axxZlUnDl5W1v+h6P/wAI7on/AEB9O/8AAVP8Kw55dzy/rFX+Z/ezifizpWnWPhy2lsrC0tpDdqpeGFUJGx+MgdOBWtGTctWd+XVZzqtSk3p/kf/Z",
-   "box": "32,345,40,40",
+   "box": "32,363,40,40",
    "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
-   "box": "84,345,124,41",
+   "box": "84,363,124,41",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -374,7 +399,7 @@
    "tag": "div",
    "cls": "person-name",
    "text": "Alice Nguyen",
-   "box": "84,345,124,23",
+   "box": "84,363,124,23",
    "style": "15px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -382,28 +407,28 @@
    "tag": "div",
    "cls": "person-sub",
    "text": "1 engagement · LinkedIn",
-   "box": "84,367,124,18",
+   "box": "84,386,124,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "person-tools",
-   "box": "903,352,121,26",
+   "box": "903,370,121,26",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "select",
    "attrs": "aria-label=Join Alice Nguyen with another person",
-   "box": "903,352,121,26",
+   "box": "903,370,121,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 6px|0px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "chips",
-   "box": "32,393,992,26",
+   "box": "32,412,992,26",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -411,7 +436,7 @@
    "tag": "span",
    "cls": "chip",
    "text": "LinkedIn",
-   "box": "32,393,82,26",
+   "box": "32,412,82,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|3px 10px 3px 3px|2px 2px 0px"
   },
   {
@@ -419,28 +444,28 @@
    "tag": "span",
    "cls": "avatar sm",
    "attrs": "title=Profile picture found by the AI: click to change aria-label=Alice Nguyen: profile picture",
-   "box": "35,396,20,20",
+   "box": "35,415,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 8,
    "tag": "img",
    "attrs": "src=data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSgBBwcHCggKEwoKEygaFhooKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKP/AABEIABgAGAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AKFM+7Oztfhxrtxpy3WLaN2QuLeRysvsCMYBPoTxnnHNZOtFOxwyzGjGXLr69Dj5Y3hleKZGjkRirIwwVI6gjsa1O5NNXRa0W6Sx1mwu5gxjt7iOVgvUhWBOPfilJXTRFWLnCUV1R9GWuoWl1py38FxG1myGTzs4UKOpOemMHOemDmuFpp2PmJU5RlyNangXjbUrfV/FF9e2RY28jKEZhgsFQLnHocZ/wrsppxikz6PC05UqShLc6z4PadZX/wDa/wBus7a52eTs86JX2535xkcdB+VZ1m1axxZlUnDl5W1v+h6P/wAI7on/AEB9O/8AAVP8Kw55dzy/rFX+Z/ezifizpWnWPhy2lsrC0tpDdqpeGFUJGx+MgdOBWtGTctWd+XVZzqtSk3p/kf/Z",
-   "box": "35,396,20,20",
+   "box": "35,415,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 5,
    "tag": "ol",
    "cls": "eng-list",
-   "box": "32,429,992,29",
+   "box": "32,448,992,29",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "li",
    "cls": "eng-out",
-   "box": "32,429,992,29",
+   "box": "32,448,992,29",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
   },
   {
@@ -449,7 +474,7 @@
    "cls": "t",
    "text": "10:25 am",
    "attrs": "title=Show in Actions",
-   "box": "32,438,64,14",
+   "box": "32,457,64,14",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -457,7 +482,7 @@
    "tag": "span",
    "cls": "k",
    "text": "Viewed profile",
-   "box": "106,434,164,19",
+   "box": "106,453,164,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -465,28 +490,28 @@
    "tag": "span",
    "cls": "eng-dir out",
    "attrs": "title=You did this",
-   "box": "106,435,16,16",
+   "box": "106,454,16,16",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
   },
   {
    "d": 9,
    "tag": "svg",
    "cls": "ic",
-   "box": "109,438,11,11",
+   "box": "109,457,11,11",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 10,
    "tag": "use",
    "attrs": "href=#i-outgoing",
-   "box": "111,441,5,5",
+   "box": "111,460,5,5",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 7,
    "tag": "span",
    "cls": "x",
-   "box": "280,435,693,19",
+   "box": "280,454,693,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -495,7 +520,7 @@
    "cls": "ai-tag",
    "text": "AI",
    "attrs": "title=Found by the AI (90% sure)",
-   "box": "286,436,21,17",
+   "box": "286,455,21,17",
    "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
   },
   {
@@ -503,21 +528,21 @@
    "tag": "span",
    "cls": "p",
    "text": "LinkedIn",
-   "box": "983,436,41,17",
+   "box": "983,455,41,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 4,
    "tag": "article",
    "cls": "person",
-   "box": "16,482,1024,202",
+   "box": "16,500,1024,202",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|14px 16px|10px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "person-head",
-   "box": "32,496,992,41",
+   "box": "32,514,992,41",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -525,20 +550,20 @@
    "tag": "button",
    "cls": "avatar",
    "attrs": "title=Profile picture found by the AI: click to change aria-label=Bob Smith: profile picture",
-   "box": "32,496,40,40",
+   "box": "32,515,40,40",
    "style": "14px|600|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|0px|4px"
   },
   {
    "d": 7,
    "tag": "img",
    "attrs": "src=data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSgBBwcHCggKEwoKEygaFhooKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKP/AABEIABgAGAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AMCvvT5o7i0+GPiC50xLvbaxOyFxbSuVl9gRjAJ9CRjPOOa8eed4WFTk1fmtvz/T0PQjltaUebT06nFTRSQyvFMjRyoxV0cYKkcEEdjXrRkpJNO6ZwNNOzLehXcen63p95MGaK3uI5nCDJIVgTj34rPEU3VpTprdpr70XSmoVIyfRo+mrTUrO70xNRt7mJrJkMnnbsKFHUknpjBznpg5r8+nRqQqeykve2sfWRqRlHnT0Pnbx3qltrPizUL6xLNbSMoRmXBYKirnHocZGecelfdZdQnh8NGnPdfq7nzGLqxq1pTjsdh8FdMsNR/tn+0LK1uvL8nZ58Svtz5mcZHHQflXl59XqUvZ+zk1e+zt2O3K6cJ8/Ok9v1PTv+Ea0L/oC6Z/4CR/4V899dxP/PyX3s9b6tR/kX3I4T4xaRpun+GbWWw0+ztpTeKpeGBUJGxzjIHTgflXsZHiKtXENVJtq3Vt9UefmVKnCknGKWvbyZ//2Q==",
-   "box": "32,496,40,40",
+   "box": "32,515,40,40",
    "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
-   "box": "84,496,318,41",
+   "box": "84,514,318,41",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -546,7 +571,7 @@
    "tag": "div",
    "cls": "person-name",
    "text": "Bob Smith",
-   "box": "84,496,318,23",
+   "box": "84,514,318,23",
    "style": "15px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -554,28 +579,28 @@
    "tag": "div",
    "cls": "person-sub",
    "text": "3 engagements · Facebook, LinkedIn · joined by matching name",
-   "box": "84,518,318,18",
+   "box": "84,537,318,18",
    "style": "12px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 6,
    "tag": "div",
    "cls": "person-tools",
-   "box": "903,503,121,26",
+   "box": "903,522,121,26",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 7,
    "tag": "select",
    "attrs": "aria-label=Join Bob Smith with another person",
-   "box": "903,503,121,26",
+   "box": "903,522,121,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px 6px|0px"
   },
   {
    "d": 5,
    "tag": "div",
    "cls": "chips",
-   "box": "32,544,992,26",
+   "box": "32,563,992,26",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -583,7 +608,7 @@
    "tag": "span",
    "cls": "chip",
    "text": "Facebook",
-   "box": "32,544,104,26",
+   "box": "32,563,104,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|3px 10px 3px 3px|2px 2px 0px"
   },
   {
@@ -591,14 +616,14 @@
    "tag": "span",
    "cls": "avatar sm",
    "attrs": "title=Profile picture found by the AI: click to change aria-label=Bob Smith: profile picture",
-   "box": "35,547,20,20",
+   "box": "35,566,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgb(19, 64, 64)|rgb(251, 246, 237)|0px|2px"
   },
   {
    "d": 8,
    "tag": "img",
    "attrs": "src=data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSgBBwcHCggKEwoKEygaFhooKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKP/AABEIABgAGAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/AMCvvT5o7i0+GPiC50xLvbaxOyFxbSuVl9gRjAJ9CRjPOOa8eed4WFTk1fmtvz/T0PQjltaUebT06nFTRSQyvFMjRyoxV0cYKkcEEdjXrRkpJNO6ZwNNOzLehXcen63p95MGaK3uI5nCDJIVgTj34rPEU3VpTprdpr70XSmoVIyfRo+mrTUrO70xNRt7mJrJkMnnbsKFHUknpjBznpg5r8+nRqQqeykve2sfWRqRlHnT0Pnbx3qltrPizUL6xLNbSMoRmXBYKirnHocZGecelfdZdQnh8NGnPdfq7nzGLqxq1pTjsdh8FdMsNR/tn+0LK1uvL8nZ58Svtz5mcZHHQflXl59XqUvZ+zk1e+zt2O3K6cJ8/Ok9v1PTv+Ea0L/oC6Z/4CR/4V899dxP/PyX3s9b6tR/kX3I4T4xaRpun+GbWWw0+ztpTeKpeGBUJGxzjIHTgflXsZHiKtXENVJtq3Vt9UefmVKnCknGKWvbyZ//2Q==",
-   "box": "35,547,20,20",
+   "box": "35,566,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -607,7 +632,7 @@
    "cls": "chip-x",
    "text": "×",
    "attrs": "title=Not the same person: split this out aria-label=Split Bob Smith on Facebook out",
-   "box": "117,551,9,13",
+   "box": "117,569,9,13",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 0px 0px 2px|0px"
   },
   {
@@ -615,7 +640,7 @@
    "tag": "span",
    "cls": "chip",
    "text": "bob-smith-sec",
-   "box": "142,544,176,26",
+   "box": "142,563,176,26",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|3px 10px 3px 3px|2px 2px 0px"
   },
   {
@@ -624,7 +649,7 @@
    "cls": "avatar sm",
    "text": "BS",
    "attrs": "title=Bob Smith aria-label=Bob Smith: profile picture",
-   "box": "145,547,20,20",
+   "box": "145,566,20,20",
    "style": "9px|600|rgb(251, 246, 237)|rgb(68, 178, 52)|rgb(251, 246, 237)|0px|2px"
   },
   {
@@ -632,7 +657,7 @@
    "tag": "a",
    "text": "LinkedIn",
    "attrs": "href=https://www.linkedin.com/in/bob-smith-sec",
-   "box": "171,548,43,18",
+   "box": "171,567,43,18",
    "style": "12px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -641,21 +666,21 @@
    "cls": "chip-x",
    "text": "×",
    "attrs": "title=Not the same person: split this out aria-label=Split Bob Smith on LinkedIn out",
-   "box": "298,551,9,13",
+   "box": "298,569,9,13",
    "style": "13px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px 0px 0px 2px|0px"
   },
   {
    "d": 5,
    "tag": "ol",
    "cls": "eng-list",
-   "box": "32,580,992,90",
+   "box": "32,599,992,90",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 6,
    "tag": "li",
    "cls": "eng-out",
-   "box": "32,580,992,29",
+   "box": "32,599,992,29",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
   },
   {
@@ -664,7 +689,7 @@
    "cls": "t",
    "text": "10:12 am",
    "attrs": "title=Show in Actions",
-   "box": "32,589,64,14",
+   "box": "32,608,64,14",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -672,7 +697,7 @@
    "tag": "span",
    "cls": "k",
    "text": "Message",
-   "box": "106,585,164,19",
+   "box": "106,604,164,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -680,21 +705,21 @@
    "tag": "span",
    "cls": "eng-dir out",
    "attrs": "title=You did this",
-   "box": "106,587,16,16",
+   "box": "106,605,16,16",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
   },
   {
    "d": 9,
    "tag": "svg",
    "cls": "ic",
-   "box": "109,589,11,11",
+   "box": "109,608,11,11",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 10,
    "tag": "use",
    "attrs": "href=#i-outgoing",
-   "box": "111,592,5,5",
+   "box": "111,611,5,5",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -702,7 +727,7 @@
    "tag": "span",
    "cls": "x",
    "text": "“hey Bob, did you get the files?”",
-   "box": "280,586,687,19",
+   "box": "280,605,687,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -711,7 +736,7 @@
    "cls": "ai-tag",
    "text": "AI",
    "attrs": "title=Found by the AI (95% sure)",
-   "box": "449,587,21,17",
+   "box": "449,606,21,17",
    "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
   },
   {
@@ -719,14 +744,14 @@
    "tag": "span",
    "cls": "p",
    "text": "Facebook",
-   "box": "977,587,47,17",
+   "box": "977,606,47,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 6,
    "tag": "li",
    "cls": "eng-out",
-   "box": "32,611,992,29",
+   "box": "32,629,992,29",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
   },
   {
@@ -735,7 +760,7 @@
    "cls": "t",
    "text": "10:18 am",
    "attrs": "title=Show in Actions",
-   "box": "32,620,64,14",
+   "box": "32,638,64,14",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -743,7 +768,7 @@
    "tag": "span",
    "cls": "k",
    "text": "Viewed profile",
-   "box": "106,616,164,19",
+   "box": "106,634,164,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -751,28 +776,28 @@
    "tag": "span",
    "cls": "eng-dir out",
    "attrs": "title=You did this",
-   "box": "106,617,16,16",
+   "box": "106,636,16,16",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
   },
   {
    "d": 9,
    "tag": "svg",
    "cls": "ic",
-   "box": "109,620,11,11",
+   "box": "109,638,11,11",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 10,
    "tag": "use",
    "attrs": "href=#i-outgoing",
-   "box": "111,623,5,5",
+   "box": "111,641,5,5",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 7,
    "tag": "span",
    "cls": "x",
-   "box": "280,617,693,19",
+   "box": "280,635,693,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -781,7 +806,7 @@
    "cls": "ai-tag",
    "text": "AI",
    "attrs": "title=Found by the AI (90% sure)",
-   "box": "286,618,21,17",
+   "box": "286,636,21,17",
    "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
   },
   {
@@ -789,14 +814,14 @@
    "tag": "span",
    "cls": "p",
    "text": "LinkedIn",
-   "box": "983,618,41,17",
+   "box": "983,636,41,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 6,
    "tag": "li",
    "cls": "eng-out",
-   "box": "32,641,992,29",
+   "box": "32,660,992,29",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
   },
   {
@@ -805,7 +830,7 @@
    "cls": "t",
    "text": "10:18 am",
    "attrs": "title=Show in Actions",
-   "box": "32,650,64,14",
+   "box": "32,669,64,14",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -813,7 +838,7 @@
    "tag": "span",
    "cls": "k",
    "text": "Connection request",
-   "box": "106,646,164,19",
+   "box": "106,665,164,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -821,28 +846,28 @@
    "tag": "span",
    "cls": "eng-dir out",
    "attrs": "title=You did this",
-   "box": "106,648,16,16",
+   "box": "106,666,16,16",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
   },
   {
    "d": 9,
    "tag": "svg",
    "cls": "ic",
-   "box": "109,650,11,11",
+   "box": "109,669,11,11",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 10,
    "tag": "use",
    "attrs": "href=#i-outgoing",
-   "box": "111,653,5,5",
+   "box": "111,672,5,5",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 7,
    "tag": "span",
    "cls": "x",
-   "box": "280,647,693,19",
+   "box": "280,666,693,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -851,7 +876,7 @@
    "cls": "ai-tag",
    "text": "AI",
    "attrs": "title=Found by the AI (85% sure)",
-   "box": "286,648,21,17",
+   "box": "286,667,21,17",
    "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
   },
   {
@@ -859,14 +884,14 @@
    "tag": "span",
    "cls": "p",
    "text": "LinkedIn",
-   "box": "983,648,41,17",
+   "box": "983,667,41,17",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 2,
    "tag": "section",
    "cls": "eng-sec",
-   "box": "16,704,1024,113",
+   "box": "16,723,1024,113",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -874,14 +899,14 @@
    "tag": "span",
    "cls": "label",
    "text": "Your posts and comments",
-   "box": "16,704,1024,16",
+   "box": "16,723,1024,16",
    "style": "12px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 3,
    "tag": "article",
    "cls": "person",
-   "box": "16,728,1024,89",
+   "box": "16,747,1024,89",
    "style": "14px|400|rgb(251, 246, 237)|rgb(3, 55, 55)|rgb(251, 246, 237)|14px 16px|10px"
   },
   {
@@ -889,21 +914,21 @@
    "tag": "div",
    "cls": "person-name",
    "text": "LinkedIn",
-   "box": "32,742,992,23",
+   "box": "32,761,992,23",
    "style": "15px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 4,
    "tag": "ol",
    "cls": "eng-list",
-   "box": "32,775,992,29",
+   "box": "32,793,992,29",
    "style": "14px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
    "d": 5,
    "tag": "li",
    "cls": "eng-out",
-   "box": "32,775,992,29",
+   "box": "32,793,992,29",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(102, 138, 138)|4px 0px|0px"
   },
   {
@@ -912,7 +937,7 @@
    "cls": "t",
    "text": "10:22 am",
    "attrs": "title=Show in Actions",
-   "box": "32,783,64,14",
+   "box": "32,802,64,14",
    "style": "11.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -920,7 +945,7 @@
    "tag": "span",
    "cls": "k",
    "text": "Post",
-   "box": "106,780,164,19",
+   "box": "106,798,164,19",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -928,21 +953,21 @@
    "tag": "span",
    "cls": "eng-dir out",
    "attrs": "title=You did this",
-   "box": "106,781,16,16",
+   "box": "106,800,16,16",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|2px"
   },
   {
    "d": 8,
    "tag": "svg",
    "cls": "ic",
-   "box": "109,783,11,11",
+   "box": "109,802,11,11",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 9,
    "tag": "use",
    "attrs": "href=#i-outgoing",
-   "box": "111,787,5,5",
+   "box": "111,805,5,5",
    "style": "12.5px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
@@ -950,7 +975,7 @@
    "tag": "span",
    "cls": "x",
    "text": "“Great talk on incident response today”",
-   "box": "280,780,734,19",
+   "box": "280,799,734,19",
    "style": "12.5px|400|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
   },
   {
@@ -959,7 +984,7 @@
    "cls": "ai-tag",
    "text": "AI",
    "attrs": "title=Found by the AI (90% sure)",
-   "box": "491,781,21,17",
+   "box": "491,800,21,17",
    "style": "10px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|oklab(0.653462 -0.0385645 -0.0112042)|0px 5px|4px"
   }
  ],

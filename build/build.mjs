@@ -18,7 +18,7 @@ const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true })
 const SHARED = ['actions.mjs', 'session-format.mjs', 'features.mjs', 'event-api.mjs', 'ai-client.mjs', 'ai-service.mjs', 'ask-agent.mjs', 'engage.mjs', 'redact.mjs'];
 const NODE_ONLY = ['crop.mjs'];                                                 // web/server.mjs: profile-picture crops
 const VENDOR = ['vendor/jpeg-js/decoder.js', 'vendor/jpeg-js/encoder.js', 'vendor/jpeg-js/LICENSE'];
-const VIEWER = ['index.html', 'app.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js'];   // + installable app (PWA)
+const VIEWER = ['index.html', 'app.js', 'network.js', 'patina-tokens.css', 'patina-fonts.css', 'style.css', 'manifest.webmanifest', 'pwa-sw.js'];   // + installable app (PWA)
 const ICONS = ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'icon.svg'];   // PWA icons; icon.svg is also the favicon and on the sign-in page
 // web/: the server modules, plus what may sit next to them without shipping (all UI lives in viewer/)
 const WEB_MODULES = ['server.mjs', 'sqlite-db.mjs', 's3-store.mjs', 'vb-crypto.mjs', 'retention.mjs', 'trajectory.mjs', 'vision.mjs', 'logger.mjs', 'config.mjs', 'auth.mjs', 'signin.mjs', 'live.mjs', 'training-admin.mjs'];
@@ -40,8 +40,8 @@ for (const f of shippable('web')) if (!WEB_ALLOWED.has(f)) problems.push(`web/${
 // 2. every /api route the UI calls is answered by the shared API (AI routes by ai-service.mjs, which it delegates to);
 //    the live push stream (/api/stream) is the web server's own (web/server.mjs + web/live.mjs), and so is the
 //    training data admin (/api/admin/training/...: web/server.mjs routes it to web/training-admin.mjs)
-const appJs = fs.readFileSync(r('viewer/app.js'), 'utf8');
-const routes = [...new Set([...appJs.matchAll(/['`]\/api\/([a-z-]+)/g)].map((m) => m[1]))];
+const appJs = fs.readFileSync(r('viewer/app.js'), 'utf8'), networkJs = fs.readFileSync(r('viewer/network.js'), 'utf8');
+const routes = [...new Set([...(appJs + networkJs).matchAll(/['`]\/api\/([a-z-]+)/g)].map((m) => m[1]))];
 {
   const src = fs.readFileSync(r('event-api.mjs'), 'utf8') + fs.readFileSync(r('ai-service.mjs'), 'utf8');
   const SERVER_ROUTES = ['stream'];
@@ -66,7 +66,14 @@ for (const [fl, map] of Object.entries(TEXT)) for (const k of Object.keys(map)) 
   if (k.startsWith('msg:') && !appJs.includes(`T('${k.slice(4)}'`)) problems.push(`features.mjs TEXT.${fl}["${k}"]: app.js never uses T('${k.slice(4)}', …)`);
 }
 // 4. the UI never asks which flavour it is: capabilities (can(...), data-needs) or TEXT instead
-if (/flavour\s*[!=]==?\s*['"`]|['"`]\s*[!=]==?\s*(S\.status\.features\.|f\.)?flavour\b/.test(appJs)) problems.push('viewer/app.js compares the flavour by name: use capabilities (can(...), data-needs) or TEXT in features.mjs instead');
+if (/flavour\s*[!=]==?\s*['"`]|['"`]\s*[!=]==?\s*(S\.status\.features\.|f\.)?flavour\b/.test(appJs + '\n' + networkJs)) problems.push('viewer/app.js or viewer/network.js compares the flavour by name: use capabilities (can(...), data-needs) or TEXT in features.mjs instead');
+// 4b. the network map draws names read from other people's screens: never as markup. And the same data must give the same
+// picture, so nothing in it may be random (comments ignored)
+{
+  const code = networkJs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  const bad = ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser', 'createContextualFragment', 'Math.random', 'fetch(', 'XMLHttpRequest', 'eval('].filter((x) => code.includes(x));
+  if (bad.length) problems.push(`viewer/network.js must build its elements itself, draw the same picture every time and load nothing: it uses ${bad.join(', ')}`);
+}
 // 5. shared modules stay free of Node-only APIs, so a browser flavour can load them again (comments are ignored)
 for (const f of SHARED) {
   const code = fs.readFileSync(r(f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');

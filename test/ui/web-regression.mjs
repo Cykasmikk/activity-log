@@ -33,6 +33,7 @@ const TWO_SIDED = path.join(ROOT, 'test', 'fixtures', 'two-sided-session.json');
 const SCREENS = ['sessions-row', 'actions', 'timeline', 'sidebar', 'side-nav', 'side-dock', 'engagement', 'summary',
   'storage-help', 'settings-capabilities', 'settings-appearance', 'start-menu',
   'timeline-two-sided', 'timeline-seen-open', 'timeline-two-sided-light', 'timeline-two-sided-mobile', 'engagement-two-way', 'engagement-two-way-light', 'engagement-agents',
+  'engagement-network', 'engagement-network-light', 'engagement-network-table', 'engagement-network-mobile',
   'timeline-ruler', 'timeline-ruler-zoomed', 'timeline-ruler-light', 'timeline-ruler-mobile',
   'training-view', 'training-preview', 'training-labels-edit', 'training-export', 'training-purge', 'training-view-mobile'];
 
@@ -256,6 +257,21 @@ try {
   await snap('engagement-agents', '#engageView');
   await page.click('#engType [data-type=""]');
   await page.waitForFunction(() => document.querySelectorAll('#engBody .person').length > 1);
+  // Engagement as a network, and as its table
+  const network = async (theme = 'dark') => {                            // (made anew: a map keeps the places it had at the last window size)
+    await page.evaluate((t) => { document.documentElement.dataset.theme = t; netClear(); renderEngagement(); }, theme);
+    await page.waitForFunction(() => NET.map?.nodes().length > 5 && !NET.map.busy());
+  };
+  await page.click('#engMode [data-mode="network"]');
+  await network(); await snap('engagement-network', '#engageView');
+  await network('light'); await snap('engagement-network-light', '#engageView');
+  await network(); await page.click('.net-as [data-as="table"]');
+  await snap('engagement-network-table', '#engageView');
+  await page.click('.net-as [data-as="map"]');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await network(); await snap('engagement-network-mobile', '#engageView');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.click('#engMode [data-mode="list"]');
   const features = await page.evaluate(() => fetch('/api/status').then((r) => r.json()).then((s) => s.features));
   fs.writeFileSync(path.join(OUT, 'features.json'), JSON.stringify(features, null, 1) + '\n');
 

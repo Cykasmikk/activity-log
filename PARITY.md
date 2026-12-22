@@ -11,11 +11,11 @@ element for element (structure, text, computed styles, position) and pixel for p
 
 ## The seams that stay
 
-1. **One UI.** `viewer/index.html`, `app.js` and `style.css`. The build fails if files other than the server's
+1. **One UI.** `viewer/index.html`, `app.js`, `network.js` and `style.css`. The build fails if files other than the server's
    appear in `web/` (git-ignored local files such as `web/.env` are not shipped and don't count).
 2. **One feature list.** `features.mjs` says what the flavour can do (`CAPABILITIES`) and the few words that depend
    on how it records (`TEXT`). The UI reads it from `/api/status` and never checks which flavour it is: the build
-   fails if `app.js` compares the flavour by name. Use `can('<key>')` or `data-needs="<key>"`.
+   fails if `app.js` or `network.js` compares the flavour by name. Use `can('<key>')` or `data-needs="<key>"`.
 3. **One API.** Every `/api/...` route the UI calls must be answered by `event-api.mjs` (checked at build time); AI
    routes by `ai-service.mjs`.
 4. **Shared modules stay browser-safe.** `actions`, `ai-client`, `ai-service`, `event-api`, `engage`, `ask-agent`,

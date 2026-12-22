@@ -117,7 +117,7 @@ export function cleanOcr(tsv, redact = null) {
   return redact ? redactCap(text, 4000) : text.slice(0, 4000);
 }
 
-const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/network.js': ['network.js', 'text/javascript; charset=utf-8'],
   '/patina-tokens.css': ['patina-tokens.css', 'text/css; charset=utf-8'],
   '/patina-fonts.css': ['patina-fonts.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
