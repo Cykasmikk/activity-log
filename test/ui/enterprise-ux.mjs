@@ -244,7 +244,7 @@ try {
   await p.locator('#timeline .empty-state button', { hasText: 'Clear filters' }).click();
   ok(await p.locator('#kinds input:checked').count() === 7 && await p.locator('.session').count() > 0, 'Clear filters: every event type back on, rows back');
   const appBtn = p.locator('#apps li button').first();
-  const appName = (await appBtn.locator('.a-name').textContent()).trim();
+  const appName = (await appBtn.locator('.a-name').evaluate((n) => n.firstChild.textContent)).trim();     // (a browser's row adds its page: “Chrome – Gemini”)
   await appBtn.click();
   ok(await appBtn.getAttribute('aria-pressed') === 'true' && await p.isVisible('#clearApp') && (await p.locator('.session .s-title').allTextContents()).every((t) => t.startsWith(appName)),
     `Applications: clicking ${appName} shows only it`);

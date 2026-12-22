@@ -223,7 +223,7 @@ try {
     ok(st.cards.includes('Chrome') && st.cards.includes('Claude'), '[sessopen] the timeline has Chrome and Claude cards');
     ok(st.rows.some((r) => /Claude replied/.test(r) && /Thanks/.test(r)), '[sessopen] Claude reply row');
     ok(st.rows.some((r) => /Clicked “Search”/.test(r)) && st.rows.some((r) => /Typed.*cats/.test(r)) && st.rows.some((r) => /Opened google\.com/.test(r)), '[sessopen] click / typed / navigated rows');
-    ok(st.sidebar.includes('Chrome') && st.sidebar.includes('Claude'), `[sessopen] sidebar apps: ${st.sidebar}`);
+    ok(st.sidebar.includes('Chrome – google.com') && st.sidebar.includes('Claude'), `[sessopen] sidebar apps: ${st.sidebar}`);
     ok(/Viewing session “cats”/.test(st.banner ?? '') && /Back to live/.test(st.banner), '[sessopen] timeline banner with Back to live');
     ok(/20 Nov|Nov(ember)? 20/.test(st.title), `[sessopen] range title: ${st.title}`);
     await p.screenshot({ path: `${OUT}/session-timeline.png` });

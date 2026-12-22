@@ -774,7 +774,7 @@ export function engagementLine(st) {
 // title is generic (a shared screen is often just "Shared window") are never merged by title, only when their text
 // is the same; pictures of a specific window merge when their text is nearly the same. The Activity Log app itself
 // (its own tab being shared) is left out.
-const GENERIC_WINDOW = /^(|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+const GENERIC_WINDOW = /^(|browser tab|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
 const words = (t) => new Set(norm(t).split(/[^a-z0-9@.]+/).filter((w) => w.length > 1));
 function nearlySame(a, b) {
   if (!a.size || !b.size) return a.size === b.size;

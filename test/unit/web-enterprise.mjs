@@ -774,12 +774,12 @@ try {
     cleanups.push(() => db.close());
     const T = (s) => new Date(Date.UTC(2026, 11, 11, 2, 0, s)).toISOString();
     const rows = { v1: 'Win11-Lab - VMware Workstation', v2: 'Win11-Lab on HOST - Virtual Machine Connection', v3: 'lab01 - Remote Desktop Connection', v4: 'Google Chrome',
-      v5: 'New Tab - Google Chrome', v6: 'Microsoft Edge', v7: 'noVNC', v8: 'Quarterly report.xlsx' };
+      v5: 'New Tab - Google Chrome', v6: 'Microsoft Edge', v7: 'noVNC', v8: 'Quarterly report.xlsx', v9: 'Browser tab' };
     for (const [id, w] of Object.entries(rows)) await db.put('events', { id, time: T(Object.keys(rows).indexOf(id) + 1), kind: 'screen', app: 'Shared screen', window: w, text: 'x' });
     const seen = { app: 'Firefox', window: 'Jira - Board', url: 'https://jira.example/board', vm: 'Win11-Lab' };
     const n = await relabelScreens(db, T(0), T(20), seen);
     const got = Object.fromEntries(await Promise.all(Object.keys(rows).map(async (id) => [id, (await db.range(T(0), T(20), { limit: 20, filter: (e) => e.id === id })).list[0]])));
-    ok(n === 8 && ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'].every((k) => got[k].window === 'Jira - Board' && got[k].app === 'Firefox'),
+    ok(n === 9 && ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v9'].every((k) => got[k].window === 'Jira - Board' && got[k].app === 'Firefox'),
       `VM-2: relabelScreens replaces VM host and bare browser titles with the window seen inside (${n} rows)`);
     ok(got.v8.window === 'Quarterly report.xlsx' && Object.values(got).every((e) => e.in_vm === 'Win11-Lab'), 'VM-2: a specific title is kept; every row gets in_vm');
     ok(await relabelScreens(db, T(0), T(20), seen) === 0, 'VM-2: running it again changes nothing');

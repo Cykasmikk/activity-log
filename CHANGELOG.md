@@ -52,6 +52,10 @@ blocking work and race conditions. Still zero runtime npm dependencies and zero 
 - Starts and stops of a recording run one at a time; an admin's edit and the owner's build can't overwrite each other.
 - An admin can't start a summary of a session its owner is still recording.
 - Late answers no longer flip the Record button, reopen a preview or replace newer lists.
+- While recording, what the AI finds shows on the Timeline as soon as it has read each picture. Results older than the
+  newest picture used to stay hidden until Stop.
+- **Applications** no longer keeps saying "Shared screen" once the AI has named the app, and a browser's row says on which
+  page ("Chrome – Gemini"). A shared tab's placeholder title "Browser tab" is replaced by the real one.
 - On a phone, a long recording label no longer pushes Stop off the screen.
 - Persian and Indic joiners and combined emoji are kept in names and messages.
 

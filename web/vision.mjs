@@ -85,7 +85,7 @@ export const MAX_QUEUE = 12;
 // A picture still settling is normally replaced by the next one (the screen is still changing). But when the next
 // one is a different page, the one before it is a finished step and must be read: pressing Enter in a chat and
 // switching tab 0.5-2.5 s later otherwise lost the picture of the sent message. So a transition queues it at once.
-const GENERIC_TITLE = /^(|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+const GENERIC_TITLE = /^(|browser tab|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
 const SENT = /\b(sending\.?|sent|delivered)\b/i;
 const wordsOf = (t) => new Set(String(t ?? '').toLowerCase().split(/[^\p{L}\p{N}@.]+/u).filter((w) => w.length > 1));
 function overlap(a, b) {
@@ -295,7 +295,7 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
   let sessionId = null;               // the recording what was heard belongs to
   const heard = createHeard();
   let queue = [], working = false, draining = false, waiters = [], lookAt = 0;     // lookAt: when the look under way began
-  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0, committed: 0, received: 0, joined: 0 };
+  const stats = { looks: 0, actions: 0, failures: 0, lastError: null, busyMs: 0, thinned: 0, committed: 0, received: 0, joined: 0, done: 0 };     // done: pictures finished with, everything they gave already stored
 
   const dataUrl = (buf) => `data:image/jpeg;base64,${buf.toString('base64')}`;
   async function look(before, after) {
@@ -441,7 +441,7 @@ export function createScreenReader({ ai, record, relabel = null, onLook = null, 
         settled = after;                               // don't retry the same pair forever
         stats.failures++; stats.lastError = e.message;
         log.warn(`screen reader: ${e.message}`);
-      }
+      } finally { stats.done++; }
     }
     working = false; draining = false; release();
   }

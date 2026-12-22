@@ -45,7 +45,7 @@ try {
   await p.goto(base);
   await p.waitForFunction(() => S.status?.reachable !== undefined && !S.loading);
   const jpeg = (n) => p.evaluate((n) => { const c = document.createElement('canvas'); c.width = 640; c.height = 400; const g = c.getContext('2d'); g.fillStyle = `hsl(${n * 70} 60% 50%)`; g.fillRect(0, 0, 640, 400); g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText(`Page ${n}`, 40, 80); return c.toDataURL('image/jpeg').split(',')[1]; }, n);
-  const shot = async (n) => (await fetch(`${base}api/capture`, { method: 'POST', headers: { 'content-type': 'image/jpeg', 'x-sp-viewer': '1', 'x-al-title': `Page%20${n}` }, body: Buffer.from(await jpeg(n), 'base64') })).status;
+  const shot = async (n) => (await fetch(`${base}api/capture`, { method: 'POST', headers: { 'content-type': 'image/jpeg', 'x-sp-viewer': '1', 'x-al-title': 'Browser%20tab' }, body: Buffer.from(await jpeg(n), 'base64') })).status;
   const rec = (action) => fetch(`${base}api/recording`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sp-viewer': '1' }, body: JSON.stringify({ action, scope: 'all', screenshots: true }) });
   const refresh = () => p.evaluate(() => refreshStatus());
   const view = async (v) => { await p.evaluate((x) => setView(x), v); await sleep(250); };
@@ -95,12 +95,28 @@ try {
     const out = [at({ ...k.ai, up: false }), at(null)]; S.status = k; renderProcessing(); return out; });
   ok(off[0][0] === 'off' && /Can’t reach the AI model/.test(off[0][1]) && off[1][0] === 'off' && /No AI model is connected/.test(off[1][1]) && off[0][2] === 'polite', `the model can't be reached, or there is none: said plainly, and read out (${JSON.stringify(off)})`);
 
+  // still recording: what the AI names and finds a while after the picture was taken reaches the open page by itself
+  await view('timeline');
+  const apps = () => p.evaluate(() => [...document.querySelectorAll('#apps .a-name')].map((x) => x.textContent));
+  ok((await apps()).join() === 'Shared screen', `before the AI has looked: Applications says what is known (${await apps()})`);
+  held.shift()?.();
+  const named = await p.waitForFunction(() => [...document.querySelectorAll('#apps .a-name')].some((x) => x.textContent === 'Chrome – Gemini'), null, { timeout: 15000 }).then(() => true, () => false);
+  ok(named, `recording: Applications says “Chrome – Gemini” once the AI has looked, without a reload (${await apps()})`);
+  ok(await p.evaluate(() => [...S.events.values()].some((e) => e.action === 'click') && /New chat/.test($('#timeline').textContent)), 'recording: the click it found, older than the newest picture, is on the Timeline');
+  ok(await p.evaluate(() => S.status.recording), 'setup: still recording');
+  await p.screenshot({ path: path.join(SHOTS, 'apps-named-dark.png') });
+
+  await view('actions');
   await rec('stop'); await refresh(); await sleep(2300);
   b = await banner();
   ok(b.shown && b.stage === 'reading' && b.ring && /^0:0[1-9]$/.test(b.side), `after Stop: the spinner, and the time it has been going (${JSON.stringify(b)})`);
   letGo();
   const done = await p.waitForFunction(() => { if (!S.statusBusy) refreshStatus(); return S.status?.processing == null && $('#procBanner').hidden && document.querySelectorAll('#actionList .act, #actionList li:not(.day):not(.empty-state)').length > 0; }, null, { timeout: 30000, polling: 500 }).then(() => true, () => false);
   ok(done, 'the model answers: the actions appear by themselves and the banner goes');
+  await view('timeline');
+  const all = await p.waitForFunction(() => [...document.querySelectorAll('#apps .a-name')].map((x) => x.textContent).join() === 'Chrome – Gemini', null, { timeout: 10000 }).then(() => true, () => false);
+  ok(all, `finished: no “Shared screen” and no “Browser tab” left (${await apps()})`);
+  ok(await p.evaluate(() => { const b = document.querySelector('#apps button'); b.click(); const on = S.app === 'Chrome' && !$('#focusNote').hidden && /New chat/.test($('#timeline').textContent); document.querySelector('#apps button').click(); return on && !S.app; }), 'the row still filters by its application, and clears');
   ok(!errors.length, `no page errors ${JSON.stringify(errors.slice(0, 3))}`);
 } catch (e) { ok(false, `the suite ran to the end: ${e.stack.split('\n').slice(0, 4).join(' ')}`); }
 finally { for (const c of cleanups.reverse()) await Promise.race([Promise.resolve(c()).catch(() => {}), sleep(6000)]); }

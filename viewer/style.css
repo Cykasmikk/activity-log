@@ -888,6 +888,7 @@ input[type=date].seg-btn { background: none }
 .apps li button:hover { background: none; color: var(--ink) }
 .apps li button:hover::before { opacity: var(--state-hover) }
 .apps .a-name { color: var(--ink); font-weight: 600 }
+.apps .a-page { color: var(--ink-muted); font-weight: 500 }
 /* the current app: a well rising from a 2px sea glass rule */
 .apps li button[aria-pressed="true"] { border-radius: 0; box-shadow: none;
   background: linear-gradient(var(--seaglass-ink), var(--seaglass-ink)) 0 100% / 100% 2px no-repeat,

@@ -244,6 +244,19 @@ const PAGE = 400;
 const GAP_MS = 5 * 60_000;
 
 // ------------------------------------------------------------------ data loading
+// Rows this page already shows that the server has since named: a picture is stored before the AI has looked at it, as
+// "Shared screen", and gets its app, window and address afterwards.
+function renameRows(list) {
+  let changed = 0;
+  for (const ev of list) {
+    const old = S.events.get(ev.id);
+    if (!old || (old.app === ev.app && old.window === ev.window && old.url === ev.url && old.in_vm === ev.in_vm)) continue;
+    S.events.set(ev.id, ev); changed++;
+    // the app being filtered on got its real name: the filter goes with it
+    if (S.app && S.app === appName(old.app) && ![...S.events.values()].some((x) => x.app && appName(x.app) === S.app)) S.app = appName(ev.app);
+  }
+  return changed;
+}
 function ingest(list) {
   let added = 0;
   for (const ev of list) {
@@ -362,7 +375,9 @@ async function catchUp() {
   try {
     const { list } = await feedApi(`/api/feed?start=${S.rangeStart.toISOString()}&limit=${PAGE}`);
     if (gen !== feedGen || S.mode !== 'live') return;
-    if (ingest(list)) keepPlace(render);
+    const named = renameRows(list);
+    if (ingest(list) || named) keepPlace(render);
+    return true;
   } catch { /* status pill reports connectivity */ }
 }
 
@@ -400,6 +415,7 @@ async function refreshStatus({ poll = false } = {}) {
   renderProcessing();
   renderSaved();
   trackProcessing(st);
+  trackReader(st);
   if (!S.events.size && !S.loading) render();      // refresh empty-state wording
   if (!st.viewerDown && !recAction) {               // (this tab's own Start handles its switch itself)
     const now = { rec: !!st.recording, id: st.session?.id ?? null }, was = statusSeen;
@@ -413,6 +429,15 @@ async function refreshStatus({ poll = false } = {}) {
   }
 }
 let statusSeen = null;                               // { rec, id } last seen by refreshStatus
+
+// While recording, the AI finishes with a picture well after it was taken: what it found is older than the newest row, so
+// asking for newer rows only (poll) would miss it. Every time it finishes one, the live feed is read again from its start.
+let readerDone = null;                               // reader.done this page has caught up with
+function trackReader(st) {
+  const done = st.recording || procList().some((x) => x.stage === 'reading') ? st.reader?.done : null;
+  if (done == null || done === readerDone || S.mode !== 'live' || S.loading) return;
+  catchUp().then((ok) => { if (ok) readerDone = done; });
+}
 
 // ---- after Stop: what is still being finished (status.processing) ----------------
 // The server lists each session it is still finishing: 'reading' (the last screenshots), 'saving' (its actions),
@@ -487,11 +512,9 @@ function trackProcessing(st) {
   }
 }
 function processed(id, before, done) {
-  if (S.view === 'timeline') {
-    // never a full reload under an open screenshot drawer (resetTimeline closes it): the toast says what changed
-    if (S.mode === 'session') { if (S.openSession === id && !$('#detail').classList.contains('open')) loadInitial(); }
-    else catchUp();
-  }
+  // never a full reload under an open screenshot drawer (resetTimeline closes it): the toast says what changed
+  if (S.mode === 'session') { if (S.view === 'timeline' && S.openSession === id && !$('#detail').classList.contains('open')) loadInitial(); }
+  else catchUp();                                    // whatever view shows: Applications and the Timeline are drawn from the same rows
   if (S.view === 'actions') loadActions();
   if (S.view === 'sessions' && !SS.renaming) loadSessions();
   if (S.view === 'engagement' || S.view === 'summary') loadEngagement();
@@ -1319,11 +1342,26 @@ function emptyState() {
     h('p', {}, S.mode === 'day' ? 'Pick another day, or go back to live.' : 'Use your PC as normal; new activity shows up here automatically.'));
 }
 
+// A browser is only where the work happened: its row in Applications also says on which page ("Chrome – Gemini").
+const BROWSER_APPS = new Set(['Chrome', 'Edge', 'Firefox', 'Brave', 'Opera', 'Vivaldi', 'Chromium', 'Safari', 'Arc']);
+const NO_PAGE = /^(browser tab|shared (window|screen|tab)|entire screen|screen \d+|window|new tab|untitled)?$/i;      // the share's own labels
+const pageOf = (w) => { const t = String(w ?? '').slice(0, 300).replace(/\s[-–—]\s(google chrome|chrome|microsoft\u200b? ?edge|mozilla firefox|firefox|brave|opera|vivaldi|chromium)$/i, '').trim(); return NO_PAGE.test(t) || BROWSER_APPS.has(t) ? '' : t; };
+function countPages(pages, s) {
+  const app = appName(s.app);
+  if (!BROWSER_APPS.has(app)) return;
+  const n = pages.get(app) ?? new Map();
+  for (const ev of s.events) { const t = pageOf(ev.window); if (t) n.set(t, (n.get(t) ?? 0) + 1); }
+  if (n.size) pages.set(app, n);
+}
+const byUse = (n) => [...n].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+const pagesLabel = (n) => (n ? h('span', { class: 'a-page' }, ` – ${byUse(n)[0]}${n.size > 1 ? ` +${n.size - 1}` : ''}`) : '');
+const pagesTitle = (n) => (n ? `\n${byUse(n).slice(0, 8).join('\n')}${n.size > 8 ? `\nand ${n.size - 8} more` : ''}` : '');
+
 function render() {
   const needle = S.filter.trim().toLowerCase();
   const sessions = buildSessions(S.events.values());
   const nodes = [];
-  const appTime = new Map();
+  const appTime = new Map(), appPages = new Map();
   let active = 0, captures = 0, apps = new Set();
   S.captures = [];
   const newestSession = [...sessions].reverse().find((x) => !x.gap);
@@ -1334,7 +1372,7 @@ function render() {
     s.frames = [];
     s.rows = buildRows(s);
     const dur = Math.max(s.end - s.start, 5000);
-    if (s.app !== '__audio') { apps.add(appName(s.app)); appTime.set(appName(s.app), (appTime.get(appName(s.app)) || 0) + dur); }
+    if (s.app !== '__audio') { apps.add(appName(s.app)); appTime.set(appName(s.app), (appTime.get(appName(s.app)) || 0) + dur); countPages(appPages, s); }
     active += dur; captures += s.frames.length;
   }
 
@@ -1386,10 +1424,10 @@ function render() {
   const max = Math.max(1, ...appTime.values());
   const list = [...appTime].sort((a, b) => b[1] - a[1]).slice(0, 10);
   $('#apps').replaceChildren(...(list.length ? list.map(([name, t]) => h('li', {}, h('button', {
-      'aria-pressed': String(S.app === name), style: `--app:${appColor(name)}`, title: S.app === name ? 'Show all applications' : `Show only ${name}`,
+      'aria-pressed': String(S.app === name), style: `--app:${appColor(name)}`, title: `${S.app === name ? 'Show all applications' : `Show only ${name}`}${pagesTitle(appPages.get(name))}`,
       onclick: () => { S.app = S.app === name ? null : name; render(); } },
     monogram(name, appColor(name)),
-    h('span', { class: 'a-name' }, name), h('span', { class: 't' }, fmtDur(t)),
+    h('span', { class: 'a-name' }, name, pagesLabel(appPages.get(name))), h('span', { class: 't' }, fmtDur(t)),
     h('span', { class: 'bar' }, h('i', { style: `width:${(t / max) * 100}%` }))))) : [h('li', { class: 'empty' }, 'No applications yet')]));
   $('#clearApp').hidden = !S.app;
   S.app ? localStorage.setItem('sp.app', S.app) : localStorage.removeItem('sp.app');

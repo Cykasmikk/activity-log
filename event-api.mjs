@@ -42,7 +42,7 @@ export { isOwnFrame };
 // Window titles that say nothing about what the user is looking at, so the screen reader's reading replaces them
 // (same rule as the web container's relabelScreens): the share's own labels, a bare browser or new tab, and the
 // host window of a virtual machine or remote desktop (the guest window inside it is what the user works in).
-const GENERIC_WINDOW = /^(shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
+const GENERIC_WINDOW = /^(browser tab|shared (window|screen|tab)|(chrome|edge|firefox|browser)\s*[-–—]\s*shared (window|screen|tab)|entire screen|screen \d+|window)$/i;
 const BROWSER_ONLY = /^(?=.)((new tab|untitled)(\s*[-–—]\s*)?)?((google )?chrome|microsoft\u200b? ?edge|(mozilla )?firefox|brave|opera|vivaldi|chromium)?$/i;
 const VM_HOST_TITLE = /\b(virtual machine connection|virtualbox|vmware|hyper-?v|remote desktop|qemu|virt-viewer|remote viewer|citrix|parallels|no?vnc|tightvnc|realvnc|guacamole|kasm|proxmox|vsphere)\b/i;
 export const replaceableWindow = (w) => { const t = String(w ?? '').trim(); return !t || t === 'Shared screen' || GENERIC_WINDOW.test(t) || BROWSER_ONLY.test(t) || VM_HOST_TITLE.test(t); };

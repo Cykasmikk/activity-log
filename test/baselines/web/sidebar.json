@@ -39,7 +39,7 @@
   {
    "d": 4,
    "tag": "button",
-   "attrs": "title=Show only Chrome",
+   "attrs": "title=Show only Chrome\nexample.com\nPet Shop\nSearch\nPassword",
    "box": "10,36,212,43",
    "style": "14px|400|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|6px 8px|4px 0px 0px 4px"
   },
@@ -58,6 +58,14 @@
    "text": "Chrome",
    "box": "47,42,125,21",
    "style": "14px|600|rgb(251, 246, 237)|rgba(0, 0, 0, 0)|rgb(251, 246, 237)|0px|0px"
+  },
+  {
+   "d": 6,
+   "tag": "span",
+   "cls": "a-page",
+   "text": "– example.com +3",
+   "box": "95,44,114,17",
+   "style": "14px|500|rgb(216, 235, 233)|rgba(0, 0, 0, 0)|rgb(216, 235, 233)|0px|0px"
   },
   {
    "d": 5,
